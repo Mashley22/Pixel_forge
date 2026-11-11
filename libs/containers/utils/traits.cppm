@@ -30,4 +30,9 @@ template <typename Adapter, typename Range>
 concept CompatibleOutputRange_c =
     Adapter_c<Adapter> && std::ranges::output_range<Range, typename Adapter::value_type>;
 
+template <typename T>
+concept ForwardIterable_c = requires(T val) {
+  { val.next() } -> std::convertible_to<T*>;
+};
+
 }

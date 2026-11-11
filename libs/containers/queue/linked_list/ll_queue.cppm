@@ -12,6 +12,7 @@ module;
 #include <PixelForge/core/macros.hpp>
 
 export module PixelForge.containers:llQueue;
+import :utils.traits;
 
 import PixelForge.core;
 
@@ -34,10 +35,23 @@ export namespace pf::adapters {
 template <typename T>
 class LLQueue {
 public:
-  struct Node {
-    Node* next{nullptr};
-    T val;
+  struct NodeImpl {
+      NodeImpl* m_next{nullptr};
+      T val;
+
+    [[nodiscard]] constexpr NodeImpl*&
+    next() {
+      return m_next;
+    }
+
+    [[nodiscard]] constexpr NodeImpl* const&
+    next() const {
+      return m_next;
+    }
   };
+  
+  //NOLINTNEXTLINE
+  using Node = std::conditional_t<ForwardIterable_c<T>, T, NodeImpl>;
 
   struct Traits {
     using value_type = T;
@@ -187,7 +201,7 @@ public:
     PF_CHECK_ERR_POLICY(ErrPolicy, empty());
 
     Node* const node = m_front;
-    m_front = node->next;
+    m_front = node->next();
     if (m_front == nullptr) {
       m_back = nullptr;
     }
@@ -213,7 +227,7 @@ private:
     if (m_back == nullptr) {
       m_front = node;
     } else {
-      m_back->next = node;
+      m_back->next() = node;
     }
     m_back = node;
   }
@@ -703,7 +717,7 @@ private:
   copy_from_(const OtherQueue& other) {
     try {
       for (const auto* node = other.m_queue.front_node(); node != nullptr;
-           node = node->next) {
+           node = node->next()) {
         emplace_unchecked(node->val);
       }
     } catch (...) {
@@ -720,7 +734,7 @@ private:
   void
   move_from_(OtherQueue& other) {
     try {
-      for (auto* node = other.m_queue.front_node(); node != nullptr; node = node->next) {
+      for (auto* node = other.m_queue.front_node(); node != nullptr; node = node->next()) {
         emplace_unchecked(std::move(node->val));
       }
     } catch (...) {
