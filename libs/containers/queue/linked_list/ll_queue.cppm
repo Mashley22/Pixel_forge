@@ -344,16 +344,28 @@ public:
   LLQueue() PF_NOEXCEPT_COND(Traits::is_nothrow_resource_default_v) = default;
 
   /**
-   *@brief constructs a queue holding a copy of @p resource, an rvalue is
-   *  moved into the queue
+   *@brief constructs a queue holding a copy of @p resource
    *
    *@note the ctor is only noexcept when there is no null check to make, see
    *      pf::mem::NullableResource_c
    */
-  explicit LLQueue(Resource resource)
+  explicit LLQueue(Resource&& resource)
       PF_NOEXCEPT_COND(Traits::is_nothrow_resource_move_v &&
                        !mem::NullableResource_c<Resource>)
     : m_resource(std::move(resource)) {
+    check_resource_();
+  }
+
+  /**
+   *@brief constructs a queue holding a copy of @p resource
+   *
+   *@note the ctor is only noexcept when there is no null check to make, see
+   *      pf::mem::NullableResource_c
+   */
+  explicit LLQueue(const Resource& resource)
+      PF_NOEXCEPT_COND(Traits::is_nothrow_resource_move_v &&
+                       !mem::NullableResource_c<Resource>)
+    : m_resource(resource) {
     check_resource_();
   }
 

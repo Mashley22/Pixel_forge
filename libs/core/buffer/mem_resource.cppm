@@ -12,8 +12,9 @@ import :buffer;
 export namespace pf::mem {
 
 template <typename Resource>
-concept Resource_c = requires(
-    Resource& resource, std::size_t alignment, std::size_t size, const Buffer& buffer) {
+concept Resource_c = std::copy_constructible<Resource> &&
+std::move_constructible<Resource> &&
+requires(Resource& resource, std::size_t alignment, std::size_t size, Buffer& buffer) {
   { resource.allocate(size, alignment) } -> std::convertible_to<Buffer>;
   { resource.allocate(size) } -> std::convertible_to<Buffer>;
   { resource.deallocate(buffer) } -> std::convertible_to<void>;

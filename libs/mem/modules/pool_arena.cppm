@@ -192,7 +192,7 @@ public:
   }
 
   void
-  deallocate(const Buffer& buffer) PF_NOEXCEPT {
+  deallocate(Buffer& buffer) PF_NOEXCEPT {
     PF_REQUIRE(buffer.size <= block_size());
     deallocate(buffer.data);
   }
