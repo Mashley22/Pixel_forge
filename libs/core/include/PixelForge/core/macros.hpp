@@ -135,6 +135,14 @@ public:                                                         \
   __type(__type&&) = delete;               \
   __type& operator=(__type&&) = delete
 
+#define PF_DEFAULT_COPY_CONSTRUCTOR(__type) \
+  __type(const __type&) = default;          \
+  __type& operator=(const __type&) = default
+
+#define PF_DEFAULT_MOVE_CONSTRUCTOR(__type) \
+  __type(__type&&) = default;              \
+  __type& operator=(__type&&) = default
+
 #ifdef PIXELFORGE_TEST
 #define PF_TEST_EXPORT export
 #else
