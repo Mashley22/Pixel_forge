@@ -18,7 +18,7 @@ if(PIXELFORGE_TEST)
   # with pragmas from module purview; disable it just for this file.
   if(CMAKE_CXX_COMPILER_ID STREQUAL "GNU")
     target_compile_options(PixelForge_logging PRIVATE
-      -fno-strict-overflow
+      -Wno-strict-overflow
     )
   endif()
 endif()
