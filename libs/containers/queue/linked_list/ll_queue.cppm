@@ -36,8 +36,8 @@ template <typename T>
 class LLQueue {
 public:
   struct NodeImpl {
-      NodeImpl* m_next{nullptr};
-      T val;
+    NodeImpl* m_next{nullptr};
+    T val;
 
     [[nodiscard]] constexpr NodeImpl*&
     next() {
@@ -136,25 +136,41 @@ public:
   [[nodiscard]] reference
   front() PF_NOEXCEPT {
     PF_REQUIRE_ASSUME(!empty());
-    return m_front->val;
+    if constexpr (std::same_as<Node, NodeImpl>) {
+      return m_front->val;
+    } else {
+      return *m_front;
+    }
   }
 
   [[nodiscard]] const_reference
   front() const PF_NOEXCEPT {
     PF_REQUIRE_ASSUME(!empty());
-    return m_front->val;
+    if constexpr (std::same_as<Node, NodeImpl>) {
+      return m_front->val;
+    } else {
+      return *m_front;
+    }
   }
 
   [[nodiscard]] reference
   back() PF_NOEXCEPT {
     PF_REQUIRE_ASSUME(!empty());
-    return m_back->val;
+    if constexpr (std::same_as<Node, NodeImpl>) {
+      return m_back->val;
+    } else { 
+      return *m_back;
+    }
   }
 
   [[nodiscard]] const_reference
   back() const PF_NOEXCEPT {
     PF_REQUIRE_ASSUME(!empty());
-    return m_back->val;
+    if constexpr (std::same_as<Node, NodeImpl>) {
+      return m_back->val;
+    } else { 
+      return *m_back;
+    }
   }
 
   /**
@@ -168,8 +184,18 @@ public:
       PF_NOEXCEPT_COND(template Traits::is_nothrow_construct_v) {
     PF_REQUIRE_ASSUME(storage.size == 1);
 
-    Node* const node = std::construct_at(
-        pointer_cast<Node*>(storage.data), nullptr, std::forward<VArgs>(args)...);
+    Node* const node = [&]() {
+      if constexpr (ForwardIterable_c<T>) {
+        return std::construct_at(
+            pointer_cast<Node*>(storage.data), std::forward<VArgs>(args)...);
+      } else {
+        return std::construct_at(
+            pointer_cast<Node*>(storage.data),
+            nullptr,
+            std::forward<VArgs>(args)...
+        );
+      }
+    }();
 
     link_(node);
   }
