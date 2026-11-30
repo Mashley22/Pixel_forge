@@ -80,16 +80,18 @@ struct Payload : public Header {
 PF_TEST_EXPORT
 struct Block {
 public:
+  Block() : m_impl(Impl{}) PF_NOEXCEPT {}
+
   PF_PURE_FUNC
   Block*
   next() const PF_NOEXCEPT {
-    return m_next;
+    return m_impl.impl.next;
   }
 
   PF_PURE_FUNC
   Block*&
   next() PF_NOEXCEPT {
-    return m_next;
+    return m_impl.impl.next;
   }
 
   // returns the number of payload bytes recorded
@@ -107,7 +109,7 @@ public:
     Payload* new_payload{};
 
     if (is_empty()) {
-      new_payload = &m_first;
+      new_payload = &m_impl.impl.first;
     } else {
       new_payload = std::construct_at(last_payload()->next_loc());
       last_payload()->is_last = false;
@@ -142,21 +144,30 @@ public:
   PF_PURE_FUNC [[nodiscard]]
   constexpr const Payload*
   first() const PF_NOEXCEPT {
-    return &m_first;
+    return &m_impl.impl.first;
   }
 
 private:
-  alignas(alignof(Payload)) Block* m_next{nullptr};
+  struct Impl {
+    alignas(alignof(Payload)) Block* next{nullptr};
 
-  static constexpr Header initial_header = {.size = 0, .is_last = true};
+    static constexpr Header initial_header = {.size = 0, .is_last = true};
 
-  Payload m_first{initial_header};
+    Payload first{initial_header};
+  };
+
+  union FixedSizeImpl {
+    Impl impl;
+    std::array<std::byte, block_size> size_fix;
+  };
+
+  FixedSizeImpl m_impl;
 
 private:
   PF_PURE_FUNC [[nodiscard]]
   constexpr const Payload*
   last_payload() const PF_NOEXCEPT {
-    const Payload* next_payload = &m_first;
+    const Payload* next_payload = &m_impl.impl.first;
     while (!next_payload->is_last) {
       next_payload = next_payload->next();
     }
@@ -166,7 +177,7 @@ private:
   PF_PURE_FUNC [[nodiscard]]
   constexpr Payload*
   last_payload() PF_NOEXCEPT {
-    Payload* next_payload = &m_first;
+    Payload* next_payload = &m_impl.impl.first;
     while (!next_payload->is_last) {
       next_payload = next_payload->next();
     }
@@ -176,8 +187,10 @@ private:
   PF_PURE_FUNC [[nodiscard]]
   constexpr bool
   is_empty() const PF_NOEXCEPT {
-    return m_first.size == 0;
+    return m_impl.impl.first.size == 0;
   }
 };
+
+static_assert(sizeof(Block) == block_size);
 
 }
