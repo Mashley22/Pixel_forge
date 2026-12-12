@@ -79,6 +79,40 @@ PF_TEST_CASE("aligned allocation pads and rejects insufficient storage",
     REQUIRE(arena.remaining() ==
             paddedArenaSize - prefixSize - expectedPadding - alignedSize);
   }
+
+  {
+    // the padding needed to reach the alignment boundary counts toward the
+    // capacity check, and a rejection must surface before padding is used
+    constexpr std::size_t tinyArenaSize = 8;
+    constexpr std::size_t prefixSize = 3;
+    constexpr std::size_t requestSize = 4;
+    alignas(std::max_align_t) std::array<std::byte, tinyArenaSize> storage{};
+    LinearArena arena{Buffer::from(storage).as_objects<std::byte>(storage.size())};
+
+    REQUIRE(arena.alloc(prefixSize) == storage.data());
+    // padding 5 + payload 4 exceeds the 5 remaining bytes
+    REQUIRE_FALSE(arena.try_alloc(requestSize, alignment).has_value());
+    REQUIRE(arena.in_use() == prefixSize);
+    REQUIRE(arena.remaining() == tinyArenaSize - prefixSize);
+    REQUIRE_THROWS_AS(arena.alloc(requestSize, alignment), LinearArena::OOMError);
+    REQUIRE(arena.in_use() == prefixSize);
+  }
+
+  {
+    // a request that only fits with its padding is still granted
+    constexpr std::size_t exactFitArenaSize = 16;
+    constexpr std::size_t prefixSize = 3;
+    constexpr std::size_t requestSize = 8;
+    alignas(std::max_align_t) std::array<std::byte, exactFitArenaSize> storage{};
+    LinearArena arena{Buffer::from(storage).as_objects<std::byte>(storage.size())};
+
+    REQUIRE(arena.alloc(prefixSize) == storage.data());
+    const auto aligned = arena.try_alloc(requestSize, alignment);
+    REQUIRE(aligned.has_value());
+    REQUIRE(*aligned == storage.data() + alignment);
+    REQUIRE(arena.in_use() == exactFitArenaSize);
+    REQUIRE(arena.remaining() == 0);
+  }
 }
 
 }
