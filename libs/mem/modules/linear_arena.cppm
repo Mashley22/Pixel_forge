@@ -92,7 +92,13 @@ public:
         pointer_cast<std::uintptr_t>(m_stack.data() + m_stack.size()), alignment);
 
     const std::size_t required = amount + padding;
-    PF_CHECK_ERR_POLICY(ErrPolicy, remaining() < amount, amount, required, remaining());
+    // checked without forming amount + padding, which would wrap for an
+    // amount close to size_type max, and the padding must fit on its own
+    PF_CHECK_ERR_POLICY(ErrPolicy,
+                        padding > remaining() || amount > remaining() - padding,
+                        amount,
+                        required,
+                        remaining());
     [[maybe_unused]] const auto _ = alloc_unchecked(padding);
     return ErrPolicy::success(alloc_unchecked(amount));
   }
