@@ -119,16 +119,26 @@ template <typename T>
 class std_memory_resource_adapter {
 public:
   std_memory_resource_adapter() PF_NOEXCEPT = default;
-  std_memory_resource_adapter(T* ptr) : m_resource(ptr) {}
+  explicit std_memory_resource_adapter(T* ptr) PF_NOEXCEPT : m_resource(ptr) {}
+
+  [[nodiscard]] bool
+  is_null() const PF_NOEXCEPT {
+    return m_resource == nullptr;
+  }
 
   [[nodiscard]] Buffer
   allocate(std::size_t size, std::size_t alignment = alignof(std::max_align_t)) {
-    return Buffer{.data = m_resource->allocate(size, alignment), .size = size};
+    PF_REQUIRE(!is_null(), "std_memory_resource_adapter: null memory resource");
+    return Buffer{.data = pointer_cast<std::byte*>(m_resource->allocate(size, alignment)),
+                  .size = size,
+                  .alignment = alignment};
   }
 
   void
   deallocate(const Buffer& buffer) {
-    m_resource->deallocate(static_cast<void*>(buffer.data));
+    PF_REQUIRE(!is_null(), "std_memory_resource_adapter: null memory resource");
+    m_resource->deallocate(
+        static_cast<void*>(buffer.data), buffer.size, buffer.alignment);
   }
 
   // dont let it instantiate this for non pmr adapters
@@ -136,10 +146,16 @@ public:
     requires std::derived_from<Other, std::pmr::memory_resource>
   [[nodiscard]] bool
   is_interoperable(const std_memory_resource_adapter<Other>& other) const {
+    PF_REQUIRE(!is_null() && !other.is_null(),
+               "std_memory_resource_adapter: null memory resource");
     return m_resource->is_equal(*other.m_resource);
   }
 
 private:
+  template <typename Other>
+    requires std::derived_from<Other, std::pmr::memory_resource>
+  friend class std_memory_resource_adapter;
+
   T* m_resource{nullptr};
 };
 

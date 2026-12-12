@@ -694,6 +694,31 @@ PF_TEST_CASE("works over a std pmr resource", "[containers][LLQueue]") {
   REQUIRE(queue.pop() == 1);
 }
 
+namespace {
+
+struct alignas(64) OverAlignedValue {
+  std::uint32_t value;
+};
+
+}
+
+PF_TEST_CASE("works over the std memory resource adapter", "[containers][LLQueue]") {
+  using Adapter = mem::std_memory_resource_adapter<std::pmr::memory_resource>;
+  using Queue = LLQueue<OverAlignedValue, Adapter>;
+
+  Queue queue{Adapter{std::pmr::get_default_resource()}};
+  queue.emplace(OverAlignedValue{.value = 0});
+  queue.emplace(OverAlignedValue{.value = 1});
+  queue.emplace(OverAlignedValue{.value = 2});
+
+  REQUIRE(queue.front().value == 0);
+  REQUIRE(queue.back().value == 2);
+  REQUIRE(queue.pop().value == 0);
+  REQUIRE(queue.pop().value == 1);
+
+  // Leave one node live to exercise aligned deallocation during destruction.
+}
+
 PF_TEST_CASE("works with a resource reference", "[containers][LLQueue]") {
   static_assert(mem::Resource_c<mem::ResourceRef<CountingResource>>);
   // a reference mirrors the noexcept-ness of the resource it refers to
