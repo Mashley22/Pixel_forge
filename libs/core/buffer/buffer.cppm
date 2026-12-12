@@ -173,8 +173,10 @@ struct BasicBuffer {
                         alignof(T),
                         pointer_cast<std::uintptr_t>(data));
 
-    PF_CHECK_ERR_POLICY(SizeErrPolicy, size_type required_size = num_objs * sizeof(T);
-                        required_size > size, size, num_objs, sizeof(T));
+    // checked in object units so that an object count whose byte size would
+    // overflow size_type is rejected instead of wrapping around
+    PF_CHECK_ERR_POLICY(
+        SizeErrPolicy, num_objs > size / sizeof(T), size, num_objs, sizeof(T));
 
     return AlignmentErrPolicy::success(
         {.data = pointer_cast<void*>(data), .size = num_objs});

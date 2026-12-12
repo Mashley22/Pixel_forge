@@ -1,6 +1,7 @@
 #include <array>
 #include <cstddef>
 #include <cstring>
+#include <limits>
 #include <span>
 
 #include <catch2/catch_test_macros.hpp>
@@ -63,6 +64,24 @@ PF_TEST_CASE("as_objects", "[core][Buffer][ObjectStorage]") {
       REQUIRE(e.object_size == sizeof(int));
     }
   }
+
+  SECTION("object count whose byte size would overflow") {
+    // one past the largest count whose byte size fits: the byte count wraps to
+    // zero, so a multiplication based check would accept it
+    constexpr std::size_t overflowObjCount =
+        std::numeric_limits<std::size_t>::max() / sizeof(int) + 1;
+    static_assert(overflowObjCount * sizeof(int) < overflowObjCount);
+
+    REQUIRE_THROWS_AS(buf.as_objects<int>(overflowObjCount), Buffer::SizeError);
+    try {
+      [[maybe_unused]] auto _ = buf.as_objects<int>(overflowObjCount);
+      REQUIRE(false);
+    } catch (const Buffer::SizeError& e) {
+      REQUIRE(e.buffer_size == storage.size());
+      REQUIRE(e.num_objects == overflowObjCount);
+      REQUIRE(e.object_size == sizeof(int));
+    }
+  }
 }
 
 PF_TEST_CASE("as_objects_unchecked", "[core][Buffer][ObjectStorage]") {
@@ -86,6 +105,19 @@ PF_TEST_CASE("as_objects_unchecked", "[core][Buffer][ObjectStorage]") {
     auto obj_storage = buf.as_objects_unchecked<int>(tooManyObjs);
     REQUIRE(obj_storage.data == buf.data);
     REQUIRE(obj_storage.size == tooManyObjs);
+#endif
+  }
+
+  SECTION("object count whose byte size would overflow") {
+    constexpr std::size_t overflowObjCount =
+        std::numeric_limits<std::size_t>::max() / sizeof(int) + 1;
+    static_assert(overflowObjCount * sizeof(int) < overflowObjCount);
+#ifndef NDEBUG
+    REQUIRE_PF_REQUIRE_FAIL(buf.as_objects_unchecked<int>(overflowObjCount));
+#else
+    auto obj_storage = buf.as_objects_unchecked<int>(overflowObjCount);
+    REQUIRE(obj_storage.data == buf.data);
+    REQUIRE(obj_storage.size == overflowObjCount);
 #endif
   }
 
@@ -131,6 +163,13 @@ PF_TEST_CASE("try_as_objects", "[core][Buffer][ObjectStorage]") {
     constexpr std::size_t tooManyObjects = 1000;
     static_assert(tooManyObjects * sizeof(int) > storage.size());
     REQUIRE(!buf.try_as_objects<int>(tooManyObjects).has_value());
+  }
+
+  SECTION("object count whose byte size would overflow") {
+    constexpr std::size_t overflowObjCount =
+        std::numeric_limits<std::size_t>::max() / sizeof(int) + 1;
+    static_assert(overflowObjCount * sizeof(int) < overflowObjCount);
+    REQUIRE(!buf.try_as_objects<int>(overflowObjCount).has_value());
   }
 }
 
