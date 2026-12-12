@@ -23,6 +23,10 @@ public:
   using size_type = std::size_t;
   constexpr ConcurrentPoolArena() PF_NOEXCEPT = default;
 
+  /**
+   * @brief An allocated block plus its index, so it can be returned to the
+   *        pool by index, a null slot carries a null buffer and the null index
+   */
   struct Slot {
     Buffer buffer;
     size_type block_idx{};
@@ -140,39 +144,39 @@ public:
   }
 
   /**
-   * @brief Allocates a slot in the pool, returning the pointer to the allocated
-   * memory, the buffer size is the stride
-   *
-   *
+   * @brief Allocates a block, the returned buffer covers the user block size,
+   *        a null buffer is returned once the pool is exhausted
+   */
+  [[nodiscard]] Buffer
+  allocate() PF_NOEXCEPT {
+    const size_type block_idx = pop_block_();
+    if (block_idx == null) {
+      return Buffer::null();
+    }
+    return Buffer{.data = resolve(block_idx), .size = m_user_block_size};
+  }
+
+  /**
+   * @brief Allocates a block wrapped in a slot that also carries its index,
+   *        so it can be returned to the pool with @ref deallocate_slot
+   *        instead of the pointer to index round trip of @ref deallocate.
+   *        A null slot is returned once the pool is exhausted.
    */
   [[nodiscard]] Slot
-  allocate() PF_NOEXCEPT {
-    size_type head = m_free_head.load(std::memory_order_acquire);
-
-    for (;;) {
-      if (head == null) {
-        return Slot{.buffer = Buffer::null()};
-      }
-
-      const size_type head_block_idx = index_of(head);
-      const size_type next_block_idx = get_next_block_idx(head_block_idx);
-      const size_type generation = generation_of(head);
-      const size_type next_head =
-          next_block_idx == null ? null : tag_idx(generation, next_block_idx);
-
-      if (m_free_head.compare_exchange_weak(head, next_head, std::memory_order_acq_rel)) {
-        std::destroy_at(pointer_cast<size_type*>(&m_data[head_block_idx * stride()]));
-        return Slot{.buffer{.data = resolve(head_block_idx), .size = m_user_block_size},
-                    .block_idx = head_block_idx};
-      }
+  allocate_slot() PF_NOEXCEPT {
+    const size_type block_idx = pop_block_();
+    if (block_idx == null) {
+      return Slot{.buffer = Buffer::null(), .block_idx = null};
     }
+    return Slot{.buffer = Buffer{.data = resolve(block_idx), .size = m_user_block_size},
+                .block_idx = block_idx};
   }
 
   [[nodiscard]] Buffer
   allocate(size_type size, size_type alignment = alignof(std::max_align_t)) PF_NOEXCEPT {
     PF_REQUIRE(size <= block_size());
     PF_REQUIRE(alignment <= m_alignment);
-    return allocate().buffer;
+    return allocate();
   }
 
   void
@@ -192,9 +196,19 @@ public:
   }
 
   void
-  deallocate(Buffer& buffer) PF_NOEXCEPT {
+  deallocate(const Buffer& buffer) PF_NOEXCEPT {
     PF_REQUIRE(buffer.size <= block_size());
     deallocate(buffer.data);
+  }
+
+  /**
+   * @brief Returns a slot to the pool by index, sparing the pointer to index
+   *        round trip of @ref deallocate(const Buffer&)
+   */
+  void
+  deallocate_slot(const Slot& slot) PF_NOEXCEPT {
+    PF_REQUIRE(!slot.is_null(), "cannot deallocate a null slot");
+    deallocate(slot.block_idx);
   }
 
   void
@@ -221,6 +235,32 @@ private:
   size_type m_alignment{0};
   size_type m_stride{0};
   size_type m_user_block_size{0};
+
+  /**
+   * @brief Pops a block off the free list, returning its index or @ref null
+   *        when the pool is exhausted
+   */
+  [[nodiscard]] size_type
+  pop_block_() PF_NOEXCEPT {
+    size_type head = m_free_head.load(std::memory_order_acquire);
+
+    for (;;) {
+      if (head == null) {
+        return null;
+      }
+
+      const size_type head_block_idx = index_of(head);
+      const size_type next_block_idx = get_next_block_idx(head_block_idx);
+      const size_type generation = generation_of(head);
+      const size_type next_head =
+          next_block_idx == null ? null : tag_idx(generation, next_block_idx);
+
+      if (m_free_head.compare_exchange_weak(head, next_head, std::memory_order_acq_rel)) {
+        std::destroy_at(pointer_cast<size_type*>(&m_data[head_block_idx * stride()]));
+        return head_block_idx;
+      }
+    }
+  }
 
   constexpr void
   initialise_free_list() PF_NOEXCEPT {

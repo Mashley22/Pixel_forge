@@ -51,7 +51,7 @@ public:
 
   Buffer
   allocate() PF_NOEXCEPT {
-    return g_arena.allocate().buffer;
+    return g_arena.allocate();
   }
 
   void
