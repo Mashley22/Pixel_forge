@@ -92,7 +92,7 @@ isTagged(const ConcurrentPoolArena::Slot& slot) {
 drain(ConcurrentPoolArena& arena) {
   std::vector<ConcurrentPoolArena::Slot> slots;
   for (std::size_t i = 0; i < arena.block_capacity(); i++) {
-    const auto slot = arena.allocate();
+    const auto slot = arena.allocate_slot();
     REQUIRE_FALSE(slot.is_null());
     slots.push_back(slot);
   }
@@ -168,6 +168,35 @@ PF_TEST_CASE("pool arena exposes the geometry it was built with", "[mem][poolAre
           storage.data() + (blockCount - 1) * block_size);
 }
 
+PF_TEST_CASE("allocate and deallocate trade buffers like a memory resource",
+             "[mem][poolArena]") {
+  static_assert(Resource_c<ConcurrentPoolArena>);
+  static_assert(Resource_c<PoolArena>);
+
+  PoolStorage<blockCount * block_size> storage;
+  ConcurrentPoolArena arena{storage.params()};
+
+  // allocate hands out the block as a plain buffer sized to the user block
+  const Buffer block = arena.allocate();
+  REQUIRE_FALSE(block.is_null());
+  REQUIRE(block.size == block_size);
+  REQUIRE(block.data >= storage.data());
+  REQUIRE(block.data + block_size <= storage.data() + block_size * blockCount);
+  arena.deallocate(block);
+
+  // the slot path wraps the same block and returns it to the pool by index
+  const auto slot = arena.allocate_slot();
+  REQUIRE_FALSE(slot.is_null());
+  REQUIRE(slot.buffer.size == block_size);
+  REQUIRE(slot.buffer.data == arena.resolve(slot.block_idx));
+  arena.deallocate_slot(slot);
+
+  // neither path may lose a block
+  REQUIRE_FALSE(arena.full());
+  REQUIRE(drain(arena).size() == blockCount);
+  REQUIRE(arena.full());
+}
+
 PF_TEST_CASE("alloc hands out distinct, tagged, in range blocks", "[mem][poolArena]") {
   PoolStorage<blockCount * block_size> storage;
   ConcurrentPoolArena arena{storage.params()};
@@ -208,7 +237,7 @@ PF_TEST_CASE("alloc yields a null slot once the pool is exhausted", "[mem][poolA
   const auto slots = drain(arena);
   REQUIRE(arena.full());
 
-  const auto exhausted = arena.allocate();
+  const auto exhausted = arena.allocate_slot();
   REQUIRE(exhausted.is_null());
   REQUIRE(exhausted.buffer.is_null());
   REQUIRE(arena.full());
@@ -237,7 +266,7 @@ PF_TEST_CASE("dealloc returns the block and the pool reports free capacity",
   arena.deallocate(slots[freed].block_idx);
   REQUIRE_FALSE(arena.full());
 
-  const auto reused = arena.allocate();
+  const auto reused = arena.allocate_slot();
   REQUIRE_FALSE(reused.is_null());
   REQUIRE(reused.block_idx == slots[freed].block_idx);
   REQUIRE(reused.buffer.data == slots[freed].buffer.data);
@@ -266,7 +295,7 @@ PF_TEST_CASE("free blocks are handed back out last in, first out", "[mem][poolAr
 
   // the free list is a stack, so the block freed last comes out first
   for (auto it = freed.rbegin(); it != freed.rend(); ++it) {
-    const auto slot = arena.allocate();
+    const auto slot = arena.allocate_slot();
     REQUIRE_FALSE(slot.is_null());
     REQUIRE(slot.block_idx == *it);
   }
@@ -283,8 +312,8 @@ PF_TEST_CASE("dealloc by pointer matches dealloc by index", "[mem][poolArena]") 
   arena.deallocate(slots[4].buffer.data);
   REQUIRE_FALSE(arena.full());
 
-  const auto first = arena.allocate();
-  const auto second = arena.allocate();
+  const auto first = arena.allocate_slot();
+  const auto second = arena.allocate_slot();
   REQUIRE(first.block_idx == slots[4].block_idx);
   REQUIRE(second.block_idx == slots[2].block_idx);
   REQUIRE(arena.full());
@@ -404,9 +433,9 @@ PF_TEST_CASE("resolve rejects indices outside the pool", "[mem][poolArena]") {
   REQUIRE_PF_REQUIRE_FAIL(arena.resolve(std::numeric_limits<std::size_t>::max()));
 #endif
 
-  const auto slot = arena.allocate();
+  const auto slot = arena.allocate_slot();
   REQUIRE(arena.resolve(slot) == slot.buffer.data);
-  arena.deallocate(slot.block_idx);
+  arena.deallocate_slot(slot);
 }
 
 PF_TEST_CASE("create params are validated", "[mem][poolArena]") {
@@ -456,7 +485,7 @@ PF_TEST_CASE("move construction keeps the pool and nulls the source",
   PoolStorage<blockCount * block_size> storage;
   ConcurrentPoolArena arena{storage.params()};
 
-  const auto held = arena.allocate();
+  const auto held = arena.allocate_slot();
   REQUIRE_FALSE(held.is_null());
 
   ConcurrentPoolArena moved{std::move(arena)};
@@ -471,12 +500,12 @@ PF_TEST_CASE("move construction keeps the pool and nulls the source",
   // the block held before the move is still owned, not handed out again
   REQUIRE(moved.resolve(held.block_idx) == held.buffer.data);
 
-  const auto next = moved.allocate();
+  const auto next = moved.allocate_slot();
   REQUIRE_FALSE(next.is_null());
   REQUIRE(next.block_idx != held.block_idx);
 
-  moved.deallocate(next.block_idx);
-  moved.deallocate(held.block_idx);
+  moved.deallocate_slot(next);
+  moved.deallocate_slot(held);
 }
 
 PF_TEST_CASE("move assignment fills a null arena and rejects a live one",
@@ -493,15 +522,15 @@ PF_TEST_CASE("move assignment fills a null arena and rejects a live one",
   REQUIRE(target.block_capacity() == blockCount);
   REQUIRE_FALSE(target.full());
 
-  const auto slot = target.allocate();
+  const auto slot = target.allocate_slot();
   REQUIRE_FALSE(slot.is_null());
-  target.deallocate(slot.block_idx);
+  target.deallocate_slot(slot);
 
   ConcurrentPoolArena live{storage.params()};
 #ifdef PIXELFORGE_REQUIRE_THROWS_ON_FAILURE
   REQUIRE_PF_REQUIRE_FAIL(live = std::move(target));
 #endif
-  live.deallocate(live.allocate().block_idx);
+  live.deallocate_slot(live.allocate_slot());
 }
 
 PF_TEST_CASE("concurrent alloc dealloc churn never double hands a block out",
@@ -519,7 +548,7 @@ PF_TEST_CASE("concurrent alloc dealloc churn never double hands a block out",
 
   const auto worker = [&arena, &claims, &doubleClaims, &nullAllocs, &successfulAllocs]() {
     for (std::size_t i = 0; i < iterations; i++) {
-      const auto slot = arena.allocate();
+      const auto slot = arena.allocate_slot();
       if (slot.is_null()) {
         nullAllocs.fetch_add(1, std::memory_order::relaxed);
         continue;
@@ -575,7 +604,7 @@ PF_TEST_CASE("concurrent hand out gives every block to exactly one thread",
       retries.fetch_add(1, std::memory_order::relaxed);
       std::this_thread::yield();
     }
-    const auto slot = arena.allocate();
+    const auto slot = arena.allocate_slot();
     if (slot.is_null()) {
       return;
     }
