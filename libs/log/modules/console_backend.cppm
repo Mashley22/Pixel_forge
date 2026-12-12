@@ -47,8 +47,7 @@ public:
    *@param buf destination buffer; output is truncated to fit and NOT null
    * terminated
    *
-   *@return number of characters the FULL line occupies, which may exceed
-   * buf.size(); exactly min(return value, buf.size()) bytes were written
+   *@return number of characters actually written, at most buf.size()
    */
   [[nodiscard]] static std::size_t
   format_line(const Record& record, std::span<char> buf) PF_NOEXCEPT {

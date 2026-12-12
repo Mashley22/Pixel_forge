@@ -45,8 +45,7 @@ fmt_structure_impl(ImplFunc fmt_impl)
 }
 
 /**
- *@brief Fixed buffer plus the number of characters a formatting call
- * produced (or wanted to produce, when truncated)
+ *@brief Fixed buffer plus the number of characters a formatting call wrote
  *
  *@tparam BufLen storage size in bytes
  */
@@ -72,8 +71,7 @@ export struct FmtError : Exception {
  * @brief Formats into a caller provided buffer following std::format
  * semantics
  *
- * The output is truncated to fit @p buf; the return value still reflects
- * the untruncated length. The buffer is NOT null terminated.
+ * The output is truncated to fit @p buf. The buffer is NOT null terminated.
  *
  * @error_handling Fails upon an exception being thrown by the formatter.
  * if this inherits from std::exception or pf::exception it passes the
@@ -86,8 +84,7 @@ export struct FmtError : Exception {
  * @param format_str format string, compile time checked
  * @param args values to format
  *
- * @return number of characters the full output would occupy, which may
- * exceed buf.size()
+ * @return number of characters actually written, at most buf.size()
  */
 export template <typename ErrPolicy = ErrPolicyThrows<std::size_t, FmtError>,
                  class... VArgs>
@@ -105,7 +102,7 @@ fmt(std::span<char> buf, std::format_string<VArgs...> format_str, VArgs&&... arg
                          static_cast<std::iter_difference_t<char*>>(buf.size()),
                          format_str,
                          std::forward<VArgs>(args)...);
-    return ErrPolicy::success(static_cast<std::size_t>(size));
+    return static_cast<std::size_t>(out - buf.data());
   };
 
   return detail::fmt_structure_impl<ErrPolicy, std::size_t>(fmt_impl);
@@ -210,8 +207,9 @@ fmt_cstr(std::span<char> buf, std::format_string<VArgs...> format_str, VArgs&&..
                          static_cast<std::iter_difference_t<char*>>(buf.size() - 1),
                          format_str,
                          std::forward<VArgs>(args)...);
-    buf.data()[size] = '\0';
-    return static_cast<std::size_t>(size);
+    const auto written = static_cast<std::size_t>(out - buf.data());
+    buf.data()[written] = '\0';
+    return written;
   };
 
   return detail::fmt_structure_impl<ErrPolicy, std::size_t>(fmt_impl);
@@ -232,8 +230,7 @@ export template <class... VArgs>
 PF_PURE_FUNC [[nodiscard]] std::optional<std::size_t>
 try_fmt_cstr(std::span<char> buf,
              std::format_string<VArgs...> format_str,
-             VArgs&&... args)
-    PF_NOEXCEPT_COND(ErrPolicy::is_noexcept && !ErrPolicy::enabled) {
+             VArgs&&... args) PF_NOEXCEPT {
   PF_REQUIRE_ASSUME(format_str.get().size() < buf.size());
   return fmt_cstr<ErrPolicyOptional<std::size_t>>(
       buf, format_str, std::forward<VArgs>(args)...);
@@ -263,15 +260,15 @@ export template <std::size_t BufLen, class... VArgs>
 PF_PURE_FUNC [[nodiscard]] FmtResult<BufLen>
 fmt_cstr_unchecked(std::format_string<VArgs...> format_str, VArgs&&... args) {
   static constexpr std::string_view fail_msg = "format error";
-  return fmt<BufLen, ErrPolicyNothing<FmtResult<BufLen>, fail_msg>>(
+  return fmt_cstr<BufLen, ErrPolicyNothing<FmtResult<BufLen>, fail_msg>>(
       format_str, std::forward<VArgs>(args)...);
 }
 
 export template <std::size_t BufLen, class... VArgs>
 PF_PURE_FUNC [[nodiscard]] std::optional<FmtResult<BufLen>>
 try_cstr_fmt(std::format_string<VArgs...> format_str, VArgs&&... args) PF_NOEXCEPT {
-  return fmt<BufLen, ErrPolicyOptional<FmtResult<BufLen>>>(format_str,
-                                                           std::forward<VArgs>(args)...);
+  return fmt_cstr<BufLen, ErrPolicyOptional<FmtResult<BufLen>>>(
+      format_str, std::forward<VArgs>(args)...);
 }
 
 }
