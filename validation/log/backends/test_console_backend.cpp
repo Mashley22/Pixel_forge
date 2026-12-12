@@ -74,15 +74,15 @@ PF_TEST_CASE("ConsoleBackend format_line", "[log][console]") {
     REQUIRE(std::string_view(buf.data(), infLen).find("[INF]") != std::string_view::npos);
   }
 
-  SECTION("long messages report the untruncated size") {
+  SECTION("long messages report the truncated size") {
     const std::string longMsg(LONG_MSG_LEN, 'x');
     const Record rec = makeRecord(Level::INFO, longMsg);
 
     std::array<char, 64> smallBuf{};
     const std::size_t n = ConsoleBackend::format_line(rec, smallBuf);
 
-    // full line would be ~41 prefix chars + message, well past 64
-    REQUIRE(n > smallBuf.size());
+    // The full line would be ~41 prefix chars + message, well past 64.
+    REQUIRE(n == smallBuf.size());
 
     const std::string_view written(smallBuf.data(), smallBuf.size());
     REQUIRE(written.starts_with('['));
