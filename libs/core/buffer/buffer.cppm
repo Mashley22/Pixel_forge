@@ -95,8 +95,8 @@ struct BasicBuffer {
   struct Error : public Exception {
   public:
     template <std::size_t BufLen>
-    constexpr Error(const FmtResult<BufLen>& str)
-      : Exception(str.to_str_view()) PF_NOEXCEPT {}
+    constexpr Error(const FmtResult<BufLen>& str) PF_NOEXCEPT
+      : Exception(str.to_str_view()) {}
   };
 
   struct AlignmentError : Error {
@@ -113,9 +113,10 @@ struct BasicBuffer {
     size_type required_alignment{0};
     std::uintptr_t ptr_val{0};
 
-    constexpr AlignmentError(size_type alignment, std::uintptr_t ptr)
-      : Error(fmt<fmt_buf_size>(what_fmt, alignment, ptr)), required_alignment(alignment),
-        ptr_val(ptr) PF_NOEXCEPT {}
+    constexpr AlignmentError(size_type alignment, std::uintptr_t ptr) PF_NOEXCEPT
+      : Error(fmt<fmt_buf_size>(what_fmt, alignment, ptr)),
+        required_alignment(alignment),
+        ptr_val(ptr) {}
   };
 
   struct SizeError : Error {
@@ -133,9 +134,13 @@ struct BasicBuffer {
     size_type num_objects{0};
     size_type object_size{0};
 
-    constexpr SizeError(size_type buf_size, size_type num_objs, size_type obj_size)
+    constexpr SizeError(size_type buf_size,
+                        size_type num_objs,
+                        size_type obj_size) PF_NOEXCEPT
       : Error(fmt<fmt_buf_size>(what_fmt, buf_size, num_objs, obj_size)),
-        buffer_size(buf_size), num_objects(num_objs), object_size(obj_size) PF_NOEXCEPT {}
+        buffer_size(buf_size),
+        num_objects(num_objs),
+        object_size(obj_size) {}
   };
 
   template <PointerLike_c PtrT>
@@ -166,7 +171,9 @@ struct BasicBuffer {
              }
   [[nodiscard]] constexpr AlignmentErrPolicy::return_type
   as_objects(size_type num_objs)
-      PF_NOEXCEPT_COND(T_SizeErrPolicy::is_noexcept&& T_AlignmentErrPolicy::is_noexcept) {
+      PF_NOEXCEPT_COND((AlignmentErrPolicy::is_noexcept &&
+                        !AlignmentErrPolicy::enabled) &&
+                       (SizeErrPolicy::is_noexcept && !SizeErrPolicy::enabled)) {
 
     PF_CHECK_ERR_POLICY(AlignmentErrPolicy,
                         !is_aligned<T>(data),

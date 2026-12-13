@@ -43,11 +43,13 @@ public:
     size_type alignment{0};
   };
 
-  ConcurrentPoolArena(const CreateParams& params)
-    : m_free_head(0), m_data(params.buffer.data), m_cap_mask(params.block_count - 1),
+  ConcurrentPoolArena(const CreateParams& params) PF_NOEXCEPT
+    : m_free_head(0),
+      m_data(params.buffer.data),
+      m_cap_mask(params.block_count - 1),
       m_alignment(std::max(params.alignment, alignof(size_type))),
       m_stride(std::max(align(params.block_size, alignment()), sizeof(size_type))),
-      m_user_block_size(params.block_size) PF_NOEXCEPT {
+      m_user_block_size(params.block_size) {
     PF_REQUIRE(std::has_single_bit(params.block_size));
     PF_REQUIRE(std::has_single_bit(params.block_count));
     PF_REQUIRE(pointer_cast<std::uintptr_t>(params.buffer.data) % alignment() == 0);
@@ -310,11 +312,12 @@ public:
     size_type alignment{0};
   };
 
-  PoolArena(const CreateParams& params)
-    : m_data(params.buffer.data), m_block_capacity(params.block_count),
+  PoolArena(const CreateParams& params) PF_NOEXCEPT
+    : m_data(params.buffer.data),
+      m_block_capacity(params.block_count),
       m_alignment(std::max(params.alignment, alignof(void*))),
       m_stride(std::max(align(params.block_size, alignment()), sizeof(size_type))),
-      m_user_block_size(params.block_size) PF_NOEXCEPT {
+      m_user_block_size(params.block_size) {
     PF_REQUIRE(std::has_single_bit(params.block_size));
     PF_REQUIRE(std::has_single_bit(params.block_count));
     PF_REQUIRE(pointer_cast<std::uintptr_t>(params.buffer.data) % alignment() == 0);

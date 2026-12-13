@@ -292,7 +292,7 @@ private:
     template <class... VArgs>
     Node*
     emplace(const ObjectStorage<storage_type>& storage, VArgs&&... args)
-        PF_NOEXCEPT_COND(template Traits::is_nothrow_construct_v) {
+        PF_NOEXCEPT_COND(Traits::template is_nothrow_construct_v<VArgs...>) {
       PF_REQUIRE_ASSUME(storage.size == 1 && !m_front.is_null());
 
       return m_back.link(std::construct_at(

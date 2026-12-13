@@ -232,8 +232,7 @@ export template <class... VArgs>
 PF_PURE_FUNC [[nodiscard]] std::optional<std::size_t>
 try_fmt_cstr(std::span<char> buf,
              std::format_string<VArgs...> format_str,
-             VArgs&&... args)
-    PF_NOEXCEPT_COND(ErrPolicy::is_noexcept && !ErrPolicy::enabled) {
+             VArgs&&... args) PF_NOEXCEPT {
   PF_REQUIRE_ASSUME(format_str.get().size() < buf.size());
   return fmt_cstr<ErrPolicyOptional<std::size_t>>(
       buf, format_str, std::forward<VArgs>(args)...);

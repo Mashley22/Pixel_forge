@@ -247,7 +247,7 @@ public:
     }
   constexpr ErrPolicy::return_type
   emplace(VArgs&&... args) PF_NOEXCEPT_COND(
-      Traits::template is_nothrow_construct_v<V_args...>&& ErrPolicy::is_noexcept) {
+      Traits::template is_nothrow_construct_v<VArgs...>&& ErrPolicy::is_noexcept) {
     PF_CHECK_ERR_POLICY(ErrPolicy, full());
 
     std::construct_at(m_top, std::forward<VArgs>(args)...);
@@ -266,14 +266,14 @@ public:
   template <class... VArgs>
   constexpr ErrPolicyOptional<pointer>::return_type
   try_emplace(VArgs&&... args)
-      PF_NOEXCEPT_COND(Traits::template is_nothrow_construct_v<V_args...>) {
+      PF_NOEXCEPT_COND(Traits::template is_nothrow_construct_v<VArgs...>) {
     return emplace<ErrPolicyOptional<pointer>>(std::forward<VArgs>(args)...);
   }
 
   template <class... VArgs>
   pointer
   emplace_unchecked(VArgs&&... args)
-      PF_NOEXCEPT_COND(Traits::template is_nothrow_construct_v<V_args...>) {
+      PF_NOEXCEPT_COND(Traits::template is_nothrow_construct_v<VArgs...>) {
     static constexpr std::string_view func_info{PF_FUNC_INFO};
     return emplace<ErrPolicyNothing<pointer, func_info>>(std::forward<VArgs>(args)...);
   }

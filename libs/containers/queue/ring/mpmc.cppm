@@ -171,7 +171,8 @@ public:
    */
   template <class... VArgs>
   bool
-  try_emplace(VArgs&&... args) PF_NOEXCEPT_COND(template Traits::is_nothrow_construct_v) {
+  try_emplace(VArgs&&... args)
+      PF_NOEXCEPT_COND(Traits::template is_nothrow_construct_v<VArgs...>) {
 
     const size_type consumed = m_read.committed.load(std::memory_order_acquire);
     const size_type committed = m_write.committed.load(std::memory_order_acquire);
@@ -208,7 +209,7 @@ public:
   template <class... VArgs>
   bool
   wait_emplace(VArgs&&... args)
-      PF_NOEXCEPT_COND(template Traits::is_nothrow_construct_v) {
+      PF_NOEXCEPT_COND(Traits::template is_nothrow_construct_v<VArgs...>) {
     size_type reserved = 0;
 
     // taking the ticket and waiting for the tickets ahead are two phases, a
@@ -338,13 +339,15 @@ public:
 
   template <class... VArgs>
   bool
-  try_push(VArgs&&... args) PF_NOEXCEPT_COND(template Traits::is_nothrow_construct_v) {
+  try_push(VArgs&&... args)
+      PF_NOEXCEPT_COND(Traits::template is_nothrow_construct_v<VArgs...>) {
     return try_emplace(std::forward<VArgs>(args)...);
   }
 
   template <class... VArgs>
   bool
-  wait_push(VArgs&&... args) PF_NOEXCEPT_COND(template Traits::is_nothrow_construct_v) {
+  wait_push(VArgs&&... args)
+      PF_NOEXCEPT_COND(Traits::template is_nothrow_construct_v<VArgs...>) {
     return wait_emplace(std::forward<VArgs>(args)...);
   }
 
