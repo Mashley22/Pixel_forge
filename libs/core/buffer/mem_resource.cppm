@@ -1,6 +1,7 @@
 module;
 
 #include <concepts>
+#include <cstdint>
 #include <memory_resource>
 
 #include <PixelForge/core/macros.hpp>
@@ -12,13 +13,14 @@ import :buffer;
 export namespace pf::mem {
 
 template <typename Resource>
-concept Resource_c = 
-(std::copy_constructible<Resource> || std::move_constructible<Resource>) &&
-requires(Resource& resource, std::size_t alignment, std::size_t size, Buffer& buffer) {
-  { resource.allocate(size, alignment) } -> std::convertible_to<Buffer>;
-  { resource.allocate(size) } -> std::convertible_to<Buffer>;
-  { resource.deallocate(buffer) } -> std::convertible_to<void>;
-};
+concept Resource_c =
+    (std::copy_constructible<Resource> || std::move_constructible<Resource>) &&
+    requires(
+        Resource& resource, std::size_t alignment, std::size_t size, Buffer& buffer) {
+      { resource.allocate(size, alignment) } -> std::convertible_to<Buffer>;
+      { resource.allocate(size) } -> std::convertible_to<Buffer>;
+      { resource.deallocate(buffer) } -> std::convertible_to<void>;
+    };
 
 /**
  * @brief a resource that can report that it is null, e.g. one default
@@ -119,16 +121,38 @@ template <typename T>
 class std_memory_resource_adapter {
 public:
   std_memory_resource_adapter() PF_NOEXCEPT = default;
-  std_memory_resource_adapter(T* ptr) : m_resource(ptr) {}
+  explicit std_memory_resource_adapter(T* ptr) PF_NOEXCEPT : m_resource(ptr) {}
+
+  [[nodiscard]] bool
+  is_null() const PF_NOEXCEPT {
+    return m_resource == nullptr;
+  }
 
   [[nodiscard]] Buffer
   allocate(std::size_t size, std::size_t alignment = alignof(std::max_align_t)) {
-    return Buffer{.data = m_resource->allocate(size, alignment), .size = size};
+    PF_REQUIRE(!is_null(), "std_memory_resource_adapter: null memory resource");
+    return Buffer{.data = pointer_cast<std::byte*>(m_resource->allocate(size, alignment)),
+                  .size = size};
   }
 
+  /**
+   * @brief Deallocates the buffer with an alignment the caller provides
+   *
+   * For when the caller knows the alignment the allocation was made with,
+   * e.g. because it keeps it alongside the buffer, sidestepping the pointer
+   * recovery of @ref deallocate(const Buffer&)
+   */
   void
-  deallocate(const Buffer& buffer) {
-    m_resource->deallocate(static_cast<void*>(buffer.data));
+  deallocate(const Buffer& buffer, std::size_t alignment = alignof(std::max_align_t)) {
+    PF_REQUIRE(!is_null(), "std_memory_resource_adapter: null memory resource");
+    PF_REQUIRE(buffer.data != nullptr,
+               "std_memory_resource_adapter: cannot deallocate a null buffer");
+    PF_REQUIRE(alignment != 0 && (alignment & (alignment - 1)) == 0,
+               "std_memory_resource_adapter: alignment must be a power of two");
+    PF_REQUIRE(
+        pointer_cast<std::uintptr_t>(buffer.data) % alignment == 0,
+        "std_memory_resource_adapter: buffer is not aligned to the given alignment");
+    m_resource->deallocate(static_cast<void*>(buffer.data), buffer.size, alignment);
   }
 
   // dont let it instantiate this for non pmr adapters
@@ -136,10 +160,17 @@ public:
     requires std::derived_from<Other, std::pmr::memory_resource>
   [[nodiscard]] bool
   is_interoperable(const std_memory_resource_adapter<Other>& other) const {
+    PF_REQUIRE(!is_null() && !other.is_null(),
+               "std_memory_resource_adapter: null memory resource");
     return m_resource->is_equal(*other.m_resource);
   }
 
 private:
+
+  template <typename Other>
+    requires std::derived_from<Other, std::pmr::memory_resource>
+  friend class std_memory_resource_adapter;
+
   T* m_resource{nullptr};
 };
 
