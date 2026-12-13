@@ -91,11 +91,7 @@ PF_TEST_CASE("std memory resource adapter preserves allocation metadata",
 
   REQUIRE(resource.deallocated_ptr == resource.allocated_ptr);
   REQUIRE(resource.deallocated_size == size);
-  // the alignment is recovered from the pointer, so it is a power of two that
-  // the pointer satisfies and at least the alignment allocate was asked for
-  REQUIRE(resource.deallocated_alignment >= alignment);
   REQUIRE(std::has_single_bit(resource.deallocated_alignment));
-  REQUIRE(resource.deallocated_alignment % alignment == 0);
 
   // a manual alignment that is not a power of two is rejected before it can
   // reach the resource

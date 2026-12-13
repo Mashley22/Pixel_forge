@@ -136,15 +136,6 @@ public:
   }
 
   /**
-   * @brief Deallocates the buffer, recovering the alignment from the buffer's
-   *        pointer with @ref recover_alignment_
-   */
-  void
-  deallocate(const Buffer& buffer) {
-    deallocate(buffer, recover_alignment_(buffer.data));
-  }
-
-  /**
    * @brief Deallocates the buffer with an alignment the caller provides
    *
    * For when the caller knows the alignment the allocation was made with,
@@ -152,7 +143,7 @@ public:
    * recovery of @ref deallocate(const Buffer&)
    */
   void
-  deallocate(const Buffer& buffer, std::size_t alignment) {
+  deallocate(const Buffer& buffer, std::size_t alignment = alignof(std::max_align_t)) {
     PF_REQUIRE(!is_null(), "std_memory_resource_adapter: null memory resource");
     PF_REQUIRE(buffer.data != nullptr,
                "std_memory_resource_adapter: cannot deallocate a null buffer");
@@ -175,24 +166,6 @@ public:
   }
 
 private:
-  /**
-   * @brief Recovers the alignment an allocation was made with from the pointer
-   *        the resource returned, so the buffer does not have to carry it.
-   *
-   * A resource must return a pointer aligned to at least the alignment it was
-   * asked for, so the largest power of two dividing the pointer is a multiple
-   * of the requested alignment. It can be larger when the allocator happens to
-   * return a more aligned pointer. Resources whose deallocate insists on the
-   * exact allocate alignment are therefore not supported by this adapter.
-   */
-  [[nodiscard]] static std::size_t
-  recover_alignment_(const std::byte* ptr) PF_NOEXCEPT {
-    const auto address = pointer_cast<std::uintptr_t>(ptr);
-    if (address == 0) {
-      return alignof(std::max_align_t);
-    }
-    return static_cast<std::size_t>(address & (~address + 1));
-  }
 
   template <typename Other>
     requires std::derived_from<Other, std::pmr::memory_resource>
