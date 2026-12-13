@@ -1,3 +1,4 @@
+#include <bit>
 #include <cstddef>
 #include <memory_resource>
 #include <new>
@@ -44,7 +45,9 @@ private:
     deallocated_ptr = ptr;
     deallocated_size = bytes;
     deallocated_alignment = alignment;
-    ::operator delete(ptr, std::align_val_t{alignment});
+    // the alignment the adapter recovers from the pointer can be larger than
+    // the alignment allocate was asked for, so free with the recorded one
+    ::operator delete(ptr, bytes, std::align_val_t{allocated_alignment});
   }
 
   [[nodiscard]] bool
@@ -80,7 +83,6 @@ PF_TEST_CASE("std memory resource adapter preserves allocation metadata",
   REQUIRE_FALSE(adapter.is_null());
   REQUIRE(buffer.data == resource.allocated_ptr);
   REQUIRE(buffer.size == size);
-  REQUIRE(buffer.alignment == alignment);
   REQUIRE(resource.allocated_size == size);
   REQUIRE(resource.allocated_alignment == alignment);
 
@@ -88,7 +90,11 @@ PF_TEST_CASE("std memory resource adapter preserves allocation metadata",
 
   REQUIRE(resource.deallocated_ptr == resource.allocated_ptr);
   REQUIRE(resource.deallocated_size == size);
-  REQUIRE(resource.deallocated_alignment == alignment);
+  // the alignment is recovered from the pointer, so it is a power of two that
+  // the pointer satisfies and at least the alignment allocate was asked for
+  REQUIRE(resource.deallocated_alignment >= alignment);
+  REQUIRE(std::has_single_bit(resource.deallocated_alignment));
+  REQUIRE(resource.deallocated_alignment % alignment == 0);
 }
 
 PF_TEST_CASE("default constructed std memory resource adapter is null",

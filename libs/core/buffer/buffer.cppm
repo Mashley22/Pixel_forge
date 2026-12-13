@@ -60,8 +60,6 @@ struct BasicBuffer {
   using size_type = std::size_t;
   pointer data{nullptr};
   size_type size{0};
-  /** Allocation alignment, preserved for memory-resource deallocation. */
-  size_type alignment{alignof(std::max_align_t)};
 
   static constexpr BasicBuffer
   null() {
@@ -74,10 +72,8 @@ struct BasicBuffer {
   }
 
   static constexpr BasicBuffer
-  from(pointer ptr,
-       size_type sze,
-       size_type alloc_alignment = alignof(std::max_align_t)) PF_NOEXCEPT {
-    return BasicBuffer{.data = ptr, .size = sze, .alignment = alloc_alignment};
+  from(pointer ptr, size_type sze) PF_NOEXCEPT {
+    return BasicBuffer{.data = ptr, .size = sze};
   }
 
   static constexpr BasicBuffer
@@ -93,7 +89,7 @@ struct BasicBuffer {
   template <typename Other>
     requires std::convertible_to<value_type*, Other*>
   operator BasicBuffer<Other>() const noexcept {
-    return BasicBuffer<Other>{.data = data, .size = size, .alignment = alignment};
+    return BasicBuffer<Other>{.data = data, .size = size};
   }
 
   struct Error : public Exception {

@@ -847,7 +847,7 @@ private:
 
   [[nodiscard]] static Buffer
   node_buffer_(Node* node) PF_NOEXCEPT {
-    return Buffer::from(pointer_cast<std::byte*>(node), sizeof(Node), alignof(Node));
+    return Buffer::from(pointer_cast<std::byte*>(node), sizeof(Node));
   }
 
   /** a resource that reports itself null cannot be used, nor can the queue be */

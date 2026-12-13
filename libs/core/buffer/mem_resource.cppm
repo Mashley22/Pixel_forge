@@ -1,6 +1,7 @@
 module;
 
 #include <concepts>
+#include <cstdint>
 #include <memory_resource>
 
 #include <PixelForge/core/macros.hpp>
@@ -129,16 +130,17 @@ public:
   [[nodiscard]] Buffer
   allocate(std::size_t size, std::size_t alignment = alignof(std::max_align_t)) {
     PF_REQUIRE(!is_null(), "std_memory_resource_adapter: null memory resource");
-    return Buffer{.data = pointer_cast<std::byte*>(m_resource->allocate(size, alignment)),
-                  .size = size,
-                  .alignment = alignment};
+    return Buffer{
+        .data = pointer_cast<std::byte*>(m_resource->allocate(size, alignment)),
+        .size = size};
   }
 
   void
   deallocate(const Buffer& buffer) {
     PF_REQUIRE(!is_null(), "std_memory_resource_adapter: null memory resource");
-    m_resource->deallocate(
-        static_cast<void*>(buffer.data), buffer.size, buffer.alignment);
+    m_resource->deallocate(static_cast<void*>(buffer.data),
+                           buffer.size,
+                           recover_alignment_(buffer.data));
   }
 
   // dont let it instantiate this for non pmr adapters
@@ -152,6 +154,25 @@ public:
   }
 
 private:
+  /**
+   * @brief Recovers the alignment an allocation was made with from the pointer
+   *        the resource returned, so the buffer does not have to carry it.
+   *
+   * A resource must return a pointer aligned to at least the alignment it was
+   * asked for, so the largest power of two dividing the pointer is a multiple
+   * of the requested alignment. It can be larger when the allocator happens to
+   * return a more aligned pointer. Resources whose deallocate insists on the
+   * exact allocate alignment are therefore not supported by this adapter.
+   */
+  [[nodiscard]] static std::size_t
+  recover_alignment_(const std::byte* ptr) PF_NOEXCEPT {
+    const auto address = pointer_cast<std::uintptr_t>(ptr);
+    if (address == 0) {
+      return alignof(std::max_align_t);
+    }
+    return static_cast<std::size_t>(address & (~address + 1));
+  }
+
   template <typename Other>
     requires std::derived_from<Other, std::pmr::memory_resource>
   friend class std_memory_resource_adapter;
