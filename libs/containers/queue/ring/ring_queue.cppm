@@ -187,7 +187,7 @@ public:
     }
   constexpr ErrPolicy::return_type
   emplace(VArgs&&... args) PF_NOEXCEPT_COND(
-      Traits::template is_nothrow_construct_v<V_args...>&& ErrPolicy::is_noexcept) {
+      Traits::template is_nothrow_construct_v<VArgs...>&& ErrPolicy::is_noexcept) {
     PF_CHECK_ERR_POLICY(ErrPolicy, full());
 
     ASSUMPTIONS;
@@ -237,7 +237,7 @@ public:
   template <class... VArgs>
   [[nodiscard]] constexpr std::optional<pointer>
   try_emplace(VArgs&&... args)
-      PF_NOEXCEPT_COND(Traits::template is_nothrow_construct_v<V_args...>) {
+      PF_NOEXCEPT_COND(Traits::template is_nothrow_construct_v<VArgs...>) {
     return emplace<ErrPolicyOptional<pointer>, VArgs...>(std::forward<VArgs>(args)...);
   }
 
@@ -303,7 +303,7 @@ public:
   template <class... VArgs>
   constexpr reference
   force_emplace(VArgs&&... args)
-      PF_NOEXCEPT_COND(Traits::is_nothrow_construct_v<V_args...>) {
+      PF_NOEXCEPT_COND(Traits::template is_nothrow_construct_v<VArgs...>) {
     if (full()) {
       ASSUMPTIONS;
       std::destroy_at(std::addressof(front()));

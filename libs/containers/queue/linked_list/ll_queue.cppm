@@ -49,8 +49,8 @@ public:
       return m_next;
     }
   };
-  
-  //NOLINTNEXTLINE
+
+  // NOLINTNEXTLINE
   using Node = std::conditional_t<ForwardIterable_c<T>, T, NodeImpl>;
 
   struct Traits {
@@ -158,7 +158,7 @@ public:
     PF_REQUIRE_ASSUME(!empty());
     if constexpr (std::same_as<Node, NodeImpl>) {
       return m_back->val;
-    } else { 
+    } else {
       return *m_back;
     }
   }
@@ -168,7 +168,7 @@ public:
     PF_REQUIRE_ASSUME(!empty());
     if constexpr (std::same_as<Node, NodeImpl>) {
       return m_back->val;
-    } else { 
+    } else {
       return *m_back;
     }
   }
@@ -181,19 +181,16 @@ public:
   template <class... VArgs>
   void
   emplace(const ObjectStorage<storage_type>& storage, VArgs&&... args)
-      PF_NOEXCEPT_COND(template Traits::is_nothrow_construct_v) {
+      PF_NOEXCEPT_COND(Traits::template is_nothrow_construct_v<VArgs...>) {
     PF_REQUIRE_ASSUME(storage.size == 1);
 
     Node* const node = [&]() {
       if constexpr (ForwardIterable_c<T>) {
-        return std::construct_at(
-            pointer_cast<Node*>(storage.data), std::forward<VArgs>(args)...);
+        return std::construct_at(pointer_cast<Node*>(storage.data),
+                                 std::forward<VArgs>(args)...);
       } else {
         return std::construct_at(
-            pointer_cast<Node*>(storage.data),
-            nullptr,
-            std::forward<VArgs>(args)...
-        );
+            pointer_cast<Node*>(storage.data), nullptr, std::forward<VArgs>(args)...);
       }
     }();
 
@@ -402,10 +399,10 @@ public:
    *@note the copy is deep and independent of @p other, whose own nodes stay
    *  with it
    */
-  LLQueue(const LLQueue& other)
+  LLQueue(const LLQueue& other) PF_NOEXCEPT_COND(
+      Traits::is_nothrow_copy_construct_v&& Traits::is_nothrow_allocate_v&&
+          Traits::is_nothrow_resource_default_v)
     requires Traits::is_nothrow_resource_default_v
-  PF_NOEXCEPT_COND(Traits::is_nothrow_copy_construct_v&& Traits::is_nothrow_allocate_v&&
-                       Traits::is_nothrow_resource_default_v)
     : LLQueue(other, Resource{}) {}
 
   /**
@@ -414,9 +411,9 @@ public:
    */
   template <mem::Resource_c OtherResource>
     requires std::is_copy_constructible_v<T> && Traits::is_nothrow_resource_default_v
-  PF_NOEXCEPT_COND(Traits::is_nothrow_copy_construct_v&& Traits::is_nothrow_allocate_v&&
-                       Traits::is_nothrow_resource_default_v)
-  LLQueue(const LLQueue<T, OtherResource>& other)
+  LLQueue(const LLQueue<T, OtherResource>& other) PF_NOEXCEPT_COND(
+      Traits::is_nothrow_copy_construct_v&& Traits::is_nothrow_allocate_v&&
+          Traits::is_nothrow_resource_default_v)
     : LLQueue(other, Resource{}) {}
 
   /**
@@ -429,9 +426,9 @@ public:
   template <mem::Resource_c OtherResource>
     requires std::is_move_constructible_v<T> && Traits::is_nothrow_resource_default_v
   // NOLINTNEXTLINE(cppcoreguidelines-rvalue-reference-param-not-moved)
-  PF_NOEXCEPT_COND(Traits::is_nothrow_move_construct_v&& Traits::is_nothrow_allocate_v&&
-                       Traits::is_nothrow_resource_default_v)
-      LLQueue(LLQueue<T, OtherResource>&& other)
+  LLQueue(LLQueue<T, OtherResource>&& other) PF_NOEXCEPT_COND(
+      Traits::is_nothrow_move_construct_v&& Traits::is_nothrow_allocate_v&&
+          Traits::is_nothrow_resource_default_v)
     : LLQueue(std::move(other), Resource{}) {}
 
   /**
@@ -772,7 +769,8 @@ private:
   void
   move_from_(OtherQueue& other) {
     try {
-      for (auto* node = other.m_queue.front_node(); node != nullptr; node = node->next()) {
+      for (auto* node = other.m_queue.front_node(); node != nullptr;
+           node = node->next()) {
         emplace_unchecked(std::move(node->val));
       }
     } catch (...) {

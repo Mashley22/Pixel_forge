@@ -80,7 +80,7 @@ struct Payload : public Header {
 PF_TEST_EXPORT
 struct Block {
 public:
-  Block() : m_impl(Impl{}) PF_NOEXCEPT {}
+  Block() PF_NOEXCEPT : m_impl(Impl{}) {}
 
   PF_PURE_FUNC
   Block*
