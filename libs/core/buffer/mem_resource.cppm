@@ -13,13 +13,14 @@ import :buffer;
 export namespace pf::mem {
 
 template <typename Resource>
-concept Resource_c = 
-(std::copy_constructible<Resource> || std::move_constructible<Resource>) &&
-requires(Resource& resource, std::size_t alignment, std::size_t size, Buffer& buffer) {
-  { resource.allocate(size, alignment) } -> std::convertible_to<Buffer>;
-  { resource.allocate(size) } -> std::convertible_to<Buffer>;
-  { resource.deallocate(buffer) } -> std::convertible_to<void>;
-};
+concept Resource_c =
+    (std::copy_constructible<Resource> || std::move_constructible<Resource>) &&
+    requires(
+        Resource& resource, std::size_t alignment, std::size_t size, Buffer& buffer) {
+      { resource.allocate(size, alignment) } -> std::convertible_to<Buffer>;
+      { resource.allocate(size) } -> std::convertible_to<Buffer>;
+      { resource.deallocate(buffer) } -> std::convertible_to<void>;
+    };
 
 /**
  * @brief a resource that can report that it is null, e.g. one default
@@ -130,17 +131,37 @@ public:
   [[nodiscard]] Buffer
   allocate(std::size_t size, std::size_t alignment = alignof(std::max_align_t)) {
     PF_REQUIRE(!is_null(), "std_memory_resource_adapter: null memory resource");
-    return Buffer{
-        .data = pointer_cast<std::byte*>(m_resource->allocate(size, alignment)),
-        .size = size};
+    return Buffer{.data = pointer_cast<std::byte*>(m_resource->allocate(size, alignment)),
+                  .size = size};
   }
 
+  /**
+   * @brief Deallocates the buffer, recovering the alignment from the buffer's
+   *        pointer with @ref recover_alignment_
+   */
   void
   deallocate(const Buffer& buffer) {
+    deallocate(buffer, recover_alignment_(buffer.data));
+  }
+
+  /**
+   * @brief Deallocates the buffer with an alignment the caller provides
+   *
+   * For when the caller knows the alignment the allocation was made with,
+   * e.g. because it keeps it alongside the buffer, sidestepping the pointer
+   * recovery of @ref deallocate(const Buffer&)
+   */
+  void
+  deallocate(const Buffer& buffer, std::size_t alignment) {
     PF_REQUIRE(!is_null(), "std_memory_resource_adapter: null memory resource");
-    m_resource->deallocate(static_cast<void*>(buffer.data),
-                           buffer.size,
-                           recover_alignment_(buffer.data));
+    PF_REQUIRE(buffer.data != nullptr,
+               "std_memory_resource_adapter: cannot deallocate a null buffer");
+    PF_REQUIRE(alignment != 0 && (alignment & (alignment - 1)) == 0,
+               "std_memory_resource_adapter: alignment must be a power of two");
+    PF_REQUIRE(
+        pointer_cast<std::uintptr_t>(buffer.data) % alignment == 0,
+        "std_memory_resource_adapter: buffer is not aligned to the given alignment");
+    m_resource->deallocate(static_cast<void*>(buffer.data), buffer.size, alignment);
   }
 
   // dont let it instantiate this for non pmr adapters

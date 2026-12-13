@@ -1,5 +1,6 @@
 #include <bit>
 #include <cstddef>
+#include <cstdint>
 #include <memory_resource>
 #include <new>
 
@@ -95,6 +96,34 @@ PF_TEST_CASE("std memory resource adapter preserves allocation metadata",
   REQUIRE(resource.deallocated_alignment >= alignment);
   REQUIRE(std::has_single_bit(resource.deallocated_alignment));
   REQUIRE(resource.deallocated_alignment % alignment == 0);
+
+  // a manual alignment that is not a power of two is rejected before it can
+  // reach the resource
+  const Buffer second = adapter.allocate(size, alignment);
+  const void* last_deallocated = resource.deallocated_ptr;
+  REQUIRE_PF_REQUIRE_FAIL(adapter.deallocate(second, alignment + 8));
+
+  // so is one the pointer does not satisfy: an 8-aligned stack object is
+  // never 64-aligned
+  std::uint64_t misaligned_object = 0;
+  const Buffer misaligned{.data = pointer_cast<std::byte*>(&misaligned_object),
+                          .size = 8};
+  REQUIRE_PF_REQUIRE_FAIL(adapter.deallocate(misaligned, alignment));
+
+  // and a null buffer is rejected too
+  REQUIRE_PF_REQUIRE_FAIL(adapter.deallocate(Buffer::null(), alignment));
+
+  // the resource saw none of the rejected calls
+  REQUIRE(resource.deallocated_ptr == last_deallocated);
+  REQUIRE(resource.deallocated_size == size);
+
+  // deallocating with the alignment handed in manually reports exactly the
+  // alignment the caller gave
+  adapter.deallocate(second, alignment);
+
+  REQUIRE(resource.deallocated_ptr == resource.allocated_ptr);
+  REQUIRE(resource.deallocated_size == size);
+  REQUIRE(resource.deallocated_alignment == alignment);
 }
 
 PF_TEST_CASE("default constructed std memory resource adapter is null",
