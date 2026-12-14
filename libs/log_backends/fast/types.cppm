@@ -95,7 +95,6 @@ public:
   }
 
   // returns the number of payload bytes recorded
-  PF_PURE_FUNC
   [[nodiscard]] constexpr size_type
   add_record(const Record& record) {
     PF_REQUIRE(record.msg.size() > 0);
@@ -130,15 +129,28 @@ public:
     return new_payload->size;
   }
 
+  /**
+   * @brief The number of message bytes the next @ref add_record call can
+   *        record, or 0 when even the next payload header cannot fit
+   *
+   * Unlike the raw bytes past the last payload, this charges the alignment
+   * padding and the header of the next payload; the first record reuses the
+   * in-block `first` header, so it is not charged twice.
+   */
   PF_PURE_FUNC [[nodiscard]]
   constexpr size_type
   max_remaining_payload_capacity() const PF_NOEXCEPT {
     const auto start = pointer_cast<std::uintptr_t>(this);
 
-    const std::size_t used_capacity =
-        pointer_cast<std::uintptr_t>(last_payload()->end()) - start;
+    const std::uintptr_t next_data =
+        is_empty()
+            ? pointer_cast<std::uintptr_t>(last_payload()->end())
+            : pointer_cast<std::uintptr_t>(last_payload()->next_loc()) + sizeof(Header);
 
-    return block_size - used_capacity;
+    if (next_data > start + block_size) {
+      return 0;
+    }
+    return block_size - static_cast<size_type>(next_data - start);
   }
 
   PF_PURE_FUNC [[nodiscard]]
