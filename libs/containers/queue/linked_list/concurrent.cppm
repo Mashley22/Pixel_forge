@@ -293,7 +293,10 @@ private:
     Node*
     emplace(const ObjectStorage<storage_type>& storage, VArgs&&... args)
         PF_NOEXCEPT_COND(Traits::template is_nothrow_construct_v<VArgs...>) {
-      PF_REQUIRE_ASSUME(storage.size == 1 && !m_front.is_null());
+      // the null validation for the queue is the back side link(), it checks
+      // the pointer the producer owns, the consumer owned front must not be
+      // read here
+      PF_REQUIRE_ASSUME(storage.size == 1);
 
       return m_back.link(std::construct_at(
           pointer_cast<Node*>(storage.data), nullptr, std::forward<VArgs>(args)...));
