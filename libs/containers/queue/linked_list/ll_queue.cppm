@@ -734,7 +734,19 @@ private:
     T val = std::move(node->val);
 
     std::destroy_at(&node->val);
-    m_resource.deallocate(node_buffer_(node));
+
+    // nodes are taken from the resource with alignof(Node), they must go back
+    // with it too when the resource keeps track of the alignment, e.g. the
+    // std pmr adapter forwarding to aligned operator delete
+    if constexpr (requires(Resource& resource, Buffer& buffer) {
+                    {
+                      resource.deallocate(buffer, alignof(Node))
+                    } -> std::convertible_to<void>;
+                  }) {
+      m_resource.deallocate(node_buffer_(node), alignof(Node));
+    } else {
+      m_resource.deallocate(node_buffer_(node));
+    }
 
     return val;
   }
