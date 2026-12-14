@@ -1,3 +1,4 @@
+#include <array>
 #include <bit>
 #include <cstddef>
 #include <cstdint>
@@ -99,11 +100,11 @@ PF_TEST_CASE("std memory resource adapter preserves allocation metadata",
   const void* last_deallocated = resource.deallocated_ptr;
   REQUIRE_PF_REQUIRE_FAIL(adapter.deallocate(second, alignment + 8));
 
-  // so is one the pointer does not satisfy: an 8-aligned stack object is
-  // never 64-aligned
-  std::uint64_t misaligned_object = 0;
-  const Buffer misaligned{.data = pointer_cast<std::byte*>(&misaligned_object),
-                          .size = 8};
+  // so is one the pointer does not satisfy: an interior pointer of an over
+  // aligned array is always 8 mod 64, a plain stack object can land on any
+  // 16 byte multiple depending on the environment and the call stack layout
+  alignas(alignment) std::array<std::byte, alignment> backing{};
+  const Buffer misaligned{.data = backing.data() + 8, .size = 8};
   REQUIRE_PF_REQUIRE_FAIL(adapter.deallocate(misaligned, alignment));
 
   // and a null buffer is rejected too
