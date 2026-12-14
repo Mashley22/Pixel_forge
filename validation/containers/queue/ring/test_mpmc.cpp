@@ -129,9 +129,15 @@ PF_TEST_CASE("wait_push and wait_pop", "[containers][MPMCRingQueue]") {
 
   // a push blocks until a consumer frees a slot
   std::atomic<bool> pushed{false};
+  std::atomic<bool> pushFailed{false};
   std::thread producer([&] {
+    // the catch assertions are not thread safe, the outcome is recorded and
+    // checked once the thread is joined
     for (std::uint32_t i = 0; i < 4; ++i) {
-      REQUIRE(queue.wait_push(i));
+      if (!queue.wait_push(i)) {
+        pushFailed.store(true, std::memory_order_release);
+        return;
+      }
     }
     pushed.store(true, std::memory_order_release);
   });
@@ -144,6 +150,7 @@ PF_TEST_CASE("wait_push and wait_pop", "[containers][MPMCRingQueue]") {
   }
 
   producer.join();
+  REQUIRE_FALSE(pushFailed.load(std::memory_order_acquire));
   REQUIRE(pushed.load(std::memory_order_acquire));
   REQUIRE(queue.empty());
 }
