@@ -1,6 +1,8 @@
 option(PIXELFORGE_AGGRESSIVE_OPTIMISATIONS "Enable -O3 with LTO" OFF)
 option(PIXELFORGE_PERF_VAL "Performance validation" OFF)
 option(PIXELFORGE_TEST "Test build" OFF)
+option(PIXELFORGE_SANITIZE_ADDRESS "Build with AddressSanitizer" OFF)
+option(PIXELFORGE_SANITIZE_THREAD "Build with ThreadSanitizer" OFF)
 
 if(PIXELFORGE_TEST)
   add_compile_definitions(PIXELFORGE_TEST)
@@ -11,6 +13,22 @@ if(PIXELFORGE_PERF_VAL)
   if (NOT PIXELFORGE_AGGRESSIVE_OPTIMISATIONS)
     message(FATAL_ERROR "Please enable aggressive optimisations when building performance validations")
   endif()
+endif()
+
+if(PIXELFORGE_SANITIZE_ADDRESS AND PIXELFORGE_SANITIZE_THREAD)
+  message(FATAL_ERROR "AddressSanitizer and ThreadSanitizer cannot be combined, pick one")
+endif()
+
+if(PIXELFORGE_SANITIZE_ADDRESS)
+  message(STATUS "AddressSanitizer enabled")
+  add_compile_options(-fsanitize=address -fno-omit-frame-pointer)
+  add_link_options(-fsanitize=address)
+endif()
+
+if(PIXELFORGE_SANITIZE_THREAD)
+  message(STATUS "ThreadSanitizer enabled")
+  add_compile_options(-fsanitize=thread -fno-omit-frame-pointer)
+  add_link_options(-fsanitize=thread)
 endif()
 
 if(PIXELFORGE_AGGRESSIVE_OPTIMISATIONS)

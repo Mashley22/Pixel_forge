@@ -86,7 +86,25 @@
           "CMAKE_C_COMPILER": "gcc",
           "CMAKE_CXX_COMPILER": "g++"
         }
+      },
+    {
+      "name": "asan_validation",
+      "displayName": "asan validation",
+      "description": "debug clang build for the unit tests with AddressSanitizer",
+      "inherits": "debug_validation",
+      "cacheVariables": {
+        "PIXELFORGE_SANITIZE_ADDRESS": "ON"
       }
+    },
+    {
+      "name": "tsan_validation",
+      "displayName": "tsan validation",
+      "description": "debug clang build for the unit tests with ThreadSanitizer",
+      "inherits": "debug_validation",
+      "cacheVariables": {
+        "PIXELFORGE_SANITIZE_THREAD": "ON"
+      }
+    }
     ],
     "buildPresets": [
     {
@@ -112,6 +130,14 @@
     {
       "name": "gcc_perf_val",
       "configurePreset": "gcc_perf_val"
+    },
+    {
+      "name": "asan_validation",
+      "configurePreset": "asan_validation"
+    },
+    {
+      "name": "tsan_validation",
+      "configurePreset": "tsan_validation"
     }
   ]
 }
