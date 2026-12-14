@@ -52,6 +52,10 @@ public:
       m_user_block_size(params.block_size) {
     PF_REQUIRE(std::has_single_bit(params.block_size));
     PF_REQUIRE(std::has_single_bit(params.block_count));
+    // the head tag needs a bit above the index and generation fields to mark
+    // a claim with
+    PF_REQUIRE(params.block_count <= (size_type{1} << static_cast<size_type>(
+                                          std::numeric_limits<size_type>::digits - 2)));
     PF_REQUIRE(pointer_cast<std::uintptr_t>(params.buffer.data) % alignment() == 0);
     PF_REQUIRE(params.buffer.size == params.block_count * m_stride);
     initialise_free_list();
@@ -181,13 +185,29 @@ public:
     return allocate();
   }
 
+  /**
+   * @brief Returns a block to the pool by pushing it onto the free list
+   *
+   * @note a claimed head is never pushed past: a popper holding the claim
+   *       reads the head block's link, so pushing past it would unfreeze the
+   *       link under its feet. The claim is always released in bounded steps,
+   *       the spin below is bounded with it
+   */
   void
   deallocate(size_type block_idx) PF_NOEXCEPT {
-    size_type head = m_free_head.load(std::memory_order_acquire);
     size_type* const ptr = pointer_cast<size_type*>(resolve(block_idx));
     for (;;) {
+      size_type head = m_free_head.load(std::memory_order_acquire);
+
+      // the null tag carries the claimed bit, an exhausted pool stays
+      // pushable
+      if (head != null && (head & claimed_bit) != 0) {
+        continue;
+      }
+
       std::construct_at(ptr, head == null ? null : index_of(head));
       const size_type generation = head == null ? 0 : generation_of(head);
+
       if (m_free_head.compare_exchange_weak(
               head,
               tag_idx(bump_generation(generation), block_idx),
@@ -229,6 +249,13 @@ public:
 private:
   static constexpr size_type null = std::numeric_limits<size_type>::max();
 
+  /**
+   * @brief the top bit of the head tag, set while a popper owns the head and
+   *        reads its link, see @ref pop_block_
+   */
+  static constexpr size_type claimed_bit =
+      size_type{1} << static_cast<size_type>(std::numeric_limits<size_type>::digits - 1);
+
   PF_CACHE_LINE_ALIGN_VAR
   std::atomic<size_type> m_free_head{null};
 
@@ -241,25 +268,56 @@ private:
   /**
    * @brief Pops a block off the free list, returning its index or @ref null
    *        when the pool is exhausted
+   *
+   * @note the head is claimed before its link is read: without the claim a
+   *       popper reading through a stale snapshot races with the block being
+   *       popped, handed out and pushed back in the meantime, since the link
+   *       lives in the block bytes the next owner writes. Holding the claim
+   *       freezes the head: pushes spin on it, so the link read cannot
+   *       race, and the claim is always released in bounded steps by
+   *       completing the pop
    */
   [[nodiscard]] size_type
   pop_block_() PF_NOEXCEPT {
-    size_type head = m_free_head.load(std::memory_order_acquire);
-
     for (;;) {
+      size_type head = m_free_head.load(std::memory_order_acquire);
+
       if (head == null) {
         return null;
       }
 
-      const size_type head_block_idx = index_of(head);
-      const size_type next_block_idx = get_next_block_idx(head_block_idx);
-      const size_type generation = generation_of(head);
-      const size_type next_head =
-          next_block_idx == null ? null : tag_idx(generation, next_block_idx);
+      if ((head & claimed_bit) != 0) {
+        // another popper holds the claim, it releases it in bounded steps
+        continue;
+      }
 
-      if (m_free_head.compare_exchange_weak(head, next_head, std::memory_order_acq_rel)) {
-        std::destroy_at(pointer_cast<size_type*>(&m_data[head_block_idx * stride()]));
-        return head_block_idx;
+      const size_type head_block_idx = index_of(head);
+      const size_type claim = head | claimed_bit;
+
+      if (!m_free_head.compare_exchange_weak(head, claim, std::memory_order_acq_rel)) {
+        continue;
+      }
+
+      // a successful exchange leaves the expected holding the unclaimed
+      // value, adopt the claim the head now carries
+      head = claim;
+
+      for (;;) {
+        const size_type next_block_idx = get_next_block_idx(head_block_idx);
+        const size_type generation = generation_of(claim);
+        const size_type next_head =
+            next_block_idx == null ? null : tag_idx(generation, next_block_idx);
+
+        if (m_free_head.compare_exchange_weak(
+                head, next_head, std::memory_order_acq_rel)) {
+          return head_block_idx;
+        }
+
+        if (head != claim) {
+          // unreachable while pushes respect the claim, kept so a future
+          // protocol change degrades to a retry instead of a deadlock
+          break;
+        }
       }
     }
   }
@@ -286,7 +344,7 @@ private:
 
   [[nodiscard]] constexpr size_type
   generation_of(size_type tagged) const PF_NOEXCEPT {
-    return (tagged & ~m_cap_mask);
+    return (tagged & ~(m_cap_mask | claimed_bit));
   }
 
   [[nodiscard]] constexpr size_type
@@ -296,7 +354,9 @@ private:
 
   [[nodiscard]] constexpr size_type
   bump_generation(size_type generation) const PF_NOEXCEPT {
-    return generation + block_capacity();
+    // the claimed bit is masked off so a generation wrapping around the top
+    // can never masquerade as a claim
+    return (generation + block_capacity()) & ~claimed_bit;
   }
 };
 
