@@ -24,7 +24,7 @@ memzero(void* dest, std::size_t count) PF_NOEXCEPT {
 }
 
 constexpr void
-memzero(Buffer& buffer) PF_NOEXCEPT {
+memzero(const Buffer& buffer) PF_NOEXCEPT {
   memzero(buffer.data, buffer.size);
 }
 

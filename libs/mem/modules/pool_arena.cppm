@@ -43,7 +43,7 @@ public:
     size_type alignment{0};
   };
 
-  ConcurrentPoolArena(const CreateParams& params) PF_NOEXCEPT
+  explicit ConcurrentPoolArena(const CreateParams& params) PF_NOEXCEPT
     : m_free_head(0),
       m_data(params.buffer.data),
       m_cap_mask(params.block_count - 1),
@@ -372,7 +372,7 @@ public:
     size_type alignment{0};
   };
 
-  PoolArena(const CreateParams& params) PF_NOEXCEPT
+  explicit PoolArena(const CreateParams& params) PF_NOEXCEPT
     : m_data(params.buffer.data),
       m_block_capacity(params.block_count),
       m_alignment(std::max(params.alignment, alignof(void*))),

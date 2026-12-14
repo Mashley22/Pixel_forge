@@ -32,7 +32,7 @@ public:
   };
 
   LinearArena() = delete;
-  constexpr LinearArena(const ObjectStorage<storage_type> storage) PF_NOEXCEPT
+  constexpr explicit LinearArena(const ObjectStorage<storage_type> storage) PF_NOEXCEPT
     : m_stack(storage) {}
 
   [[nodiscard]] constexpr size_type

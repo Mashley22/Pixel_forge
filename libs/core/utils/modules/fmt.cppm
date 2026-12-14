@@ -64,7 +64,7 @@ struct FmtResult {
 };
 
 export struct FmtError : Exception {
-  FmtError(const char* what) : Exception(what) {}
+  explicit FmtError(const char* what) : Exception(what) {}
 };
 
 /**

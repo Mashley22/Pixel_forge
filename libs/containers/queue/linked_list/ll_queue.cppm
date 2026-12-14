@@ -411,6 +411,8 @@ public:
    */
   template <mem::Resource_c OtherResource>
     requires std::is_copy_constructible_v<T> && Traits::is_nothrow_resource_default_v
+  // implicit, mirrors the same-resource copy constructor
+  // NOLINTNEXTLINE(cppcoreguidelines-explicit-constructor,misc-explicit-constructor)
   LLQueue(const LLQueue<T, OtherResource>& other) PF_NOEXCEPT_COND(
       Traits::is_nothrow_copy_construct_v&& Traits::is_nothrow_allocate_v&&
           Traits::is_nothrow_resource_default_v)
@@ -425,7 +427,9 @@ public:
    */
   template <mem::Resource_c OtherResource>
     requires std::is_move_constructible_v<T> && Traits::is_nothrow_resource_default_v
-  // NOLINTNEXTLINE(cppcoreguidelines-rvalue-reference-param-not-moved)
+  // implicit, mirrors the same-resource move constructor, and taking over the
+  // source's node chain need not move the queue parameter itself
+  // NOLINTNEXTLINE(cppcoreguidelines-explicit-constructor,misc-explicit-constructor,cppcoreguidelines-rvalue-reference-param-not-moved)
   LLQueue(LLQueue<T, OtherResource>&& other) PF_NOEXCEPT_COND(
       Traits::is_nothrow_move_construct_v&& Traits::is_nothrow_allocate_v&&
           Traits::is_nothrow_resource_default_v)

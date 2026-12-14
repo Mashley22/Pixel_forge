@@ -19,7 +19,7 @@ public:
 
   static constexpr size_type block_count =
       PIXELFORGE_FAST_LOG_BACKEND_COLLECTOR_BLOCK_COUNT;
-  using alloc_func = std::byte* (*) (size_type size, size_type alignment);
+  using alloc_func = std::byte* (*)(size_type size, size_type alignment);
   using dealloc_func = void (*)(const Buffer&);
 
   Collector(const alloc_func& allocate, const dealloc_func& deallocate) {

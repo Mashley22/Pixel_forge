@@ -65,6 +65,8 @@ struct RequireFailTerminate {
 struct RequireFailThrow {
   [[noreturn]] constexpr static void
   fail(const std::string_view msg, const std::source_location loc) {
+    // RequireFail is an aggregate payload caught by type, not std::exception-derived
+    // NOLINTNEXTLINE(bugprone-std-exception-baseclass)
     throw RequireFail{.msg = msg, .loc = loc};
   }
 };

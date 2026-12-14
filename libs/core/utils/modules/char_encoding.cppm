@@ -23,8 +23,8 @@ public:
   /**
    *@brief Remembers @p chr so callers can inspect the offending input
    */
-  constexpr InvalidCharToHexError(char chr) PF_NOEXCEPT : Exception(what_arg),
-                                                          m_chr(chr) {}
+  constexpr explicit InvalidCharToHexError(char chr) PF_NOEXCEPT : Exception(what_arg),
+                                                                   m_chr(chr) {}
 
   /**
    *@brief The character that could not be converted
@@ -49,8 +49,8 @@ public:
   /**
    *@brief Remembers @p val so callers can inspect the offending input
    */
-  constexpr InvalidHexToCharError(int val) PF_NOEXCEPT : Exception(what_arg),
-                                                         m_val(val) {}
+  constexpr explicit InvalidHexToCharError(int val) PF_NOEXCEPT : Exception(what_arg),
+                                                                  m_val(val) {}
 
   /**
    *@brief The value that could not be converted
@@ -97,6 +97,8 @@ char_to_int(char chr) {
   std::size_t pos = TDigitSet.find(chr);
 
   if (pos == std::string_view::npos) {
+    // pf error types deliberately stay decoupled from std::exception, see Exception
+    // NOLINTNEXTLINE(bugprone-std-exception-baseclass)
     throw InvalidCharToHexError(chr);
   }
 
@@ -120,6 +122,8 @@ export template <std::size_t BaseT = DEFAULT_BASE,
 [[nodiscard]] constexpr char
 int_to_char(int value) {
   if (value < 0 || value >= BaseT) {
+    // pf error types deliberately stay decoupled from std::exception, see Exception
+    // NOLINTNEXTLINE(bugprone-std-exception-baseclass)
     throw InvalidHexToCharError(value);
   }
 

@@ -439,8 +439,7 @@ PF_TEST_CASE("construction and type traits", "[containers][LLQueue]") {
     static_assert(std::is_same_v<Queue::const_pointer, const std::uint32_t*>);
     static_assert(std::is_same_v<Queue::storage_type, Node>);
     static_assert(std::is_same_v<Queue::resource_type, CountingResource>);
-    static_assert(std::is_convertible_v<
-        decltype(std::declval<Node&>().next()), Node*>);
+    static_assert(std::is_convertible_v<decltype(std::declval<Node&>().next()), Node*>);
     static_assert(Queue::Traits::is_nothrow_allocate_v);
     static_assert(
         std::is_same_v<pf::containers::LLQueue<std::uint32_t, CountingResource>, Queue>);

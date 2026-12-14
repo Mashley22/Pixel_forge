@@ -166,7 +166,6 @@ public:
   }
 
 private:
-
   template <typename Other>
     requires std::derived_from<Other, std::pmr::memory_resource>
   friend class std_memory_resource_adapter;
