@@ -23,6 +23,7 @@ jobs:
           - gcc_debug_validation
           - gcc_release_validation
           - asan_validation
+          - tsan_validation
 
     steps:
 
