@@ -557,6 +557,10 @@ PF_TEST_CASE("concurrent alloc dealloc churn never double hands a block out",
       if (claims[slot.block_idx].fetch_add(1, std::memory_order::acq_rel) != 0) {
         doubleClaims.fetch_add(1, std::memory_order::relaxed);
       }
+      // the tag write covers the block bytes the free list link lives in,
+      // so the churn also stresses the arena reading a block another thread
+      // may still be writing
+      tagBlock(slot.buffer.data, slot.block_idx, slot.buffer.size);
       claims[slot.block_idx].fetch_sub(1, std::memory_order::acq_rel);
       arena.deallocate(slot.buffer.data);
     }
