@@ -1,5 +1,5 @@
 export module PixelForge.log.backends;
 
-#ifdef PIXELFORGE_ENABLE_FAST_BACKEND
-export import PixelForge.log.backends.fast;
+#ifdef PIXELFORGE_ENABLE_FAST_LOG_BACKEND
+export import PixelForge.logging.backends.fast;
 #endif
