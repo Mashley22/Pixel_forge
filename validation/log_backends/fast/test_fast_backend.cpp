@@ -205,7 +205,6 @@ PF_TEST_CASE("Logger allocator", "[log][backends][fast]") {
     return at >= first && at < last;
   };
 
-  // the logger's own pool serves the first block_count blocks
   std::array<Buffer, block_count> pool_blocks{};
   for (Buffer& block : pool_blocks) {
     block = alloc.allocate();
@@ -214,18 +213,15 @@ PF_TEST_CASE("Logger allocator", "[log][backends][fast]") {
     REQUIRE(block.size == block_size);
   }
 
-  // a served block hosts a block and its records
   Block& served = *std::construct_at(pf::pointer_cast<Block*>(pool_blocks[0].data));
   pf::log::Record record;
   record.msg = "logger block";
   REQUIRE(served.add_record(record) == record.msg.size());
 
-  // the instance pool is exhausted, the collector serves the fallback block
   const Buffer fallback = alloc.allocate();
   REQUIRE(!fallback.is_null());
   REQUIRE(!in_pool(fallback));
 
-  // blocks are returned to the pool they were allocated from
   for (const Buffer& block : pool_blocks) {
     alloc.deallocate(block);
   }
@@ -236,13 +232,11 @@ PF_TEST_CASE("Logger allocator", "[log][backends][fast]") {
     REQUIRE(in_pool(recycled));
   }
 
-  // the collector block recycles through the collector's shared pool
   const Buffer served_again = alloc.allocate();
   REQUIRE(!in_pool(served_again));
   REQUIRE(served_again.data == fallback.data);
 
 #ifdef PIXELFORGE_REQUIRE_THROWS_ON_FAILURE
-  // a null block is rejected
   REQUIRE_PF_REQUIRE_FAIL(alloc.deallocate(Buffer::null()));
 
   // an interior pointer into the local pool is rejected rather than
@@ -255,13 +249,12 @@ PF_TEST_CASE("Logger allocator", "[log][backends][fast]") {
   REQUIRE(recycled_block.data == pool_blocks[0].data);
   REQUIRE(recycled_block.size == block_size);
 
-  // a local block with the wrong size is rejected, the block itself is
-  // unaffected and still returns cleanly afterwards
+  // a local block with the wrong size is rejected but the block itself
+  // is unaffected and still returns cleanly afterwards
   const Buffer wrong_size{.data = pool_blocks[1].data, .size = block_size - 1};
   REQUIRE_PF_REQUIRE_FAIL(alloc.deallocate(wrong_size));
   alloc.deallocate(pool_blocks[1]);
 
-  // null pool storage is rejected rather than touched
   Logger::CreateParams null_params{.storage = Buffer::null(), .block_count = 2};
   REQUIRE_PF_REQUIRE_FAIL(([&] { Logger rejected{null_params, collector}; }()));
 #endif

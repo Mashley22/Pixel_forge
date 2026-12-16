@@ -68,23 +68,18 @@ public:
     deallocate(const Buffer& block) PF_NOEXCEPT {
       PF_REQUIRE(!block.is_null(), "cannot deallocate a null block");
       if (in_local_pool_range(block)) {
-        PF_REQUIRE(block.size == block_size,
-                   "a block from the logger's own pool must have the pool "
-                   "block size");
         const std::uintptr_t offset = pointer_cast<std::uintptr_t>(block.data) -
                                       pointer_cast<std::uintptr_t>(m_pool_storage.data);
-        PF_REQUIRE(offset % block_size == 0,
-                   "a block from the logger's own pool must start at a "
-                   "block boundary");
+        PF_REQUIRE(block.size == block_size && offset % block_size == 0,
+                   "a block from the logger's own pool must have the pool "
+                   "block size and start at a block boundary");
         m_pool.deallocate(block);
         return;
       }
-      // only pointers fully outside the local pool reach here, assumed to
-      // be blocks the collector handed out through this logger. exact
-      // validation of those needs a Collector::owns() check, which lands
-      // with the collector-instance refactor; until then forwarding a
-      // foreign or another logger's block here is the caller's contract
-      // violation
+      // blocks outside the local pool are assumed collector-issued; exact
+      // ownership (Collector::owns()) is deferred to the collector refactor,
+      // so forwarding a foreign or another logger's block is a caller
+      // contract violation
       m_collector->deallocate(block);
     }
 
