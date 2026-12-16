@@ -54,7 +54,7 @@ public:
       if (!block.is_null()) {
         return block;
       }
-      return m_collector.allocate();
+      return m_collector->allocate();
     }
 
     /**
@@ -67,7 +67,7 @@ public:
         m_pool.deallocate(block);
         return;
       }
-      m_collector.deallocate(block);
+      m_collector->deallocate(block);
     }
 
   private:
@@ -75,7 +75,7 @@ public:
 
     Allocator(const Buffer& storage, size_type block_count, Collector& collector)
       : m_pool(pool_params(storage, block_count)), m_pool_storage(storage),
-        m_collector(collector) {}
+        m_collector(&collector) {}
 
     /**
      * @brief Validates the pool storage before the arena touches it and
@@ -107,7 +107,7 @@ public:
 
     mem::ConcurrentPoolArena m_pool;
     Buffer m_pool_storage{};
-    Collector& m_collector;
+    Collector* m_collector;
   };
 
   /**
