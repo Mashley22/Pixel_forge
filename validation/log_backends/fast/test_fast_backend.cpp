@@ -301,10 +301,10 @@ PF_TEST_CASE("Collector can be constructed again after destruction",
 PF_TEST_CASE("Collector rejects a null allocation", "[log][backends][fast]") {
   // regression (M6): a null return used to hit a bare `throw;` outside a
   // catch block (undefined behaviour / terminate), it now surfaces as
-  // std::bad_alloc and leaves no poisoned state behind
+  // CollectorError and leaves no poisoned state behind
   REQUIRE_THROWS_AS(
       ([&] { Collector rejected{collector_null_alloc, collector_storage_dealloc}; }()),
-      std::bad_alloc);
+      CollectorError);
 
   // a subsequent construction with a working allocator succeeds and serves
   // blocks

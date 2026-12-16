@@ -3,7 +3,7 @@ module;
 #include <bit>
 #include <cstddef>
 #include <cstdint>
-#include <new>
+#include <string_view>
 #include <utility>
 
 #include <PixelForge/core/macros.hpp>
@@ -17,6 +17,18 @@ import :types;
 namespace pf::log::fast_backend {
 
 /**
+ * @brief Error thrown by Collector on allocation failure
+ */
+export class CollectorError : public pf::Exception {
+public:
+  CollectorError() : pf::Exception("Collector: allocation failed") {}
+
+  explicit CollectorError(const char* msg) : pf::Exception(msg) {}
+
+  explicit CollectorError(std::string_view msg) : pf::Exception(msg) {}
+};
+
+/**
  * @brief Owns the shared block pool handed out to loggers as a fallback
  *        once a logger's own pool is exhausted
  *
@@ -27,8 +39,8 @@ namespace pf::log::fast_backend {
  * @note Allocation contract: alloc_func(size, alignment) must return
  *       `size` usable bytes aligned to `alignment`. It may instead signal
  *       failure by returning nullptr, or by following the standard throwing
- *       allocation contract and letting std::bad_alloc propagate. A null
- *       return is reported by the Collector as std::bad_alloc.
+ *       allocation contract and letting CollectorError propagate. A null
+ *       return is reported by the Collector as CollectorError.
  *       dealloc_func receives the exact Buffer that was allocated (the same
  *       pointer and the same size passed to alloc_func) and must release it;
  *       it is never called with a buffer that was not allocated this way.
@@ -36,7 +48,7 @@ namespace pf::log::fast_backend {
  *       throw: it is called from the PF_NOEXCEPT destructor and from the
  *       constructor's catch path. A misaligned buffer returned by
  *       alloc_func is freed via dealloc_func and then rejected (require
- *       failure, or std::bad_alloc under non-terminating policies) and
+ *       failure, or CollectorError under non-terminating policies) and
  *       never reaches the arena.
  */
 export class Collector {
@@ -56,17 +68,20 @@ public:
     : m_deallocator(deallocate) {
     PF_REQUIRE(allocate != nullptr && deallocate != nullptr,
                "Collector: alloc_func and dealloc_func must not be null");
-    if (allocate == nullptr || deallocate == nullptr) throw std::bad_alloc{};
+    // NOLINTNEXTLINE(bugprone-std-exception-baseclass)
+    if (allocate == nullptr || deallocate == nullptr) throw CollectorError{};
 
     constexpr size_type storage_size = block_count * block_size;
     std::byte* buf = allocate(storage_size, alignof(Payload));
 
-    if (buf == nullptr) throw std::bad_alloc{};
+    // NOLINTNEXTLINE(bugprone-std-exception-baseclass)
+    if (buf == nullptr) throw CollectorError{};
 
     if (pointer_cast<std::uintptr_t>(buf) % alignof(Payload) != 0) {
       deallocate(Buffer{.data = buf, .size = storage_size});
       PF_REQUIRE(false, "Collector: alloc_func returned a misaligned buffer");
-      throw std::bad_alloc{};
+      // NOLINTNEXTLINE(bugprone-std-exception-baseclass)
+      throw CollectorError{};
     }
 
     m_buf = buf;
