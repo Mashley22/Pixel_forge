@@ -4,7 +4,6 @@ module;
 #include <atomic>
 #include <bit>
 #include <cstddef>
-#include <cstring>
 #include <limits>
 #include <memory>
 #include <utility>
@@ -205,7 +204,12 @@ public:
         continue;
       }
 
-      std::construct_at(ptr, head == null ? null : index_of(head));
+      // the link write is a relaxed atomic: its ordering comes entirely from
+      // the head CAS protocol below (the release of the successful exchange
+      // publishes it to the popper that claims the head), the atomic access
+      // only makes the sharing visible to the thread sanitizer
+      std::atomic_ref<size_type>(*ptr).store(head == null ? null : index_of(head),
+                                             std::memory_order_relaxed);
       const size_type generation = head == null ? 0 : generation_of(head);
 
       if (m_free_head.compare_exchange_weak(
@@ -330,11 +334,14 @@ private:
     }
   }
 
-  constexpr size_type
+  size_type
   get_next_block_idx(size_type block_idx) const PF_NOEXCEPT {
-    size_type next_idx{0};
-    std::memcpy(&next_idx, &m_data[block_idx * stride()], sizeof(size_type));
-    return next_idx;
+    // same as the link write in deallocate: the popper reads this only after
+    // claiming the head, so a relaxed atomic load suffices and the access is
+    // visible to the thread sanitizer
+    return std::atomic_ref<size_type>(
+               *pointer_cast<size_type*>(&m_data[block_idx * stride()]))
+        .load(std::memory_order_relaxed);
   }
 
   [[nodiscard]] constexpr size_type
