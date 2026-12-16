@@ -245,6 +245,22 @@ PF_TEST_CASE("Logger allocator", "[log][backends][fast]") {
   // a null block is rejected
   REQUIRE_PF_REQUIRE_FAIL(alloc.deallocate(Buffer::null()));
 
+  // an interior pointer into the local pool is rejected rather than
+  // pushed onto a free list, and the pool still serves the block
+  const Buffer interior{.data = pool_blocks[0].data + alignof(Payload),
+                        .size = block_size};
+  REQUIRE_PF_REQUIRE_FAIL(alloc.deallocate(interior));
+  alloc.deallocate(pool_blocks[0]);
+  const Buffer recycled_block = alloc.allocate();
+  REQUIRE(recycled_block.data == pool_blocks[0].data);
+  REQUIRE(recycled_block.size == block_size);
+
+  // a local block with the wrong size is rejected, the block itself is
+  // unaffected and still returns cleanly afterwards
+  const Buffer wrong_size{.data = pool_blocks[1].data, .size = block_size - 1};
+  REQUIRE_PF_REQUIRE_FAIL(alloc.deallocate(wrong_size));
+  alloc.deallocate(pool_blocks[1]);
+
   // null pool storage is rejected rather than touched
   Logger::CreateParams null_params{.storage = Buffer::null(), .block_count = 2};
   REQUIRE_PF_REQUIRE_FAIL(([&] { Logger rejected{null_params, collector}; }()));

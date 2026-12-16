@@ -59,14 +59,32 @@ public:
 
     /**
      * @brief Returns a block to the pool it was allocated from
+     *
+     * @note a block whose data lies in the logger's own pool storage is
+     *       validated for exact provenance and rejected if malformed,
+     *       never forwarded to the collector
      */
     void
     deallocate(const Buffer& block) PF_NOEXCEPT {
       PF_REQUIRE(!block.is_null(), "cannot deallocate a null block");
-      if (allocated_from_pool(block)) {
+      if (in_local_pool_range(block)) {
+        PF_REQUIRE(block.size == block_size,
+                   "a block from the logger's own pool must have the pool "
+                   "block size");
+        const std::uintptr_t offset = pointer_cast<std::uintptr_t>(block.data) -
+                                      pointer_cast<std::uintptr_t>(m_pool_storage.data);
+        PF_REQUIRE(offset % block_size == 0,
+                   "a block from the logger's own pool must start at a "
+                   "block boundary");
         m_pool.deallocate(block);
         return;
       }
+      // only pointers fully outside the local pool reach here, assumed to
+      // be blocks the collector handed out through this logger. exact
+      // validation of those needs a Collector::owns() check, which lands
+      // with the collector-instance refactor; until then forwarding a
+      // foreign or another logger's block here is the caller's contract
+      // violation
       m_collector->deallocate(block);
     }
 
@@ -93,12 +111,14 @@ public:
     }
 
     /**
-     * @brief Whether the block lies within the logger's own pool storage,
-     *        the only provenance besides the collector's shared pool
+     * @brief Whether the block's start lies within the logger's own pool
+     *        storage, the only provenance besides the collector's shared
+     *        pool. range membership only: exact provenance (block size
+     *        and block-aligned start) is validated in @ref deallocate
      */
     PF_PURE_FUNC [[nodiscard]]
     constexpr bool
-    allocated_from_pool(const Buffer& block) const PF_NOEXCEPT {
+    in_local_pool_range(const Buffer& block) const PF_NOEXCEPT {
       const std::uintptr_t first = pointer_cast<std::uintptr_t>(m_pool_storage.data);
       const std::uintptr_t last = first + m_pool_storage.size;
       const std::uintptr_t at = pointer_cast<std::uintptr_t>(block.data);
