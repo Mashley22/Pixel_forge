@@ -19,6 +19,11 @@ namespace pf::log::fast_backend {
  *        own block allocator, which serves blocks from the logger's own
  *        pool and falls back to the collector's shared pool once that is
  *        exhausted
+ *
+ * @note Drop policy: logging never blocks the producer. On pool/queue
+ *       exhaustion the affected record is dropped, counted via
+ *       @ref records_dropped, and leaves a gap in the record stream
+ *       (future: per-logger sequence number).
  */
 export class Logger {
 public:
@@ -147,8 +152,26 @@ public:
     return m_allocator;
   }
 
+  /**
+   * @brief Number of records dropped due to pool/queue exhaustion
+   */
+  [[nodiscard]] std::size_t
+  records_dropped() const PF_NOEXCEPT {
+    return m_records_dropped;
+  }
+
+  /**
+   * @brief Records that a record was dropped; called by log() on
+   *        pool/queue exhaustion
+   */
+  void
+  record_dropped() PF_NOEXCEPT {
+    ++m_records_dropped;
+  }
+
 private:
   Allocator m_allocator;
+  std::size_t m_records_dropped{0};
 };
 
 }
