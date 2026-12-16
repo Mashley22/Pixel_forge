@@ -172,8 +172,7 @@ PF_TEST_CASE("Block truncates an oversized record", "[log][backends][fast]") {
   REQUIRE(block.first()->is_last);
 }
 
-// the collector is a process-wide arena, these serve its caller-provided
-// storage once per test binary
+// these serve a collector instance's caller-provided storage
 std::byte*
 collector_storage_alloc(std::size_t size, std::size_t /*alignment*/) {
   return pf::pointer_cast<std::byte*>(::operator new(size));
@@ -183,6 +182,26 @@ void
 collector_storage_dealloc(const pf::Buffer& buf) {
   ::operator delete(pf::pointer_cast<void*>(buf.data));
 }
+
+std::byte*
+collector_null_alloc(std::size_t /*size*/, std::size_t /*alignment*/) {
+  return nullptr;
+}
+
+#ifdef PIXELFORGE_REQUIRE_THROWS_ON_FAILURE
+// deliberately misaligned: one byte past a valid aligned allocation, the
+// dealloc counterpart steps back to the base so the allocation is freed
+// correctly rather than leaked
+std::byte*
+collector_misaligned_alloc(std::size_t size, std::size_t /*alignment*/) {
+  return pf::pointer_cast<std::byte*>(::operator new(size + 1)) + 1;
+}
+
+void
+collector_misaligned_dealloc(const pf::Buffer& buf) {
+  ::operator delete(pf::pointer_cast<void*>(buf.data - 1));
+}
+#endif
 
 using pf::Buffer;
 using pf::RequireFail;
@@ -250,5 +269,70 @@ PF_TEST_CASE("Logger allocator", "[log][backends][fast]") {
   REQUIRE_PF_REQUIRE_FAIL(([&] { Logger rejected{null_params, collector}; }()));
 #endif
 }
+
+PF_TEST_CASE("Collector can be constructed again after destruction",
+             "[log][backends][fast]") {
+  // regression (B1): the collector state used to be process-wide and was
+  // never cleared on destruction, so a second Collector could not be
+  // constructed in the same process
+  for (std::size_t attempt = 0; attempt < 2; ++attempt) {
+    Collector collector{collector_storage_alloc, collector_storage_dealloc};
+
+    alignas(Payload) std::array<std::byte, block_size> storage{};
+    const Buffer pool_storage{.data = storage.data(), .size = storage.size()};
+    Logger::CreateParams params{.storage = pool_storage, .block_count = 1};
+    Logger logger{params, collector};
+    Logger::Allocator& alloc = logger.allocator();
+
+    const Buffer own = alloc.allocate();
+    REQUIRE(!own.is_null());
+    REQUIRE(own.data == storage.data());
+
+    // the logger's own pool holds one block, the next allocation falls
+    // back to this collector's shared pool
+    const Buffer fallback = alloc.allocate();
+    REQUIRE(!fallback.is_null());
+    REQUIRE(fallback.data != own.data);
+    REQUIRE(fallback.size == block_size);
+
+    alloc.deallocate(own);
+    alloc.deallocate(fallback);
+  }
+}
+
+PF_TEST_CASE("Collector rejects a null allocation", "[log][backends][fast]") {
+  // regression (M6): a null return used to hit a bare `throw;` outside a
+  // catch block (undefined behaviour / terminate), it now surfaces as
+  // std::bad_alloc and leaves no poisoned state behind
+  REQUIRE_THROWS_AS(
+      ([&] { Collector rejected{collector_null_alloc, collector_storage_dealloc}; }()),
+      std::bad_alloc);
+
+  // a subsequent construction with a working allocator succeeds and serves
+  // blocks
+  Collector collector{collector_storage_alloc, collector_storage_dealloc};
+  const Buffer block = collector.allocate();
+  REQUIRE(!block.is_null());
+  REQUIRE(block.size == block_size);
+  collector.deallocate(block);
+}
+
+#ifdef PIXELFORGE_REQUIRE_THROWS_ON_FAILURE
+PF_TEST_CASE("Collector rejects a misaligned allocation", "[log][backends][fast]") {
+  // guarded like the other negative tests: on terminate policies the
+  // require failure ends the process, so this expectation only holds
+  // where require failures throw
+  REQUIRE_PF_REQUIRE_FAIL(([&] {
+    Collector rejected{collector_misaligned_alloc, collector_misaligned_dealloc};
+  }()));
+
+  // the misaligned buffer was freed via the dealloc counterpart and no
+  // state is poisoned: a working collector can still be constructed
+  Collector collector{collector_storage_alloc, collector_storage_dealloc};
+  const Buffer block = collector.allocate();
+  REQUIRE(!block.is_null());
+  collector.deallocate(block);
+}
+#endif
 
 }

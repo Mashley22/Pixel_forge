@@ -1,6 +1,10 @@
 module;
 
+#include <bit>
 #include <cstddef>
+#include <cstdint>
+#include <new>
+#include <utility>
 
 #include <PixelForge/core/macros.hpp>
 
@@ -12,6 +16,23 @@ import :types;
 
 namespace pf::log::fast_backend {
 
+/**
+ * @brief Owns the shared block pool handed out to loggers as a fallback
+ *        once a logger's own pool is exhausted
+ *
+ * @note Lifetime: a Collector must outlive every Logger using it. A Logger
+ *       holds a raw Collector* and dereferences it on allocation, so
+ *       destroying the Collector first leaves the Logger dangling.
+ *
+ * @note Allocation contract: alloc_func(size, alignment) must return
+ *       `size` usable bytes aligned to `alignment`. It may instead signal
+ *       failure by returning nullptr, or by following the standard throwing
+ *       allocation contract and letting std::bad_alloc propagate. A null
+ *       return is reported by the Collector as std::bad_alloc.
+ *       dealloc_func receives the exact Buffer that was allocated (the same
+ *       pointer and the same size passed to alloc_func) and must release it;
+ *       it is never called with a buffer that was not allocated this way.
+ */
 export class Collector {
 
 public:
@@ -19,50 +40,72 @@ public:
 
   static constexpr size_type block_count =
       PIXELFORGE_FAST_LOG_BACKEND_COLLECTOR_BLOCK_COUNT;
+  static_assert(std::has_single_bit(block_count),
+                "the collector block count must be a power of two");
+
   using alloc_func = std::byte* (*)(size_type size, size_type alignment);
   using dealloc_func = void (*)(const Buffer&);
 
-  Collector(const alloc_func& allocate, const dealloc_func& deallocate) {
-    PF_REQUIRE_ASSUME(g_arena.is_null() && g_deallocator == nullptr);
-    g_deallocator = deallocate;
-    std::byte* buf = allocate(block_count * block_size, alignof(Payload));
+  Collector(const alloc_func& allocate, const dealloc_func& deallocate)
+    : m_deallocator(deallocate) {
+    constexpr size_type storage_size = block_count * block_size;
+    std::byte* buf = allocate(storage_size, alignof(Payload));
 
-    if (buf == nullptr) throw;
+    if (buf == nullptr) throw std::bad_alloc{};
 
-    g_buf = buf;
+    if (pointer_cast<std::uintptr_t>(buf) % alignof(Payload) != 0) {
+      deallocate(Buffer{.data = buf, .size = storage_size});
+      PF_REQUIRE(false, "Collector: alloc_func returned a misaligned buffer");
+      // only reached when the require fail policy returns (log-and-continue);
+      // never hand a misaligned buffer to the arena
+      throw std::bad_alloc{};
+    }
+
+    m_buf = buf;
 
     const mem::ConcurrentPoolArena::CreateParams params = {
-        .buffer = {.data = g_buf, .size = block_count * block_size},
+        .buffer = {.data = m_buf, .size = storage_size},
         .block_size = block_size,
         .block_count = block_count,
         .alignment = alignof(Payload)};
 
-    g_arena = mem::ConcurrentPoolArena(params);
+    try {
+      m_arena = mem::ConcurrentPoolArena(params);
+    } catch (...) {
+      deallocate(Buffer{.data = m_buf, .size = storage_size});
+      m_buf = nullptr;
+      m_deallocator = nullptr;
+      throw;
+    }
   }
 
   PF_DELETE_COPY_CONSTRUCTOR(Collector);
   PF_DELETE_MOVE_CONSTRUCTOR(Collector);
 
   ~Collector() PF_NOEXCEPT {
-    if (g_arena.is_null()) return;
+    if (m_buf == nullptr) return;
 
-    g_deallocator(Buffer{.data = g_buf, .size = block_size * block_count});
+    const dealloc_func deallocator = std::exchange(m_deallocator, nullptr);
+    std::byte* buf = std::exchange(m_buf, nullptr);
+    if (deallocator != nullptr) {
+      deallocator(Buffer{.data = buf, .size = block_size * block_count});
+    }
   }
 
   Buffer
   allocate() PF_NOEXCEPT {
-    return g_arena.allocate();
+    return m_arena.allocate();
   }
 
   void
   deallocate(const Buffer& buf) PF_NOEXCEPT {
-    g_arena.deallocate(buf);
+    m_arena.deallocate(buf);
   }
 
 private:
-  inline static mem::ConcurrentPoolArena g_arena{};
-  inline static std::byte* g_buf{nullptr};
-  inline static dealloc_func g_deallocator{nullptr};
+  mem::ConcurrentPoolArena m_arena{};
+  std::byte* m_buf{nullptr};
+  dealloc_func m_deallocator{nullptr};
 };
 
 }
