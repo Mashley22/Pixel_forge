@@ -56,8 +56,6 @@ public:
     : m_deallocator(deallocate) {
     PF_REQUIRE(allocate != nullptr && deallocate != nullptr,
                "Collector: alloc_func and dealloc_func must not be null");
-    // only reached when the require fail policy returns (log-and-continue);
-    // never call through a null function pointer
     if (allocate == nullptr || deallocate == nullptr) throw std::bad_alloc{};
 
     constexpr size_type storage_size = block_count * block_size;
@@ -68,8 +66,6 @@ public:
     if (pointer_cast<std::uintptr_t>(buf) % alignof(Payload) != 0) {
       deallocate(Buffer{.data = buf, .size = storage_size});
       PF_REQUIRE(false, "Collector: alloc_func returned a misaligned buffer");
-      // only reached when the require fail policy returns (log-and-continue);
-      // never hand a misaligned buffer to the arena
       throw std::bad_alloc{};
     }
 

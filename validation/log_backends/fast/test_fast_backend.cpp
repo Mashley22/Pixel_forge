@@ -82,7 +82,6 @@ PF_TEST_CASE("Block record sized to remaining capacity", "[log][backends][fast]"
   REQUIRE(second == remaining);
   REQUIRE(block.max_remaining_payload_capacity() == 0);
 
-  // exactly full, nothing more fits
   record.msg = "z";
   const std::size_t third = block.add_record(record);
   REQUIRE(third == 0);
@@ -113,7 +112,6 @@ PF_TEST_CASE("Block fills without overflowing", "[log][backends][fast]") {
   REQUIRE(recorded > 0);
   REQUIRE(block.max_remaining_payload_capacity() == 0);
 
-  // the payload chain stays inside the block
   const Payload* payload = block.first();
   for (std::size_t i = 0; i < recorded; ++i) {
     REQUIRE(payload->size == 1);
@@ -132,7 +130,6 @@ PF_TEST_CASE("Block rejects a record that cannot fit", "[log][backends][fast]") 
   const std::string one_byte{"a"};
   record.msg = one_byte;
 
-  // fill until a truncated fragment would be tiny
   while (block.max_remaining_payload_capacity() >= 64) {
     const std::size_t recorded = block.add_record(record);
     REQUIRE(recorded == 1);
@@ -154,8 +151,6 @@ PF_TEST_CASE("Block truncates an oversized record", "[log][backends][fast]") {
   std::memset(buffer.data(), 0, buffer.size());
   Block& block = *std::construct_at(pf::pointer_cast<Block*>(buffer.data()));
 
-  // a message larger than the block is truncated to the reported capacity
-  // and exactly fills the block
   const std::size_t capacity = block.max_remaining_payload_capacity();
   REQUIRE(capacity >= 64);
   const std::string oversized(2 * block_size, 'c');
