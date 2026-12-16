@@ -25,8 +25,8 @@ CMake options (`options.cmake`):
 - `PIXELFORGE_TEST` — build the unit tests (`validation/`)
 - `PIXELFORGE_PERF_VAL` — build the performance benchmarks (`benchmarks/`); implies `PIXELFORGE_TEST`, and is a `FATAL_ERROR` unless aggressive optimisations are on
 - `PIXELFORGE_AGGRESSIVE_OPTIMISATIONS` — `-O3` with LTO/IPO when supported
-- `PIXELFORGE_SANITIZE_ADDRESS` — build with AddressSanitizer (`asan_validation` preset)
-- `PIXELFORGE_SANITIZE_THREAD` — build with ThreadSanitizer (`tsan_validation` preset); the two sanitizers are mutually exclusive
+- `PIXELFORGE_SANITIZE_ADDRESS` — build with AddressSanitizer and UndefinedBehaviorSanitizer (`asan_validation` preset)
+- `PIXELFORGE_SANITIZE_THREAD` — build with ThreadSanitizer (`tsan_validation` preset); mutually exclusive with AddressSanitizer
 
 ## Lint & format
 
