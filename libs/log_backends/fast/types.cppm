@@ -189,13 +189,14 @@ private:
   struct Impl {
     alignas(alignof(Payload)) Block* next{nullptr};
 
+    // Runtime-only cache of the last payload in the chain; updated on every
+    // append. Stored before `first` so it does not overlap the first
+    // payload's data region.
+    Payload* tail{&first};
+
     static constexpr Header initial_header = {.size = 0, .is_last = true};
 
     Payload first{initial_header};
-
-    // Runtime-only cache of the last payload in the chain; updated on every
-    // append.
-    Payload* tail{&first};
   };
 
   union FixedSizeImpl {
