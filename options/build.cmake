@@ -20,9 +20,9 @@ if(PIXELFORGE_SANITIZE_ADDRESS AND PIXELFORGE_SANITIZE_THREAD)
 endif()
 
 if(PIXELFORGE_SANITIZE_ADDRESS)
-  message(STATUS "AddressSanitizer enabled")
-  add_compile_options(-fsanitize=address -fno-omit-frame-pointer)
-  add_link_options(-fsanitize=address)
+  message(STATUS "AddressSanitizer and UndefinedBehaviorSanitizer enabled")
+  add_compile_options(-fsanitize=address,undefined -fno-omit-frame-pointer -fno-sanitize-recover=all)
+  add_link_options(-fsanitize=address,undefined)
 endif()
 
 if(PIXELFORGE_SANITIZE_THREAD)
