@@ -104,7 +104,7 @@ struct Payload : public Header {
 PF_TEST_EXPORT
 struct Block {
 public:
-  Block() PF_NOEXCEPT : m_impl(Impl{}) {}
+  Block() PF_NOEXCEPT : m_impl{} { std::construct_at(&m_impl.impl); }
 
   PF_PURE_FUNC
   Block*
@@ -187,6 +187,8 @@ public:
 
 private:
   struct Impl {
+    Impl() = default;
+
     alignas(alignof(Payload)) Block* next{nullptr};
 
     // Runtime-only cache of the last payload in the chain; updated on every
