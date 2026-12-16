@@ -134,9 +134,11 @@ public:
     if (is_empty()) {
       new_payload = &m_impl.impl.first;
     } else {
-      new_payload = std::construct_at(last_payload()->next_loc());
-      last_payload()->is_last = false;
+      new_payload = std::construct_at(m_impl.impl.tail->next_loc());
+      m_impl.impl.tail->is_last = false;
     }
+
+    m_impl.impl.tail = new_payload;
 
     *static_cast<Header*>(new_payload) = Header{
         .time = record.time,
@@ -168,8 +170,8 @@ public:
 
     const std::uintptr_t next_data =
         is_empty()
-            ? pointer_cast<std::uintptr_t>(last_payload()->end())
-            : pointer_cast<std::uintptr_t>(last_payload()->next_loc()) + sizeof(Header);
+            ? pointer_cast<std::uintptr_t>(m_impl.impl.tail->end())
+            : pointer_cast<std::uintptr_t>(m_impl.impl.tail->next_loc()) + sizeof(Header);
 
     if (next_data > start + block_size) {
       return 0;
@@ -190,6 +192,10 @@ private:
     static constexpr Header initial_header = {.size = 0, .is_last = true};
 
     Payload first{initial_header};
+
+    // Runtime-only cache of the last payload in the chain; updated on every
+    // append.
+    Payload* tail{&first};
   };
 
   union FixedSizeImpl {
@@ -203,21 +209,13 @@ private:
   PF_PURE_FUNC [[nodiscard]]
   constexpr const Payload*
   last_payload() const PF_NOEXCEPT {
-    const Payload* next_payload = &m_impl.impl.first;
-    while (!next_payload->is_last) {
-      next_payload = next_payload->next();
-    }
-    return next_payload;
+    return m_impl.impl.tail;
   }
 
   PF_PURE_FUNC [[nodiscard]]
   constexpr Payload*
   last_payload() PF_NOEXCEPT {
-    Payload* next_payload = &m_impl.impl.first;
-    while (!next_payload->is_last) {
-      next_payload = next_payload->next();
-    }
-    return next_payload;
+    return m_impl.impl.tail;
   }
 
   PF_PURE_FUNC [[nodiscard]]
