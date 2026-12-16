@@ -59,14 +59,27 @@ public:
 
     /**
      * @brief Returns a block to the pool it was allocated from
+     *
+     * @note a block whose data lies in the logger's own pool storage is
+     *       validated for exact provenance and rejected if malformed,
+     *       never forwarded to the collector
      */
     void
     deallocate(const Buffer& block) PF_NOEXCEPT {
       PF_REQUIRE(!block.is_null(), "cannot deallocate a null block");
-      if (allocated_from_pool(block)) {
+      if (allocated_from_local_pool(block)) {
+        const std::uintptr_t offset = pointer_cast<std::uintptr_t>(block.data) -
+                                      pointer_cast<std::uintptr_t>(m_pool_storage.data);
+        PF_REQUIRE(block.size == block_size && offset % block_size == 0,
+                   "a block from the logger's own pool must have the pool "
+                   "block size and start at a block boundary");
         m_pool.deallocate(block);
         return;
       }
+      // blocks outside the local pool are assumed collector-issued; exact
+      // ownership (Collector::owns()) is deferred to the collector refactor,
+      // so forwarding a foreign or another logger's block is a caller
+      // contract violation
       m_collector->deallocate(block);
     }
 
@@ -93,12 +106,14 @@ public:
     }
 
     /**
-     * @brief Whether the block lies within the logger's own pool storage,
-     *        the only provenance besides the collector's shared pool
+     * @brief Whether the block was allocated from the logger's own pool
+     *        storage, the only provenance besides the collector's shared
+     *        pool. range membership only: exact provenance (block size
+     *        and block-aligned start) is validated in @ref deallocate
      */
     PF_PURE_FUNC [[nodiscard]]
     constexpr bool
-    allocated_from_pool(const Buffer& block) const PF_NOEXCEPT {
+    allocated_from_local_pool(const Buffer& block) const PF_NOEXCEPT {
       const std::uintptr_t first = pointer_cast<std::uintptr_t>(m_pool_storage.data);
       const std::uintptr_t last = first + m_pool_storage.size;
       const std::uintptr_t at = pointer_cast<std::uintptr_t>(block.data);
