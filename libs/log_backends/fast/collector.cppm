@@ -1,6 +1,11 @@
 module;
 
+#include <bit>
 #include <cstddef>
+#include <cstdint>
+#include <memory>
+#include <string_view>
+#include <utility>
 
 #include <PixelForge/core/macros.hpp>
 
@@ -12,6 +17,41 @@ import :types;
 
 namespace pf::log::fast_backend {
 
+/**
+ * @brief Error thrown by Collector on allocation failure
+ */
+export class CollectorError : public pf::Exception {
+public:
+  CollectorError() : pf::Exception("Collector: allocation failed") {}
+
+  explicit CollectorError(const char* msg) : pf::Exception(msg) {}
+
+  explicit CollectorError(std::string_view msg) : pf::Exception(msg) {}
+};
+
+/**
+ * @brief Owns the shared block pool handed out to loggers as a fallback
+ *        once a logger's own pool is exhausted
+ *
+ * @note Lifetime: a Collector must outlive every Logger using it. A Logger
+ *       holds a raw Collector* and dereferences it on allocation, so
+ *       destroying the Collector first leaves the Logger dangling.
+ *
+ * @note Allocation contract: alloc_func(size, alignment) must return
+ *       `size` usable bytes aligned to `alignment`. It may instead signal
+ *       failure by returning nullptr, or by following the standard throwing
+ *       allocation contract and letting CollectorError propagate. A null
+ *       return is reported by the Collector as CollectorError.
+ *       dealloc_func receives the exact Buffer that was allocated (the same
+ *       pointer and the same size passed to alloc_func) and must release it;
+ *       it is never called with a buffer that was not allocated this way.
+ *       Both function pointers must be non-null, and dealloc_func must not
+ *       throw: it is called from the PF_NOEXCEPT destructor and from the
+ *       constructor's catch path. A misaligned buffer returned by
+ *       alloc_func is freed via dealloc_func and then rejected (require
+ *       failure, or CollectorError under non-terminating policies) and
+ *       never reaches the arena.
+ */
 export class Collector {
 
 public:
@@ -19,34 +59,72 @@ public:
 
   static constexpr size_type block_count =
       PIXELFORGE_FAST_LOG_BACKEND_COLLECTOR_BLOCK_COUNT;
+  static_assert(std::has_single_bit(block_count),
+                "the collector block count must be a power of two");
+
   using alloc_func = std::byte* (*)(size_type size, size_type alignment);
   using dealloc_func = void (*)(const Buffer&);
 
   Collector(const alloc_func& allocate, const dealloc_func& deallocate) {
     PF_REQUIRE_ASSUME(g_arena.is_null() && g_deallocator == nullptr);
-    g_deallocator = deallocate;
-    std::byte* buf = allocate(block_count * block_size, alignof(Payload));
+    PF_REQUIRE(allocate != nullptr && deallocate != nullptr,
+               "Collector: alloc_func and dealloc_func must not be null");
+    if (allocate == nullptr || deallocate == nullptr) throw CollectorError{};
 
-    if (buf == nullptr) throw;
+    g_deallocator = deallocate;
+
+    constexpr size_type storage_size = block_count * block_size;
+    std::byte* buf = nullptr;
+    try {
+      buf = allocate(storage_size, alignof(Payload));
+    } catch (...) {
+      g_deallocator = nullptr;
+      throw;
+    }
+
+    if (buf == nullptr) {
+      g_deallocator = nullptr;
+      throw CollectorError{};
+    }
+
+    if (pointer_cast<std::uintptr_t>(buf) % alignof(Payload) != 0) {
+      deallocate(Buffer{.data = buf, .size = storage_size});
+      g_deallocator = nullptr;
+      PF_REQUIRE(false, "Collector: alloc_func returned a misaligned buffer");
+      throw CollectorError{};
+    }
 
     g_buf = buf;
 
     const mem::ConcurrentPoolArena::CreateParams params = {
-        .buffer = {.data = g_buf, .size = block_count * block_size},
+        .buffer = {.data = g_buf, .size = storage_size},
         .block_size = block_size,
         .block_count = block_count,
         .alignment = alignof(Payload)};
 
-    g_arena = mem::ConcurrentPoolArena(params);
+    try {
+      g_arena = mem::ConcurrentPoolArena(params);
+    } catch (...) {
+      deallocate(Buffer{.data = g_buf, .size = storage_size});
+      g_buf = nullptr;
+      g_deallocator = nullptr;
+      throw;
+    }
   }
 
   PF_DELETE_COPY_CONSTRUCTOR(Collector);
   PF_DELETE_MOVE_CONSTRUCTOR(Collector);
 
   ~Collector() PF_NOEXCEPT {
-    if (g_arena.is_null()) return;
+    if (g_buf == nullptr) return;
 
-    g_deallocator(Buffer{.data = g_buf, .size = block_size * block_count});
+    const dealloc_func deallocator = std::exchange(g_deallocator, nullptr);
+    std::byte* buf = std::exchange(g_buf, nullptr);
+    if (deallocator != nullptr) {
+      deallocator(Buffer{.data = buf, .size = block_size * block_count});
+    }
+    std::destroy_at(&g_arena);
+    std::construct_at(&g_arena);
   }
 
   Buffer

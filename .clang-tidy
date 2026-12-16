@@ -10,6 +10,7 @@ Checks: >
   -bugprone-easily-swappable-parameters,
   -bugprone-macro-parentheses,
   -bugprone-suspicious-stringview-data-usage,
+  -bugprone-std-exception-baseclass,
   performance-*,
   -performance-noexcept-move-constructor,
   misc-*,
