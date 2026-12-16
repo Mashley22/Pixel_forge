@@ -14,8 +14,9 @@ namespace {
 
 PF_TEST_CASE("Payload", "[log][backends][fast]") {
   Payload payload;
-  payload.status = static_cast<std::uint8_t>(
-      payload.status & ~static_cast<unsigned>(Header::last_in_block));
+  payload.status =
+      static_cast<Header::Status>(static_cast<std::uint8_t>(payload.status) &
+                                  ~static_cast<unsigned>(Header::Status::last_in_block));
   payload.size = 0;
 
   constexpr decltype(payload.size) some_stupid_number = 1'000;
@@ -167,10 +168,10 @@ PF_TEST_CASE("Block add_record overload stores header fields", "[log][backends][
   // pins Header layout; capacity math depends on sizeof(Header)
   REQUIRE(sizeof(Header) == 16);
   REQUIRE(alignof(Header) == 8);
-  REQUIRE(Header::last_in_block == 0b001);
-  REQUIRE(Header::first_fragment == 0b010);
-  REQUIRE(Header::last_fragment == 0b100);
-  REQUIRE(Header::single == 0b111);
+  REQUIRE(static_cast<std::uint8_t>(Header::Status::last_in_block) == 0b001);
+  REQUIRE(static_cast<std::uint8_t>(Header::Status::first_fragment) == 0b010);
+  REQUIRE(static_cast<std::uint8_t>(Header::Status::last_fragment) == 0b100);
+  REQUIRE(static_cast<std::uint8_t>(Header::single) == 0b111);
 
   alignas(Block) std::array<char, block_size> buffer{};
   std::memset(buffer.data(), 0, buffer.size());
@@ -184,7 +185,7 @@ PF_TEST_CASE("Block add_record overload stores header fields", "[log][backends][
   const std::size_t first =
       block.add_record(record,
                        /*id=*/42,
-                       Header::first_fragment | Header::last_in_block);
+                       Header::Status::first_fragment | Header::Status::last_in_block);
   REQUIRE(first == record.msg.size());
 
   record.msg = "second";
@@ -200,12 +201,13 @@ PF_TEST_CASE("Block add_record overload stores header fields", "[log][backends][
 
   const Payload* payload = block.first();
   REQUIRE(payload->id == 42);
-  REQUIRE(payload->status == Header::first_fragment);
+  REQUIRE(payload->status == Header::Status::first_fragment);
   REQUIRE(!payload->is_last());
 
   payload = payload->next();
   REQUIRE(payload->id == 43);
-  REQUIRE(payload->status == (Header::first_fragment | Header::last_fragment));
+  REQUIRE(payload->status ==
+          (Header::Status::first_fragment | Header::Status::last_fragment));
   REQUIRE(!payload->is_last());
 
   payload = payload->next();
