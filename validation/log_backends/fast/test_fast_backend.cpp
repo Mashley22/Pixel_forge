@@ -189,6 +189,8 @@ collector_null_alloc(std::size_t /*size*/, std::size_t /*alignment*/) {
 }
 
 #ifdef PIXELFORGE_REQUIRE_THROWS_ON_FAILURE
+bool collector_misaligned_dealloc_called = false;
+
 // deliberately misaligned: one byte past a valid aligned allocation, the
 // dealloc counterpart steps back to the base so the allocation is freed
 // correctly rather than leaked
@@ -199,6 +201,7 @@ collector_misaligned_alloc(std::size_t size, std::size_t /*alignment*/) {
 
 void
 collector_misaligned_dealloc(const pf::Buffer& buf) {
+  collector_misaligned_dealloc_called = true;
   ::operator delete(pf::pointer_cast<void*>(buf.data - 1));
 }
 #endif
@@ -322,9 +325,11 @@ PF_TEST_CASE("Collector rejects a misaligned allocation", "[log][backends][fast]
   // guarded like the other negative tests: on terminate policies the
   // require failure ends the process, so this expectation only holds
   // where require failures throw
+  collector_misaligned_dealloc_called = false;
   REQUIRE_PF_REQUIRE_FAIL(([&] {
     Collector rejected{collector_misaligned_alloc, collector_misaligned_dealloc};
   }()));
+  REQUIRE(collector_misaligned_dealloc_called);
 
   // the misaligned buffer was freed via the dealloc counterpart and no
   // state is poisoned: a working collector can still be constructed
@@ -332,6 +337,13 @@ PF_TEST_CASE("Collector rejects a misaligned allocation", "[log][backends][fast]
   const Buffer block = collector.allocate();
   REQUIRE(!block.is_null());
   collector.deallocate(block);
+}
+
+PF_TEST_CASE("Collector rejects null alloc or dealloc funcs", "[log][backends][fast]") {
+  REQUIRE_PF_REQUIRE_FAIL(
+      ([&] { Collector rejected{nullptr, collector_storage_dealloc}; }()));
+  REQUIRE_PF_REQUIRE_FAIL(
+      ([&] { Collector rejected{collector_storage_alloc, nullptr}; }()));
 }
 #endif
 

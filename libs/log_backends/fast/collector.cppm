@@ -32,6 +32,12 @@ namespace pf::log::fast_backend {
  *       dealloc_func receives the exact Buffer that was allocated (the same
  *       pointer and the same size passed to alloc_func) and must release it;
  *       it is never called with a buffer that was not allocated this way.
+ *       Both function pointers must be non-null, and dealloc_func must not
+ *       throw: it is called from the PF_NOEXCEPT destructor and from the
+ *       constructor's catch path. A misaligned buffer returned by
+ *       alloc_func is freed via dealloc_func and then rejected (require
+ *       failure, or std::bad_alloc under non-terminating policies) and
+ *       never reaches the arena.
  */
 export class Collector {
 
@@ -48,6 +54,12 @@ public:
 
   Collector(const alloc_func& allocate, const dealloc_func& deallocate)
     : m_deallocator(deallocate) {
+    PF_REQUIRE(allocate != nullptr && deallocate != nullptr,
+               "Collector: alloc_func and dealloc_func must not be null");
+    // only reached when the require fail policy returns (log-and-continue);
+    // never call through a null function pointer
+    if (allocate == nullptr || deallocate == nullptr) throw std::bad_alloc{};
+
     constexpr size_type storage_size = block_count * block_size;
     std::byte* buf = allocate(storage_size, alignof(Payload));
 
