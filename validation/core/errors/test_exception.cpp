@@ -61,6 +61,8 @@ PF_TEST_CASE("copy constructor preserves message", "[core][errors]") {
 
 PF_TEST_CASE("thrown and caught by type", "[core][errors]") {
   try {
+    // pf::Exception deliberately does not derive from std::exception
+    // NOLINTNEXTLINE(bugprone-std-exception-baseclass)
     throw Exception{"boom"};
   } catch (const Exception& e) {
     REQUIRE(std::string_view{e.what()} == "boom");

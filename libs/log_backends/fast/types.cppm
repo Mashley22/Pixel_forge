@@ -42,7 +42,7 @@ PF_TEST_EXPORT
 struct Payload : public Header {
 
   constexpr Payload() = default;
-  constexpr Payload(const Header& header) : Header(header) {}
+  constexpr explicit Payload(const Header& header) : Header(header) {}
 
   PF_DELETE_COPY_CONSTRUCTOR(Payload);
   PF_DELETE_MOVE_CONSTRUCTOR(Payload);

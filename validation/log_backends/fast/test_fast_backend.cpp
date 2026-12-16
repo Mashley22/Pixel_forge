@@ -46,7 +46,7 @@ PF_TEST_CASE("Block", "[log][backends][fast]") {
     pf::log::Record record;
     record.msg = str;
     REQUIRE(block.add_record(record) == str.size());
-    str += "a";
+    str += 'a';
   }
 
   const Payload* payload = block.first();

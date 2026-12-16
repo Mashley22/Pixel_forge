@@ -35,7 +35,8 @@ public:
   /**
    *@brief Wraps a single enumerator as a flag set
    */
-  constexpr Flag(BitEnumT bit) PF_NOEXCEPT : m_val(static_cast<underlying_t>(bit)) {};
+  constexpr explicit Flag(BitEnumT bit) PF_NOEXCEPT
+    : m_val(static_cast<underlying_t>(bit)) {};
 
   /**
    *@brief The raw underlying bit pattern
@@ -106,8 +107,8 @@ public:
    */
   [[nodiscard]]
   friend constexpr // no implied self
-      BitEnumT
-      operator&(BitEnumT lhs, BitEnumT rhs) PF_NOEXCEPT {
+  BitEnumT
+  operator&(BitEnumT lhs, BitEnumT rhs) PF_NOEXCEPT {
     return static_cast<BitEnumT>(cast(lhs) | cast(rhs));
   }
 

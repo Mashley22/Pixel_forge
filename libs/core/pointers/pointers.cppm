@@ -95,6 +95,8 @@ public:
    * @brief Implicit conversion to underlying pointer type
    */
   [[nodiscard]] constexpr
+  // the implicit conversion to the raw pointer is the point of NonNull
+  // NOLINTNEXTLINE(cppcoreguidelines-explicit-constructor,misc-explicit-constructor)
   operator T() const PF_NOEXCEPT {
     [[assume(m_ptr != nullptr)]];
     return m_ptr;

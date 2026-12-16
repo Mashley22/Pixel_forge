@@ -140,7 +140,7 @@ public:                                                         \
   __type& operator=(const __type&) = default
 
 #define PF_DEFAULT_MOVE_CONSTRUCTOR(__type) \
-  __type(__type&&) = default;              \
+  __type(__type&&) = default;               \
   __type& operator=(__type&&) = default
 
 #ifdef PIXELFORGE_TEST

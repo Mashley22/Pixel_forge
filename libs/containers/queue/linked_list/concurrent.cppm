@@ -61,7 +61,7 @@ private:
   class SpFront {
   public:
     SpFront() PF_NOEXCEPT = default;
-    SpFront(const ObjectStorage<storage_type>& spare_storage)
+    explicit SpFront(const ObjectStorage<storage_type>& spare_storage)
       : m_front(pointer_cast<Node*>(spare_storage.data)) {
       PF_REQUIRE(spare_storage.size == 1);
     }
@@ -149,7 +149,7 @@ private:
   class SpBack {
   public:
     SpBack() PF_NOEXCEPT = default;
-    SpBack(const ObjectStorage<storage_type>& spare_storage)
+    explicit SpBack(const ObjectStorage<storage_type>& spare_storage)
       : m_back(pointer_cast<Node*>(spare_storage.data)) {
       PF_REQUIRE(spare_storage.size == 1);
     }
@@ -203,7 +203,7 @@ private:
   class MpBack {
   public:
     MpBack() PF_NOEXCEPT = default;
-    MpBack(const ObjectStorage<storage_type>& spare_storage)
+    explicit MpBack(const ObjectStorage<storage_type>& spare_storage)
       : m_back(pointer_cast<Node*>(spare_storage.data)) {
       PF_REQUIRE(spare_storage.size == 1);
     }
@@ -270,8 +270,9 @@ private:
 
     ~Skeleton() PF_NOEXCEPT = default;
 
-    Skeleton(const ObjectStorage<storage_type>& storage) PF_NOEXCEPT : m_front(storage),
-                                                                       m_back(storage) {}
+    explicit Skeleton(const ObjectStorage<storage_type>& storage) PF_NOEXCEPT
+      : m_front(storage),
+        m_back(storage) {}
 
     [[nodiscard]] bool
     empty() const PF_NOEXCEPT {

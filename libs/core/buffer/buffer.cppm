@@ -88,6 +88,9 @@ struct BasicBuffer {
 
   template <typename Other>
     requires std::convertible_to<value_type*, Other*>
+  // the implicit conversion to a read-only BasicBuffer view is the point of
+  // this operator, mirroring span<T> -> span<const T>
+  // NOLINTNEXTLINE(cppcoreguidelines-explicit-constructor,misc-explicit-constructor)
   operator BasicBuffer<Other>() const noexcept {
     return BasicBuffer<Other>{.data = data, .size = size};
   }
@@ -95,7 +98,7 @@ struct BasicBuffer {
   struct Error : public Exception {
   public:
     template <std::size_t BufLen>
-    constexpr Error(const FmtResult<BufLen>& str) PF_NOEXCEPT
+    constexpr explicit Error(const FmtResult<BufLen>& str) PF_NOEXCEPT
       : Exception(str.to_str_view()) {}
   };
 

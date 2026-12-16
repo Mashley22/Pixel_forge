@@ -7,6 +7,7 @@ module;
 
 export module PixelForge.core:meta.str_to_int;
 
+import :errors.exception;
 import :utils.charEncoding;
 
 #define DEFAULT_BASE 10
@@ -58,7 +59,9 @@ str_to_int(std::string_view sv)
 
   if constexpr (std::is_unsigned_v<T>) {
     if (sv[0] == '-') {
-      throw "Signed input with unsigned type!";
+      // pf error types deliberately stay decoupled from std::exception, see Exception
+      // NOLINTNEXTLINE(bugprone-std-exception-baseclass)
+      throw Exception("Signed input with unsigned type!");
     }
     ret_val += ret_val_increment(sv[0], multiplier);
     return ret_val;
