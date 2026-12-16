@@ -23,6 +23,9 @@ jobs:
           - gcc_debug_validation
           - gcc_release_validation
           - asan_validation
+          - asan_release_validation
+          - gcc_asan_validation
+          - gcc_tsan_validation
           - tsan_validation
 
     steps:
