@@ -182,10 +182,12 @@ PF_TEST_CASE("Block add_record overload stores header fields", "[log][backends][
   record.level = pf::log::Level::INFO;
   record.id = 9;
   record.msg = "first";
-  const std::size_t first =
-      block.add_record(record,
-                       /*id=*/42,
-                       Header::Status::first_fragment | Header::Status::last_in_block);
+  const std::size_t first = block.add_record(
+      record,
+      /*id=*/42,
+      static_cast<Header::Status>(
+          pf::Flag<Header::Status>(Header::Status::first_fragment).val() |
+          pf::Flag<Header::Status>(Header::Status::last_in_block).val()));
   REQUIRE(first == record.msg.size());
 
   record.msg = "second";
@@ -207,7 +209,9 @@ PF_TEST_CASE("Block add_record overload stores header fields", "[log][backends][
   payload = payload->next();
   REQUIRE(payload->id == 43);
   REQUIRE(payload->status ==
-          (Header::Status::first_fragment | Header::Status::last_fragment));
+          (static_cast<Header::Status>(
+              pf::Flag<Header::Status>(Header::Status::first_fragment).val() |
+              pf::Flag<Header::Status>(Header::Status::last_fragment).val())));
   REQUIRE(!payload->is_last());
 
   payload = payload->next();

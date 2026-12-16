@@ -34,14 +34,17 @@ static_assert(sizeof(time_point_t) == sizeof(std::uint64_t));
 
 PF_TEST_EXPORT
 struct Header {
-  static constexpr std::uint8_t last_in_block = std::uint8_t{0b001};
-  static constexpr std::uint8_t first_fragment = std::uint8_t{0b010};
-  static constexpr std::uint8_t last_fragment = std::uint8_t{0b100};
-  static constexpr std::uint8_t single = std::uint8_t{0b111};
+  enum class Status : std::uint8_t {
+    last_in_block = std::uint8_t{0b001},
+    first_fragment = std::uint8_t{0b010},
+    last_fragment = std::uint8_t{0b100},
+  };
+  static constexpr Status single = static_cast<Status>(0b111);
 
   [[nodiscard]] constexpr bool
   is_last() const {
-    return (status & last_in_block) != 0;
+    return (static_cast<std::uint8_t>(status) &
+            static_cast<std::uint8_t>(Status::last_in_block)) != 0;
   }
 
   time_point_t time{};

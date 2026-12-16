@@ -26,7 +26,7 @@ concept EnumClass_c =
  *
  *@tparam T_Bit_t the scoped enum type whose enumerators act as bits
  */
-template <EnumClass_c BitEnumT>
+export export template <EnumClass_c BitEnumT>
 class Flag {
 public:
   /// The enum's underlying integer type
