@@ -8,7 +8,7 @@ set(PIXELFORGE_FAST_LOG_BACKEND_BLOCK_SIZE 1024 CACHE STRING
   "The block size of fast logger backend"
 )
 set(PIXELFORGE_FAST_LOG_BACKEND_COLLECTOR_BLOCK_COUNT 1024 CACHE STRING
-  "The block size of fast logger backend"
+  "The number of blocks in the fast logger backend collector"
 )
 
 target_compile_definitions(PixelForge_core PUBLIC
