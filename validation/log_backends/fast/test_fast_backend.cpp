@@ -1,3 +1,6 @@
+#include <cstdint>
+#include <new>
+
 #include <PixelForgeValidationHelpers/helpers.hpp>
 #include <catch2/catch_test_macros.hpp>
 
@@ -167,6 +170,85 @@ PF_TEST_CASE("Block truncates an oversized record", "[log][backends][fast]") {
   REQUIRE(rejected == 0);
   REQUIRE(block.first()->size == capacity);
   REQUIRE(block.first()->is_last);
+}
+
+// the collector is a process-wide arena, these serve its caller-provided
+// storage once per test binary
+std::byte*
+collector_storage_alloc(std::size_t size, std::size_t /*alignment*/) {
+  return pf::pointer_cast<std::byte*>(::operator new(size));
+}
+
+void
+collector_storage_dealloc(const pf::Buffer& buf) {
+  ::operator delete(pf::pointer_cast<void*>(buf.data));
+}
+
+using pf::Buffer;
+using pf::RequireFail;
+
+PF_TEST_CASE("Logger allocator", "[log][backends][fast]") {
+  Collector collector{collector_storage_alloc, collector_storage_dealloc};
+
+  constexpr std::size_t block_count = 4;
+  alignas(Payload) std::array<std::byte, block_count * block_size> storage{};
+  const Buffer pool_storage{.data = storage.data(), .size = storage.size()};
+
+  Logger::CreateParams params{.storage = pool_storage, .block_count = block_count};
+  Logger logger{params, collector};
+  Logger::Allocator& alloc = logger.allocator();
+
+  const auto in_pool = [&pool_storage](const Buffer& block) {
+    const std::uintptr_t first = pf::pointer_cast<std::uintptr_t>(pool_storage.data);
+    const std::uintptr_t last = first + pool_storage.size;
+    const std::uintptr_t at = pf::pointer_cast<std::uintptr_t>(block.data);
+    return at >= first && at < last;
+  };
+
+  // the logger's own pool serves the first block_count blocks
+  std::array<Buffer, block_count> pool_blocks{};
+  for (Buffer& block : pool_blocks) {
+    block = alloc.allocate();
+    REQUIRE(!block.is_null());
+    REQUIRE(in_pool(block));
+    REQUIRE(block.size == block_size);
+  }
+
+  // a served block hosts a block and its records
+  Block& served = *std::construct_at(pf::pointer_cast<Block*>(pool_blocks[0].data));
+  pf::log::Record record;
+  record.msg = "logger block";
+  REQUIRE(served.add_record(record) == record.msg.size());
+
+  // the instance pool is exhausted, the collector serves the fallback block
+  const Buffer fallback = alloc.allocate();
+  REQUIRE(!fallback.is_null());
+  REQUIRE(!in_pool(fallback));
+
+  // blocks are returned to the pool they were allocated from
+  for (const Buffer& block : pool_blocks) {
+    alloc.deallocate(block);
+  }
+  alloc.deallocate(fallback);
+
+  for (Buffer& recycled : pool_blocks) {
+    recycled = alloc.allocate();
+    REQUIRE(in_pool(recycled));
+  }
+
+  // the collector block recycles through the collector's shared pool
+  const Buffer served_again = alloc.allocate();
+  REQUIRE(!in_pool(served_again));
+  REQUIRE(served_again.data == fallback.data);
+
+#ifdef PIXELFORGE_REQUIRE_THROWS_ON_FAILURE
+  // a null block is rejected
+  REQUIRE_PF_REQUIRE_FAIL(alloc.deallocate(Buffer::null()));
+
+  // null pool storage is rejected rather than touched
+  Logger::CreateParams null_params{.storage = Buffer::null(), .block_count = 2};
+  REQUIRE_PF_REQUIRE_FAIL(([&] { Logger rejected{null_params, collector}; }()));
+#endif
 }
 
 }

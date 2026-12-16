@@ -55,7 +55,7 @@ public:
   }
 
   void
-  deallocate(Buffer& buf) PF_NOEXCEPT {
+  deallocate(const Buffer& buf) PF_NOEXCEPT {
     g_arena.deallocate(buf);
   }
 

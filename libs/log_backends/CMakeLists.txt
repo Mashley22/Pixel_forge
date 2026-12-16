@@ -22,6 +22,7 @@ if(PIXELFORGE_ENABLE_FAST_LOG_BACKEND)
     fast/fast.cppm
     fast/types.cppm
     fast/collector.cppm
+    fast/logger.cppm
   )
 endif()
 
