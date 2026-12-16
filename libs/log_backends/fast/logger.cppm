@@ -67,7 +67,7 @@ public:
     void
     deallocate(const Buffer& block) PF_NOEXCEPT {
       PF_REQUIRE(!block.is_null(), "cannot deallocate a null block");
-      if (in_local_pool_range(block)) {
+      if (allocated_from_local_pool(block)) {
         const std::uintptr_t offset = pointer_cast<std::uintptr_t>(block.data) -
                                       pointer_cast<std::uintptr_t>(m_pool_storage.data);
         PF_REQUIRE(block.size == block_size && offset % block_size == 0,
@@ -106,14 +106,14 @@ public:
     }
 
     /**
-     * @brief Whether the block's start lies within the logger's own pool
+     * @brief Whether the block was allocated from the logger's own pool
      *        storage, the only provenance besides the collector's shared
      *        pool. range membership only: exact provenance (block size
      *        and block-aligned start) is validated in @ref deallocate
      */
     PF_PURE_FUNC [[nodiscard]]
     constexpr bool
-    in_local_pool_range(const Buffer& block) const PF_NOEXCEPT {
+    allocated_from_local_pool(const Buffer& block) const PF_NOEXCEPT {
       const std::uintptr_t first = pointer_cast<std::uintptr_t>(m_pool_storage.data);
       const std::uintptr_t last = first + m_pool_storage.size;
       const std::uintptr_t at = pointer_cast<std::uintptr_t>(block.data);
