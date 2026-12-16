@@ -97,6 +97,33 @@
       }
     },
     {
+      "name": "asan_release_validation",
+      "displayName": "asan release validation",
+      "description": "release clang build for the unit tests with AddressSanitizer and UndefinedBehaviorSanitizer",
+      "inherits": "release_validation",
+      "cacheVariables": {
+        "PIXELFORGE_SANITIZE_ADDRESS": "ON"
+      }
+    },
+    {
+      "name": "gcc_asan_validation",
+      "displayName": "gcc asan validation",
+      "description": "debug gcc build for the unit tests with AddressSanitizer and UndefinedBehaviorSanitizer",
+      "inherits": "gcc_debug_validation",
+      "cacheVariables": {
+        "PIXELFORGE_SANITIZE_ADDRESS": "ON"
+      }
+    },
+    {
+      "name": "gcc_tsan_validation",
+      "displayName": "gcc tsan validation",
+      "description": "debug gcc build for the unit tests with ThreadSanitizer",
+      "inherits": "gcc_debug_validation",
+      "cacheVariables": {
+        "PIXELFORGE_SANITIZE_THREAD": "ON"
+      }
+    },
+    {
       "name": "tsan_validation",
       "displayName": "tsan validation",
       "description": "debug clang build for the unit tests with ThreadSanitizer",
@@ -134,6 +161,18 @@
     {
       "name": "asan_validation",
       "configurePreset": "asan_validation"
+    },
+    {
+      "name": "asan_release_validation",
+      "configurePreset": "asan_release_validation"
+    },
+    {
+      "name": "gcc_asan_validation",
+      "configurePreset": "gcc_asan_validation"
+    },
+    {
+      "name": "gcc_tsan_validation",
+      "configurePreset": "gcc_tsan_validation"
     },
     {
       "name": "tsan_validation",
