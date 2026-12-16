@@ -26,6 +26,9 @@ import PixelForge.logging.backends.fast;
 // writes to stdout/stderr, so it would measure I/O (and spam output).
 // ConsoleBackend::format_line is the pure comparator: the formatting cost
 // the fast path avoids by storing the raw message bytes.
+//
+// Results are machine- and build-flag-dependent; re-run on the same machine
+// to compare before/after.
 
 namespace pf::log::fast_backend {
 
@@ -34,8 +37,6 @@ namespace {
 constexpr std::size_t blocks_per_run = 10000;
 constexpr std::size_t run_count = 5;
 
-// Owns one block's storage for the whole bench so it stays alive across
-// every timed iteration; fresh blocks are (re)constructed in place.
 struct BlockFixture {
   alignas(Block) std::array<std::byte, block_size> storage{};
 
@@ -68,10 +69,8 @@ struct FillResult {
   std::uint64_t sink = 0;
 };
 
-// Fills one fresh block with records of the same message until
-// add_record rejects (returns 0). Consumes the returned byte counts and
-// the block's first payload size into `sink` so the work cannot be
-// dead-code eliminated.
+// Accumulates returned byte counts and the block's first payload size
+// into `sink` to defeat dead-code elimination.
 [[nodiscard]] FillResult
 fill_block(Block& block, const Record& record) {
   FillResult result{};
@@ -120,8 +119,7 @@ bench_add_record(std::string_view label, const std::string& msg) {
   const Record record = make_record(msg);
   BlockFixture fixture{};
 
-  // Untimed probe: records (and sink) per block, used to check the timed
-  // sink deterministically without hard-coding a block layout.
+  // Untimed probe for per-block records/sink to validate the timed sink.
   fixture.reset();
   const FillResult probe = fill_block(*fixture.raw(), record);
   REQUIRE(probe.records > 0);
@@ -201,8 +199,7 @@ TEST_CASE("ConsoleBackend::format_line comparator", "[log][perf]") {
   const std::string msg_8(8, 'x');
   const std::string msg_64(64, 'x');
 
-  // Probe records-per-block under the same block size so the comparator
-  // formats exactly as many records per run as the add_record benches.
+  // Match add_record's records-per-block so runs are comparable.
   const auto records_per_block = [](const std::string& msg) {
     BlockFixture fixture{};
     fixture.reset();
