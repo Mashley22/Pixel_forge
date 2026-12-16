@@ -1,8 +1,10 @@
 module;
 
+#include <bit>
 #include <chrono>
 #include <cstdint>
 #include <cstring>
+#include <limits>
 
 #include <PixelForge/core/macros.hpp>
 
@@ -24,6 +26,11 @@ static_assert(std::is_convertible_v<decltype(Record::time), time_point_t>);
 
 export constexpr std::size_t block_size = PIXELFORGE_FAST_LOG_BACKEND_BLOCK_SIZE;
 
+// ConcurrentPoolArena requires a power-of-two block size; fail at compile
+// time rather than in its constructor.
+static_assert(std::has_single_bit(block_size),
+              "PIXELFORGE_FAST_LOG_BACKEND_BLOCK_SIZE must be a power of two");
+
 static_assert(sizeof(time_point_t) == sizeof(std::uint64_t));
 
 PF_TEST_EXPORT
@@ -37,6 +44,23 @@ struct Header {
 
 static_assert(sizeof(Header) == 2 * sizeof(time_point_t));
 static_assert(alignof(Header) == alignof(time_point_t));
+
+// Per-block overhead before the first payload byte: the `Block::next` link
+// word (sized as void*, assuming sizeof(Block*) == sizeof(void*)) plus the
+// in-block first payload's Header. Payload adds no members beyond Header.
+constexpr size_type block_link_and_first_header_size = sizeof(void*) + sizeof(Header);
+
+static_assert(block_size >= block_link_and_first_header_size,
+              "PIXELFORGE_FAST_LOG_BACKEND_BLOCK_SIZE must be large enough to hold "
+              "the Block link word plus one Header");
+
+// Guarded implication: the subtraction is only evaluated when block_size is
+// large enough (already required above), avoiding unsigned underflow.
+static_assert(block_size < block_link_and_first_header_size ||
+                  block_size - block_link_and_first_header_size <=
+                      std::numeric_limits<std::uint16_t>::max(),
+              "PIXELFORGE_FAST_LOG_BACKEND_BLOCK_SIZE is too large: the maximum "
+              "payload in one block must fit in Header::size (uint16_t)");
 
 PF_TEST_EXPORT
 struct Payload : public Header {
