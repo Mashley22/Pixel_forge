@@ -45,23 +45,17 @@ struct Header {
 static_assert(sizeof(Header) == 2 * sizeof(time_point_t));
 static_assert(alignof(Header) == alignof(time_point_t));
 
-// Fixed per-block overhead charged before the first payload byte: the
-// `Block::next` link word (an object pointer, sized here as void*) plus the
-// first payload's Header. Payload adds no data members over Header, so
-// sizeof(Header) is its size. These asserts sit here, rather than with the
-// power-of-two assert above, because Header is defined below block_size.
+// Per-block overhead before the first payload byte: the `Block::next` link
+// word (sized as void*, assuming sizeof(Block*) == sizeof(void*)) plus the
+// in-block first payload's Header. Payload adds no members beyond Header.
 constexpr size_type block_link_and_first_header_size = sizeof(void*) + sizeof(Header);
 
-// Block must hold at least the link word and one Header, otherwise the
-// sizeof(Block) == block_size assert below cannot hold.
 static_assert(block_size >= block_link_and_first_header_size,
               "PIXELFORGE_FAST_LOG_BACKEND_BLOCK_SIZE must be large enough to hold "
               "the Block link word plus one Header");
 
-// The largest payload recordable in one block is charged against
-// Header::size (uint16_t) in Block::add_record, so it must fit.
-// (stated as an implication so a too-small block_size, already rejected
-// above, does not underflow into this message)
+// Guarded implication: the subtraction is only evaluated when block_size is
+// large enough (already required above), avoiding unsigned underflow.
 static_assert(block_size < block_link_and_first_header_size ||
                   block_size - block_link_and_first_header_size <=
                       std::numeric_limits<std::uint16_t>::max(),
