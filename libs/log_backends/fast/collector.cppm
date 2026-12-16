@@ -3,6 +3,7 @@ module;
 #include <bit>
 #include <cstddef>
 #include <cstdint>
+#include <memory>
 #include <string_view>
 #include <utility>
 
@@ -64,40 +65,49 @@ public:
   using alloc_func = std::byte* (*)(size_type size, size_type alignment);
   using dealloc_func = void (*)(const Buffer&);
 
-  Collector(const alloc_func& allocate, const dealloc_func& deallocate)
-    : m_deallocator(deallocate) {
+  Collector(const alloc_func& allocate, const dealloc_func& deallocate) {
+    PF_REQUIRE_ASSUME(g_arena.is_null() && g_deallocator == nullptr);
     PF_REQUIRE(allocate != nullptr && deallocate != nullptr,
                "Collector: alloc_func and dealloc_func must not be null");
-    // NOLINTNEXTLINE(bugprone-std-exception-baseclass)
     if (allocate == nullptr || deallocate == nullptr) throw CollectorError{};
 
+    g_deallocator = deallocate;
+
     constexpr size_type storage_size = block_count * block_size;
-    std::byte* buf = allocate(storage_size, alignof(Payload));
+    std::byte* buf = nullptr;
+    try {
+      buf = allocate(storage_size, alignof(Payload));
+    } catch (...) {
+      g_deallocator = nullptr;
+      throw;
+    }
 
-    // NOLINTNEXTLINE(bugprone-std-exception-baseclass)
-    if (buf == nullptr) throw CollectorError{};
-
-    if (pointer_cast<std::uintptr_t>(buf) % alignof(Payload) != 0) {
-      deallocate(Buffer{.data = buf, .size = storage_size});
-      PF_REQUIRE(false, "Collector: alloc_func returned a misaligned buffer");
-      // NOLINTNEXTLINE(bugprone-std-exception-baseclass)
+    if (buf == nullptr) {
+      g_deallocator = nullptr;
       throw CollectorError{};
     }
 
-    m_buf = buf;
+    if (pointer_cast<std::uintptr_t>(buf) % alignof(Payload) != 0) {
+      deallocate(Buffer{.data = buf, .size = storage_size});
+      g_deallocator = nullptr;
+      PF_REQUIRE(false, "Collector: alloc_func returned a misaligned buffer");
+      throw CollectorError{};
+    }
+
+    g_buf = buf;
 
     const mem::ConcurrentPoolArena::CreateParams params = {
-        .buffer = {.data = m_buf, .size = storage_size},
+        .buffer = {.data = g_buf, .size = storage_size},
         .block_size = block_size,
         .block_count = block_count,
         .alignment = alignof(Payload)};
 
     try {
-      m_arena = mem::ConcurrentPoolArena(params);
+      g_arena = mem::ConcurrentPoolArena(params);
     } catch (...) {
-      deallocate(Buffer{.data = m_buf, .size = storage_size});
-      m_buf = nullptr;
-      m_deallocator = nullptr;
+      deallocate(Buffer{.data = g_buf, .size = storage_size});
+      g_buf = nullptr;
+      g_deallocator = nullptr;
       throw;
     }
   }
@@ -106,29 +116,31 @@ public:
   PF_DELETE_MOVE_CONSTRUCTOR(Collector);
 
   ~Collector() PF_NOEXCEPT {
-    if (m_buf == nullptr) return;
+    if (g_buf == nullptr) return;
 
-    const dealloc_func deallocator = std::exchange(m_deallocator, nullptr);
-    std::byte* buf = std::exchange(m_buf, nullptr);
+    const dealloc_func deallocator = std::exchange(g_deallocator, nullptr);
+    std::byte* buf = std::exchange(g_buf, nullptr);
     if (deallocator != nullptr) {
       deallocator(Buffer{.data = buf, .size = block_size * block_count});
     }
+    std::destroy_at(&g_arena);
+    std::construct_at(&g_arena);
   }
 
   Buffer
   allocate() PF_NOEXCEPT {
-    return m_arena.allocate();
+    return g_arena.allocate();
   }
 
   void
   deallocate(const Buffer& buf) PF_NOEXCEPT {
-    m_arena.deallocate(buf);
+    g_arena.deallocate(buf);
   }
 
 private:
-  mem::ConcurrentPoolArena m_arena{};
-  std::byte* m_buf{nullptr};
-  dealloc_func m_deallocator{nullptr};
+  inline static mem::ConcurrentPoolArena g_arena{};
+  inline static std::byte* g_buf{nullptr};
+  inline static dealloc_func g_deallocator{nullptr};
 };
 
 }
