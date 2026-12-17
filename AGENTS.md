@@ -43,6 +43,11 @@ ctest --test-dir build/perf_val --output-on-failure
 
 The `perf_val` preset enables the aggressive optimizations required by `PIXELFORGE_PERF_VAL`. Treat timing results as environment-dependent; compare representative before/after runs when making performance claims.
 
+## Code documentation
+
+- Prefer self-descriptive code: clear names, small functions, and expressive types. Leave as few comments as possible.
+- Reserve comments for non-obvious rationale, invariants, safety/ownership contracts, and external constraints; do not restate what the code does.
+
 ## Making changes
 
 - Keep changes focused and follow the architecture documents rather than introducing reverse or cross-layer dependencies.
