@@ -86,7 +86,9 @@ PF_TEST_CASE("construction and type traits", "[containers][SPSCLLQueue]") {
     static_assert(std::is_same_v<Queue::pointer, std::uint32_t*>);
     static_assert(std::is_same_v<Queue::const_pointer, const std::uint32_t*>);
     static_assert(std::is_same_v<Queue::storage_type, Node>);
-    static_assert(std::is_same_v<decltype(Node::next), std::atomic<Node*>>);
+    static_assert(
+        std::is_same_v<decltype(std::declval<Node&>().next()), std::atomic<Node*>&>);
+    static_assert(pf::adapters::AtomicForwardIterable_c<Node>);
     static_assert(std::is_same_v<pf::adapters::SPSCLLQueue<std::uint32_t>, Queue>);
     static_assert(std::is_default_constructible_v<Queue>);
     static_assert(!std::is_copy_constructible_v<Queue>);
@@ -99,7 +101,7 @@ PF_TEST_CASE("construction and type traits", "[containers][SPSCLLQueue]") {
   Queue queue(spare.objStore());
 
   REQUIRE(queue.empty());
-  REQUIRE(spare.data()->next.load(std::memory_order_relaxed) == nullptr);
+  REQUIRE(spare.data()->next().load(std::memory_order_relaxed) == nullptr);
   REQUIRE_FALSE(queue.is_null());
 
   REQUIRE(queue.pop_spare() == spare.data());
@@ -187,7 +189,7 @@ PF_TEST_CASE("FIFO order and pop semantics", "[containers][SPSCLLQueue]") {
     REQUIRE(!queue.empty());
   }
 
-  REQUIRE(storage[0].data()->next.load(std::memory_order_acquire) == storage[1].data());
+  REQUIRE(storage[0].data()->next().load(std::memory_order_acquire) == storage[1].data());
 
   for (std::size_t i = 0; i < count; ++i) {
     const auto expected = static_cast<std::uint32_t>(i + 10);

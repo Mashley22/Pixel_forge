@@ -14,6 +14,7 @@ module;
 #include <PixelForge/core/macros.hpp>
 
 export module PixelForge.containers:concurrentLLQueue;
+import :utils.traits;
 
 import PixelForge.core;
 
@@ -47,17 +48,27 @@ class PF_GSL_OWNER(T) ConcurrentLLQueue {
 public:
   struct Spare {};
 
-  struct Node {
+  struct NodeImpl {
     PF_CACHE_LINE_ALIGN_VAR
-    std::atomic<Node*> next;
+    std::atomic<NodeImpl*> m_next;
     PF_CACHE_LINE_ALIGN_VAR
     std::variant<Spare, T> val;
 
-    Node() PF_NOEXCEPT : next(nullptr), val(std::in_place_type<Spare>) {}
+    NodeImpl() PF_NOEXCEPT : m_next(nullptr), val(std::in_place_type<Spare>) {}
 
     template <typename... VArgs>
-    explicit Node(Node* next_node, VArgs&&... args)
-      : next(next_node), val(std::in_place_type<T>, std::forward<VArgs>(args)...) {}
+    explicit NodeImpl(NodeImpl* next_node, VArgs&&... args)
+      : m_next(next_node), val(std::in_place_type<T>, std::forward<VArgs>(args)...) {}
+
+    [[nodiscard]] std::atomic<NodeImpl*>&
+    next() PF_NOEXCEPT {
+      return m_next;
+    }
+
+    [[nodiscard]] const std::atomic<NodeImpl*>&
+    next() const PF_NOEXCEPT {
+      return m_next;
+    }
 
     [[nodiscard]] T&
     value() {
@@ -69,6 +80,9 @@ public:
       return std::get<T>(val);
     }
   };
+
+  // NOLINTNEXTLINE
+  using Node = std::conditional_t<pf::adapters::AtomicForwardIterable_c<T>, T, NodeImpl>;
 
   TRAITS;
 
@@ -114,7 +128,7 @@ private:
 
     [[nodiscard]] bool
     empty() const PF_NOEXCEPT {
-      return m_front->next.load(std::memory_order::acquire) == nullptr;
+      return m_front->next().load(std::memory_order::acquire) == nullptr;
     }
 
     /**
@@ -127,7 +141,7 @@ private:
     pop() PF_NOEXCEPT {
       PF_REQUIRE_ASSUME(!is_null());
       Node* const head = m_front;
-      Node* const next = head->next.load(std::memory_order_acquire);
+      Node* const next = head->next().load(std::memory_order_acquire);
       if (next == nullptr) {
         return nullptr;
       }
@@ -199,7 +213,7 @@ private:
     [[nodiscard]] Node*
     link(Node* new_node) PF_NOEXCEPT {
       PF_REQUIRE_ASSUME(!is_null_());
-      m_back->next.store(new_node, std::memory_order::release);
+      m_back->next().store(new_node, std::memory_order::release);
       m_back = new_node;
       return new_node;
     }
@@ -257,7 +271,7 @@ private:
     link(Node* new_node) PF_NOEXCEPT {
       PF_REQUIRE_ASSUME(!is_null_());
       Node* const prev_node = m_back.exchange(new_node, std::memory_order_acq_rel);
-      prev_node->next.store(new_node, std::memory_order_release);
+      prev_node->next().store(new_node, std::memory_order_release);
       return new_node;
     }
 
@@ -324,8 +338,19 @@ private:
       // read here
       PF_REQUIRE_ASSUME(storage.size == 1);
 
-      return m_back.link(std::construct_at(
-          pointer_cast<Node*>(storage.data), nullptr, std::forward<VArgs>(args)...));
+      Node* const node = [&]() {
+        if constexpr (pf::adapters::AtomicForwardIterable_c<T>) {
+          return std::construct_at(pointer_cast<Node*>(storage.data),
+                                   std::forward<VArgs>(args)...);
+        } else {
+          return std::construct_at(
+              pointer_cast<Node*>(storage.data), nullptr, std::forward<VArgs>(args)...);
+        }
+      }();
+
+      node->next().store(nullptr, std::memory_order_relaxed);
+
+      return m_back.link(node);
     }
 
     void
