@@ -1,5 +1,6 @@
 module;
 
+#include <atomic>
 #include <bit>
 #include <chrono>
 #include <cstdint>
@@ -30,6 +31,13 @@ export constexpr std::size_t block_size = PIXELFORGE_FAST_LOG_BACKEND_BLOCK_SIZE
 static_assert(std::has_single_bit(block_size),
               "PIXELFORGE_FAST_LOG_BACKEND_BLOCK_SIZE must be a power of two");
 
+inline std::atomic<std::uint64_t> g_sequence_counter{0};
+
+export [[nodiscard]] std::uint64_t
+next_sequence() PF_NOEXCEPT {
+  return g_sequence_counter.fetch_add(1, std::memory_order_relaxed) + 1;
+}
+
 static_assert(sizeof(time_point_t) == sizeof(std::uint64_t));
 
 PF_TEST_EXPORT
@@ -48,13 +56,14 @@ struct Header {
   }
 
   time_point_t time{};
+  std::uint64_t seq{};
   std::uint32_t id{};
   std::uint16_t size{0};
   Level level{Level::DEBUG};
   Status status{single};
 };
 
-static_assert(sizeof(Header) == 16);
+static_assert(sizeof(Header) == 24);
 static_assert(alignof(Header) == 8);
 
 // Per-block overhead: `Block::next` link word + first payload Header
@@ -164,6 +173,7 @@ public:
 
     *static_cast<Header*>(new_payload) = Header{
         .time = record.time,
+        .seq = next_sequence(),
         .id = id,
         .size = static_cast<std::uint16_t>(std::min(record.msg.size(), remaining)),
         .level = record.level,
