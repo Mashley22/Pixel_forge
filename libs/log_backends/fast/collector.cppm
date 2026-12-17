@@ -127,12 +127,12 @@ public:
     std::construct_at(&g_arena);
   }
 
-  Buffer
+  [[nodiscard]] static Buffer
   allocate() PF_NOEXCEPT {
     return g_arena.allocate();
   }
 
-  void
+  static void
   deallocate(const Buffer& buf) PF_NOEXCEPT {
     g_arena.deallocate(buf);
   }

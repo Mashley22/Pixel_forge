@@ -101,6 +101,14 @@ public:
     return block_capacity() * stride();
   }
 
+  [[nodiscard]] constexpr Buffer
+  storage() const PF_NOEXCEPT {
+    return Buffer{
+      .data = m_data,
+      .size = capacity()
+    };
+  }
+
   [[nodiscard]] constexpr bool
   full(const std::memory_order& order = std::memory_order::acquire) const PF_NOEXCEPT {
     return m_free_head.load(order) == null;
