@@ -11,6 +11,7 @@ module;
 
 export module PixelForge.logging.backends.fast:collector;
 
+import PixelForge.containers;
 import PixelForge.core;
 import PixelForge.mem;
 import :types;
@@ -66,7 +67,7 @@ public:
   using dealloc_func = void (*)(const Buffer&);
 
   Collector(const alloc_func& allocate, const dealloc_func& deallocate) {
-    PF_REQUIRE_ASSUME(g_arena.is_null() && g_deallocator == nullptr);
+    PF_REQUIRE_ASSUME(m_queue.resource().is_null() && g_deallocator == nullptr);
     PF_REQUIRE(allocate != nullptr && deallocate != nullptr,
                "Collector: alloc_func and dealloc_func must not be null");
     if (allocate == nullptr || deallocate == nullptr) throw CollectorError{};
@@ -103,7 +104,7 @@ public:
         .alignment = alignof(Payload)};
 
     try {
-      g_arena = mem::ConcurrentPoolArena(params);
+      m_queue.resource() = mem::ConcurrentPoolArena(params);
     } catch (...) {
       deallocate(Buffer{.data = g_buf, .size = storage_size});
       g_buf = nullptr;
@@ -115,32 +116,36 @@ public:
   PF_DELETE_COPY_CONSTRUCTOR(Collector);
   PF_DELETE_MOVE_CONSTRUCTOR(Collector);
 
+  // NOLINTNEXTLINE(bugprone-exception-escape)
   ~Collector() PF_NOEXCEPT {
+    m_queue.clear();
     if (g_buf == nullptr) return;
 
+    {
+      [[maybe_unused]] const mem::ConcurrentPoolArena released =
+          std::move(m_queue.resource());
+    }
     const dealloc_func deallocator = std::exchange(g_deallocator, nullptr);
     std::byte* buf = std::exchange(g_buf, nullptr);
     if (deallocator != nullptr) {
       deallocator(Buffer{.data = buf, .size = block_size * block_count});
     }
-    std::destroy_at(&g_arena);
-    std::construct_at(&g_arena);
   }
 
   [[nodiscard]] static Buffer
   allocate() PF_NOEXCEPT {
-    return g_arena.allocate();
+    return m_queue.resource().allocate();
   }
 
   static void
   deallocate(const Buffer& buf) PF_NOEXCEPT {
-    g_arena.deallocate(buf);
+    m_queue.resource().deallocate(buf);
   }
 
 private:
-  inline static mem::ConcurrentPoolArena g_arena{};
   inline static std::byte* g_buf{nullptr};
   inline static dealloc_func g_deallocator{nullptr};
+  inline static containers::LLQueue<Block*, mem::ConcurrentPoolArena> m_queue{};
 };
 
 }
