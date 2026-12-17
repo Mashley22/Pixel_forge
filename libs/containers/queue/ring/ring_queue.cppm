@@ -288,7 +288,8 @@ public:
       { ErrPolicy::fail() } -> std::same_as<typename ErrPolicy::return_type>;
     }
   constexpr ErrPolicy::return_type
-  push(T&& val) PF_NOEXCEPT_COND(Traits::is_nothrow_move_v&& ErrPolicy::is_noexcept) {
+  push(T&& val)
+      PF_NOEXCEPT_COND(Traits::is_nothrow_move_construct_v&& ErrPolicy::is_noexcept) {
     PF_CHECK_ERR_POLICY(ErrPolicy, full());
 
     ASSUMPTIONS;
@@ -373,7 +374,7 @@ public:
       { ErrPolicy::fail() } -> std::same_as<typename ErrPolicy::return_type>;
     }
   constexpr ErrPolicy::return_type
-  pop() PF_NOEXCEPT_COND(ErrPolicy::is_noexcept&& Traits::is_nothrow_move_v) {
+  pop() PF_NOEXCEPT_COND(ErrPolicy::is_noexcept&& Traits::is_nothrow_move_construct_v) {
     PF_CHECK_ERR_POLICY(ErrPolicy, empty());
 
     ASSUMPTIONS;
