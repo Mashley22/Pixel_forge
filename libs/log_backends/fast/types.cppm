@@ -14,6 +14,7 @@ export module PixelForge.logging.backends.fast:types;
 
 import PixelForge.core;
 import PixelForge.containers;
+import PixelForge.mem;
 import PixelForge.logging;
 
 namespace pf::log::fast_backend {
@@ -123,9 +124,7 @@ struct Payload : public Header {
 
   [[nodiscard]] constexpr Payload*
   next_loc() const PF_NOEXCEPT {
-    constexpr std::uintptr_t alignment = alignof(Payload);
-    const std::uintptr_t address = pointer_cast<std::uintptr_t>(end());
-    return pointer_cast<Payload*>((address + alignment - 1) & ~(alignment - 1));
+    return pointer_cast<Payload*>(mem::align(end(), alignof(Payload)));
   }
 };
 
@@ -143,6 +142,7 @@ public:
     copy_payloads_from_(other);
   }
 
+  // NOLINTNEXTLINE(bugprone-exception-escape)
   Block(Block&& other) PF_NOEXCEPT : Block{} {
     m_impl.impl.next = std::exchange(other.m_impl.impl.next, nullptr);
     copy_payloads_from_(other);
@@ -158,6 +158,7 @@ public:
   }
 
   Block&
+  // NOLINTNEXTLINE(bugprone-exception-escape)
   operator=(Block&& other) PF_NOEXCEPT {
     if (this == &other) return *this;
     m_impl.impl.next = std::exchange(other.m_impl.impl.next, nullptr);
@@ -318,7 +319,9 @@ private:
       static_cast<Header&>(*destination) = static_cast<const Header&>(*source);
       const std::span<const char> data = source->data();
       if (!data.empty()) {
-        std::memcpy(destination->data().data(), data.data(), data.size());
+        memcpy_host(Buffer::from(destination->data()),
+                    BufferView{.data = pointer_cast<const std::byte*>(data.data()),
+                               .size = data.size()});
       }
       m_impl.impl.tail = destination;
       if (source == other.last_payload()) break;
