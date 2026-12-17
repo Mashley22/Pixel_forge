@@ -51,7 +51,7 @@ struct Header {
   std::uint32_t id{};
   std::uint16_t size{0};
   Level level{Level::DEBUG};
-  std::uint8_t status{single};
+  Status status{single};
 };
 
 static_assert(sizeof(Header) == 16);
@@ -59,7 +59,7 @@ static_assert(alignof(Header) == 8);
 
 // Per-block overhead: `Block::next` link word + first payload Header
 // (Payload adds no members). Lives here because Header follows block_size.
-constexpr size_type block_link_and_first_header_size = sizeof(void*) + sizeof(Header);
+constexpr size_type block_link_and_first_header_size = 2 * sizeof(void*) + sizeof(Header);
 
 static_assert(block_size >= block_link_and_first_header_size,
               "PIXELFORGE_FAST_LOG_BACKEND_BLOCK_SIZE must be large enough to hold "
@@ -139,7 +139,7 @@ public:
   [[nodiscard]] constexpr size_type
   add_record(const Record& record,
              std::uint32_t id,
-             std::uint8_t status = Header::single) {
+             Header::Status status = Header::single) {
     PF_REQUIRE(record.msg.size() > 0);
     constexpr size_type iota = 64;
     const size_type remaining = max_remaining_payload_capacity();
@@ -155,7 +155,8 @@ public:
     } else {
       new_payload = std::construct_at(m_impl.impl.tail->next_loc());
       m_impl.impl.tail->status = static_cast<Header::Status>(
-          static_cast<unsigned>(pf::Flag<Header::Status>(m_impl.impl.tail->status).val()) &
+          static_cast<unsigned>(
+              pf::Flag<Header::Status>(m_impl.impl.tail->status).val()) &
           ~static_cast<unsigned>(Header::Status::last_in_block));
     }
 
