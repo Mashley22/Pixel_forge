@@ -432,7 +432,7 @@ PF_TEST_CASE("Logger allocator", "[log][backends][fast]") {
   const Buffer pool_storage{.data = storage.data(), .size = storage.size()};
 
   Logger::CreateParams params{.storage = pool_storage, .block_count = block_count};
-  Logger logger{params, collector};
+  Logger logger{params};
   Logger::Allocator& alloc = logger.allocator();
 
   const auto in_pool = [&pool_storage](const Buffer& block) {
@@ -444,7 +444,7 @@ PF_TEST_CASE("Logger allocator", "[log][backends][fast]") {
 
   std::array<Buffer, block_count> pool_blocks{};
   for (Buffer& block : pool_blocks) {
-    block = alloc.allocate();
+    block = alloc.allocate(sizeof(Block));
     REQUIRE(!block.is_null());
     REQUIRE(in_pool(block));
     REQUIRE(block.size == block_size);
@@ -455,7 +455,7 @@ PF_TEST_CASE("Logger allocator", "[log][backends][fast]") {
   record.msg = "logger block";
   REQUIRE(served.add_record(record) == record.msg.size());
 
-  const Buffer fallback = alloc.allocate();
+  const Buffer fallback = alloc.allocate(sizeof(Block));
   REQUIRE(!fallback.is_null());
   REQUIRE(!in_pool(fallback));
 
@@ -465,11 +465,11 @@ PF_TEST_CASE("Logger allocator", "[log][backends][fast]") {
   alloc.deallocate(fallback);
 
   for (Buffer& recycled : pool_blocks) {
-    recycled = alloc.allocate();
+    recycled = alloc.allocate(sizeof(Block));
     REQUIRE(in_pool(recycled));
   }
 
-  const Buffer served_again = alloc.allocate();
+  const Buffer served_again = alloc.allocate(sizeof(Block));
   REQUIRE(!in_pool(served_again));
   REQUIRE(served_again.data == fallback.data);
 
@@ -477,7 +477,7 @@ PF_TEST_CASE("Logger allocator", "[log][backends][fast]") {
   REQUIRE_PF_REQUIRE_FAIL(alloc.deallocate(Buffer::null()));
 
   Logger::CreateParams null_params{.storage = Buffer::null(), .block_count = 2};
-  REQUIRE_PF_REQUIRE_FAIL(([&] { Logger rejected{null_params, collector}; }()));
+  REQUIRE_PF_REQUIRE_FAIL(([&] { Logger rejected{null_params}; }()));
 #endif
 }
 

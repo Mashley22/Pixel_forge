@@ -44,7 +44,9 @@ public:
     using size_type = std::size_t;
 
     PF_DELETE_COPY_CONSTRUCTOR(Allocator);
-    PF_DELETE_MOVE_CONSTRUCTOR(Allocator);
+
+    Allocator(Allocator&&) = default;
+    Allocator& operator=(Allocator&&) = default;
 
     ~Allocator() PF_NOEXCEPT = default;
 
@@ -54,12 +56,19 @@ public:
      *        once both are empty
      */
     [[nodiscard]] Buffer
-    allocate() PF_NOEXCEPT {
+    allocate(std::size_t size, std::size_t alignment) PF_NOEXCEPT {
+      PF_REQUIRE(size == sizeof(Block));
+      PF_REQUIRE(alignment == alignof(Block));
       const Buffer block = m_pool.allocate();
       if (!block.is_null()) {
         return block;
       }
-      return m_collector->allocate();
+      return Collector::allocate();
+    }
+
+    [[nodiscard]] Buffer 
+    allocate(std::size_t size) PF_NOEXCEPT { 
+      return allocate(size, alignof(Block)); 
     }
 
     /**
@@ -74,7 +83,7 @@ public:
       PF_REQUIRE(!block.is_null(), "cannot deallocate a null block");
       if (allocated_from_local_pool(block)) {
         const std::uintptr_t offset = pointer_cast<std::uintptr_t>(block.data) -
-                                      pointer_cast<std::uintptr_t>(m_pool_storage.data);
+                                      pointer_cast<std::uintptr_t>(m_pool.storage().data);
         PF_REQUIRE(block.size == block_size && offset % block_size == 0,
                    "a block from the logger's own pool must have the pool "
                    "block size and start at a block boundary");
@@ -85,15 +94,14 @@ public:
       // ownership (Collector::owns()) is deferred to the collector refactor,
       // so forwarding a foreign or another logger's block is a caller
       // contract violation
-      m_collector->deallocate(block);
+      Collector::deallocate(block);
     }
 
   private:
     friend class Logger;
 
-    Allocator(const Buffer& storage, size_type block_count, Collector& collector)
-      : m_pool(pool_params_(storage, block_count)), m_pool_storage(storage),
-        m_collector(&collector) {}
+    Allocator(const Buffer& storage, size_type block_count)
+      : m_pool(pool_params_(storage, block_count)) {}
 
     /**
      * @brief Validates the pool storage before the arena touches it and
@@ -119,15 +127,14 @@ public:
     PF_PURE_FUNC [[nodiscard]]
     constexpr bool
     allocated_from_local_pool(const Buffer& block) const PF_NOEXCEPT {
-      const std::uintptr_t first = pointer_cast<std::uintptr_t>(m_pool_storage.data);
-      const std::uintptr_t last = first + m_pool_storage.size;
+      const std::uintptr_t first = pointer_cast<std::uintptr_t>(m_pool.storage().data);
+      const std::uintptr_t last = first + m_pool.storage().size;
       const std::uintptr_t at = pointer_cast<std::uintptr_t>(block.data);
       return at >= first && at < last;
     }
 
     mem::ConcurrentPoolArena m_pool;
     Buffer m_pool_storage{};
-    Collector* m_collector;
   };
 
   /**
@@ -144,8 +151,8 @@ public:
 
   ~Logger() PF_NOEXCEPT = default;
 
-  Logger(const CreateParams& params, Collector& collector)
-    : m_allocator(params.storage, params.block_count, collector) {}
+  Logger(const CreateParams& params)
+    : m_allocator(params.storage, params.block_count) {}
 
   [[nodiscard]] Allocator&
   allocator() PF_NOEXCEPT {
