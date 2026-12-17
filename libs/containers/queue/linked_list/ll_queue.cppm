@@ -33,7 +33,7 @@ export namespace pf::adapters {
  *  again
  */
 template <typename T>
-class LLQueue {
+class PF_GSL_OWNER(T) LLQueue {
 public:
   struct NodeImpl {
     NodeImpl* m_next{nullptr};

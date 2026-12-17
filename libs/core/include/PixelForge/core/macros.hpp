@@ -149,4 +149,12 @@ public:                                                         \
 #define PF_TEST_EXPORT
 #endif
 
+#if defined(__clang__)
+#define PF_GSL_POINTER [[gsl::Pointer]]
+#define PF_GSL_OWNER(T) [[gsl::Owner(T)]]
+#else
+#define PF_GSL_POINTER
+#define PF_GSL_OWNER(T)
+#endif
+
 #endif /* PIXELFORGE_CORE_MACROS_HPP */

@@ -24,7 +24,7 @@ import PixelForge.core;
 export namespace pf::adapters {
 
 template <typename T>
-class SPSCRingQueue {
+class PF_GSL_OWNER(T) SPSCRingQueue {
 public:
   struct Error : public Exception {
     Error() : Exception("SPSC ring queue error") {}
