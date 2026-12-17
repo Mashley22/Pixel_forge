@@ -9,6 +9,7 @@ export module PixelForge.logging.backends.fast:logger;
 
 import PixelForge.core;
 import PixelForge.mem;
+import PixelForge.containers;
 import :types;
 import :collector;
 
@@ -46,7 +47,8 @@ public:
     PF_DELETE_COPY_CONSTRUCTOR(Allocator);
 
     Allocator(Allocator&&) = default;
-    Allocator& operator=(Allocator&&) = default;
+    Allocator&
+    operator=(Allocator&&) = default;
 
     ~Allocator() PF_NOEXCEPT = default;
 
@@ -66,9 +68,9 @@ public:
       return Collector::allocate();
     }
 
-    [[nodiscard]] Buffer 
-    allocate(std::size_t size) PF_NOEXCEPT { 
-      return allocate(size, alignof(Block)); 
+    [[nodiscard]] Buffer
+    allocate(std::size_t size) PF_NOEXCEPT {
+      return allocate(size, alignof(Block));
     }
 
     /**
@@ -97,12 +99,10 @@ public:
       Collector::deallocate(block);
     }
 
-  private:
-    friend class Logger;
-
     Allocator(const Buffer& storage, size_type block_count)
       : m_pool(pool_params_(storage, block_count)) {}
 
+  private:
     /**
      * @brief Validates the pool storage before the arena touches it and
      *        forwards it as the arena's creation params, the arena charges
@@ -152,12 +152,7 @@ public:
   ~Logger() PF_NOEXCEPT = default;
 
   Logger(const CreateParams& params)
-    : m_allocator(params.storage, params.block_count) {}
-
-  [[nodiscard]] Allocator&
-  allocator() PF_NOEXCEPT {
-    return m_allocator;
-  }
+    : m_queue(Allocator(params.storage, params.block_count)) {}
 
   /**
    * @brief Number of records dropped due to pool/queue exhaustion
@@ -177,7 +172,7 @@ public:
   }
 
 private:
-  Allocator m_allocator;
+  containers::SPSCLLQueue<Block, Allocator> m_queue;
   std::size_t m_records_dropped{0};
 };
 

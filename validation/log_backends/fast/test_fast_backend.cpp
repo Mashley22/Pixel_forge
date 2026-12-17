@@ -1,5 +1,9 @@
+#include <array>
+#include <cstddef>
 #include <cstdint>
+#include <cstring>
 #include <new>
+#include <string>
 #include <string_view>
 #include <type_traits>
 #include <utility>
@@ -424,30 +428,43 @@ collector_storage_dealloc(const pf::Buffer& buf) {
 using pf::Buffer;
 using pf::RequireFail;
 
-PF_TEST_CASE("Logger allocator", "[log][backends][fast]") {
+[[nodiscard]] bool
+in_buffer(const Buffer& storage, const Buffer& block) {
+  const std::uintptr_t first = pf::pointer_cast<std::uintptr_t>(storage.data);
+  const std::uintptr_t last = first + storage.size;
+  const std::uintptr_t at = pf::pointer_cast<std::uintptr_t>(block.data);
+  return at >= first && at < last;
+}
+
+PF_TEST_CASE("Logger allocator serves its pool then falls back to the collector",
+             "[log][backends][fast]") {
+  static_assert(pf::mem::Resource_c<Logger::Allocator>);
+  static_assert(!std::is_copy_constructible_v<Logger::Allocator>);
+  static_assert(std::is_move_constructible_v<Logger::Allocator>);
+  static_assert(std::is_move_assignable_v<Logger::Allocator>);
+
   Collector collector{collector_storage_alloc, collector_storage_dealloc};
 
   constexpr std::size_t block_count = 4;
   alignas(Payload) std::array<std::byte, block_count * block_size> storage{};
   const Buffer pool_storage{.data = storage.data(), .size = storage.size()};
-
-  Logger::CreateParams params{.storage = pool_storage, .block_count = block_count};
-  Logger logger{params};
-  Logger::Allocator& alloc = logger.allocator();
+  Logger::Allocator alloc{pool_storage, block_count};
 
   const auto in_pool = [&pool_storage](const Buffer& block) {
-    const std::uintptr_t first = pf::pointer_cast<std::uintptr_t>(pool_storage.data);
-    const std::uintptr_t last = first + pool_storage.size;
-    const std::uintptr_t at = pf::pointer_cast<std::uintptr_t>(block.data);
-    return at >= first && at < last;
+    return in_buffer(pool_storage, block);
   };
 
   std::array<Buffer, block_count> pool_blocks{};
-  for (Buffer& block : pool_blocks) {
+  for (std::size_t i = 0; i < block_count; ++i) {
+    Buffer& block = pool_blocks[i];
     block = alloc.allocate(sizeof(Block));
     REQUIRE(!block.is_null());
     REQUIRE(in_pool(block));
     REQUIRE(block.size == block_size);
+    REQUIRE(pf::pointer_cast<std::uintptr_t>(block.data) % alignof(Block) == 0);
+    for (std::size_t j = 0; j < i; ++j) {
+      REQUIRE(block.data != pool_blocks[j].data);
+    }
   }
 
   Block& served = *std::construct_at(pf::pointer_cast<Block*>(pool_blocks[0].data));
@@ -458,23 +475,62 @@ PF_TEST_CASE("Logger allocator", "[log][backends][fast]") {
   const Buffer fallback = alloc.allocate(sizeof(Block));
   REQUIRE(!fallback.is_null());
   REQUIRE(!in_pool(fallback));
+  REQUIRE(fallback.size == block_size);
 
   for (const Buffer& block : pool_blocks) {
     alloc.deallocate(block);
   }
   alloc.deallocate(fallback);
 
-  for (Buffer& recycled : pool_blocks) {
-    recycled = alloc.allocate(sizeof(Block));
-    REQUIRE(in_pool(recycled));
+  for (std::size_t i = 0; i < block_count; ++i) {
+    pool_blocks[i] = alloc.allocate(sizeof(Block));
+    REQUIRE(!pool_blocks[i].is_null());
+    REQUIRE(in_pool(pool_blocks[i]));
   }
 
-  const Buffer served_again = alloc.allocate(sizeof(Block));
-  REQUIRE(!in_pool(served_again));
-  REQUIRE(served_again.data == fallback.data);
+  const Buffer fallback_again = alloc.allocate(sizeof(Block));
+  REQUIRE(!fallback_again.is_null());
+  REQUIRE(!in_pool(fallback_again));
+  REQUIRE(fallback_again.data == fallback.data);
 
+  for (const Buffer& block : pool_blocks) {
+    alloc.deallocate(block);
+  }
+  alloc.deallocate(fallback_again);
+}
+
+PF_TEST_CASE("Logger allocator validates its storage and requests",
+             "[log][backends][fast]") {
 #ifdef PIXELFORGE_REQUIRE_THROWS_ON_FAILURE
+  Collector collector{collector_storage_alloc, collector_storage_dealloc};
+
+  constexpr std::size_t block_count = 4;
+  alignas(Payload) std::array<std::byte, block_count * block_size> storage{};
+  const Buffer pool_storage{.data = storage.data(), .size = storage.size()};
+  Logger::Allocator alloc{pool_storage, block_count};
+
+  REQUIRE_PF_REQUIRE_FAIL(alloc.allocate(sizeof(Block) - 1));
+  REQUIRE_PF_REQUIRE_FAIL(alloc.allocate(sizeof(Block) + 1));
+  REQUIRE_PF_REQUIRE_FAIL(alloc.allocate(sizeof(Block), alignof(Block) * 2));
   REQUIRE_PF_REQUIRE_FAIL(alloc.deallocate(Buffer::null()));
+
+  const Buffer local = alloc.allocate(sizeof(Block));
+  REQUIRE(!local.is_null());
+  const Buffer interior{.data = local.data + 1, .size = block_size};
+  REQUIRE_PF_REQUIRE_FAIL(alloc.deallocate(interior));
+  const Buffer wrong_size{.data = local.data, .size = block_size / 2};
+  REQUIRE_PF_REQUIRE_FAIL(alloc.deallocate(wrong_size));
+  alloc.deallocate(local);
+
+  const auto make_allocator = [](const Buffer& buffer, std::size_t count) {
+    return Logger::Allocator{buffer, count};
+  };
+  REQUIRE_PF_REQUIRE_FAIL(make_allocator(Buffer::null(), block_count));
+  REQUIRE_PF_REQUIRE_FAIL(make_allocator(
+      Buffer{.data = pool_storage.data + 1, .size = pool_storage.size}, block_count));
+  REQUIRE_PF_REQUIRE_FAIL(make_allocator(
+      Buffer{.data = pool_storage.data, .size = pool_storage.size - 1}, block_count));
+  REQUIRE_PF_REQUIRE_FAIL(make_allocator(pool_storage, block_count - 1));
 
   Logger::CreateParams null_params{.storage = Buffer::null(), .block_count = 2};
   REQUIRE_PF_REQUIRE_FAIL(([&] { Logger rejected{null_params}; }()));
