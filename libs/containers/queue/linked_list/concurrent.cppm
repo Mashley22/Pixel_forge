@@ -50,8 +50,7 @@ public:
   struct NodeImpl {
     PF_CACHE_LINE_ALIGN_VAR
     std::atomic<NodeImpl*> m_next;
-    PF_CACHE_LINE_ALIGN_VAR
-    union {
+    union PF_CACHE_LINE_ALIGN_VAR {
       T val;
     };
 
