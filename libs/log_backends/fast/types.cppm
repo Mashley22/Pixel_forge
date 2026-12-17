@@ -6,6 +6,7 @@ module;
 #include <cstdint>
 #include <cstring>
 #include <limits>
+#include <utility>
 
 #include <PixelForge/core/macros.hpp>
 
@@ -13,7 +14,6 @@ export module PixelForge.logging.backends.fast:types;
 
 import PixelForge.core;
 import PixelForge.containers;
-import PixelForge.mem;
 import PixelForge.logging;
 
 namespace pf::log::fast_backend {
@@ -123,7 +123,9 @@ struct Payload : public Header {
 
   [[nodiscard]] constexpr Payload*
   next_loc() const PF_NOEXCEPT {
-    return pointer_cast<Payload*>(mem::align(end(), alignof(Payload)));
+    constexpr std::uintptr_t alignment = alignof(Payload);
+    const std::uintptr_t address = pointer_cast<std::uintptr_t>(end());
+    return pointer_cast<Payload*>((address + alignment - 1) & ~(alignment - 1));
   }
 };
 
@@ -131,6 +133,38 @@ PF_TEST_EXPORT
 struct Block {
 public:
   Block() PF_NOEXCEPT : m_impl{} { std::construct_at(&m_impl.impl); }
+
+  ~Block() PF_NOEXCEPT = default;
+
+  // Copies deep-copy inline payloads and keep the non-owning next link;
+  // moves transfer next and leave the source empty and reusable.
+  Block(const Block& other) PF_NOEXCEPT : Block{} {
+    m_impl.impl.next = other.m_impl.impl.next;
+    copy_payloads_from_(other);
+  }
+
+  Block(Block&& other) PF_NOEXCEPT : Block{} {
+    m_impl.impl.next = std::exchange(other.m_impl.impl.next, nullptr);
+    copy_payloads_from_(other);
+    other.clear_payloads_();
+  }
+
+  Block&
+  operator=(const Block& other) PF_NOEXCEPT {
+    if (this == &other) return *this;
+    m_impl.impl.next = other.m_impl.impl.next;
+    copy_payloads_from_(other);
+    return *this;
+  }
+
+  Block&
+  operator=(Block&& other) PF_NOEXCEPT {
+    if (this == &other) return *this;
+    m_impl.impl.next = std::exchange(other.m_impl.impl.next, nullptr);
+    copy_payloads_from_(other);
+    other.clear_payloads_();
+    return *this;
+  }
 
   PF_PURE_FUNC
   Block*
@@ -267,6 +301,31 @@ private:
   constexpr bool
   is_empty() const PF_NOEXCEPT {
     return m_impl.impl.first.size == 0;
+  }
+
+  void
+  clear_payloads_() PF_NOEXCEPT {
+    m_impl.impl.tail = &m_impl.impl.first;
+    static_cast<Header&>(m_impl.impl.first) = Header{};
+  }
+
+  void
+  copy_payloads_from_(const Block& other) PF_NOEXCEPT {
+    const Payload* source = other.first();
+    Payload* destination = &m_impl.impl.first;
+
+    while (true) {
+      static_cast<Header&>(*destination) = static_cast<const Header&>(*source);
+      const std::span<const char> data = source->data();
+      if (!data.empty()) {
+        std::memcpy(destination->data().data(), data.data(), data.size());
+      }
+      m_impl.impl.tail = destination;
+      if (source == other.last_payload()) break;
+
+      source = source->next_loc();
+      destination = std::construct_at(destination->next_loc());
+    }
   }
 };
 
