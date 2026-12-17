@@ -133,12 +133,12 @@ PF_TEST_CASE("move construction", "[containers][SPSCLLQueue]") {
   // source is moved-from and is intentionally not used before destruction.
   auto* first = moved.pop();
   REQUIRE(first == storage[0].data());
-  REQUIRE(first->val == 10);
+  REQUIRE(first->value() == 10);
   std::destroy_at(first);
 
   auto* second = moved.pop();
   REQUIRE(second == storage[1].data());
-  REQUIRE(second->val == 20);
+  REQUIRE(second->value() == 20);
   std::destroy_at(second);
 
   REQUIRE(moved.empty());
@@ -161,12 +161,12 @@ PF_TEST_CASE("move assignment", "[containers][SPSCLLQueue]") {
     // source is moved-from and is intentionally not used before destruction.
     auto* first = destination.pop();
     REQUIRE(first == storage[0].data());
-    REQUIRE(first->val == 10);
+    REQUIRE(first->value() == 10);
     std::destroy_at(first);
 
     auto* second = destination.pop();
     REQUIRE(second == storage[1].data());
-    REQUIRE(second->val == 20);
+    REQUIRE(second->value() == 20);
     std::destroy_at(second);
 
     REQUIRE(destination.empty());
@@ -196,7 +196,7 @@ PF_TEST_CASE("FIFO order and pop semantics", "[containers][SPSCLLQueue]") {
     // the value is moved into the head, which is what the pop hands over
     auto* node = queue.pop();
     REQUIRE(node == storage[i].data());
-    REQUIRE(node->val == expected);
+    REQUIRE(node->value() == expected);
     std::destroy_at(node);
   }
 
@@ -219,7 +219,7 @@ PF_TEST_CASE("push and emplace overloads", "[containers][SPSCLLQueue]") {
 
     auto* node = queue.pop();
     REQUIRE(node == storage[0].data());
-    REQUIRE(node->val == 17);
+    REQUIRE(node->value() == 17);
     std::destroy_at(node);
     REQUIRE(queue.pop_spare() != nullptr);
     REQUIRE(queue.is_null());
@@ -236,7 +236,7 @@ PF_TEST_CASE("push and emplace overloads", "[containers][SPSCLLQueue]") {
 
     auto* node = queue.pop();
     REQUIRE(node == storage[0].data());
-    REQUIRE(node->val == 23);
+    REQUIRE(node->value() == 23);
     std::destroy_at(node);
     REQUIRE(queue.pop_spare() != nullptr);
     REQUIRE(queue.is_null());
@@ -252,7 +252,7 @@ PF_TEST_CASE("push and emplace overloads", "[containers][SPSCLLQueue]") {
 
     auto* node = queue.pop();
     REQUIRE(node == storage[0].data());
-    REQUIRE(node->val == 31);
+    REQUIRE(node->value() == 31);
     std::destroy_at(node);
     REQUIRE(queue.pop_spare() != nullptr);
     REQUIRE(queue.is_null());
@@ -269,7 +269,7 @@ PF_TEST_CASE("push and emplace overloads", "[containers][SPSCLLQueue]") {
 
     auto* node = queue.pop();
     REQUIRE(node == storage[0].data());
-    REQUIRE(node->val.value == 41);
+    REQUIRE(node->value().value == 41);
     std::destroy_at(node);
     REQUIRE(queue.pop_spare() != nullptr);
     REQUIRE(queue.is_null());
@@ -291,7 +291,7 @@ PF_TEST_CASE("the popped head can be emplaced again", "[containers][SPSCLLQueue]
   // the head is handed over holding the value, so it is no longer the head
   auto* node = queue.pop();
   REQUIRE(node == storage[0].data());
-  REQUIRE(node->val == 10);
+  REQUIRE(node->value() == 10);
   std::destroy_at(node);
 
   // and it can be linked again once the queue is drained
@@ -302,7 +302,7 @@ PF_TEST_CASE("the popped head can be emplaced again", "[containers][SPSCLLQueue]
   // the pop hands over the head it vacated, which is the other node
   auto* second = queue.pop();
   REQUIRE(second == storage[1].data());
-  REQUIRE(second->val == 20);
+  REQUIRE(second->value() == 20);
   std::destroy_at(second);
 
   // the re emplaced node is the head now, so it is the spare that is left
@@ -325,7 +325,7 @@ PF_TEST_CASE("popping an empty queue", "[containers][SPSCLLQueue]") {
 
   auto* node = queue.pop();
   REQUIRE(node == spare.data());
-  REQUIRE(node->val == 42);
+  REQUIRE(node->value() == 42);
   std::destroy_at(node);
   REQUIRE(queue.empty());
   REQUIRE(queue.pop_spare() != nullptr);
@@ -415,7 +415,7 @@ PF_TEST_CASE("single producer and consumer", "[containers][SPSCLLQueue]") {
         node = queue.pop();
       }
 
-      consumed.push_back(node->val);
+      consumed.push_back(node->value());
       std::destroy_at(node);
     }
   });
