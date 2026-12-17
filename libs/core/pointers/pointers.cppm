@@ -71,7 +71,7 @@ concept NullptrComparable_c = requires(T val) {
  */
 template <typename T>
   requires PointerLike_c<T> && NullptrComparable_c<T>
-class NonNull {
+class [[gsl::Pointer]] NonNull {
 public:
   using pointer_type = T;
   using element_type = std::remove_pointer_t<T>;

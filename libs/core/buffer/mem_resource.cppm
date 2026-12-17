@@ -42,7 +42,7 @@ concept NullableResource_c = requires(Resource& resource) {
  * @important the referenced resource must outlive the reference
  */
 template <Resource_c Resource>
-class ResourceRef {
+class [[gsl::Pointer]] ResourceRef {
 public:
   explicit ResourceRef(Resource& resource) PF_NOEXCEPT : m_resource(&resource) {
     if constexpr (NullableResource_c<Resource>) {

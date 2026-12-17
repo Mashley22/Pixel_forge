@@ -24,7 +24,7 @@ import PixelForge.core;
 export namespace pf::adapters {
 
 template <typename T>
-class RingQueue {
+class [[gsl::Owner(T)]] RingQueue {
 public:
   struct Error : public Exception {
     Error() : Exception("Ring queue error") {}

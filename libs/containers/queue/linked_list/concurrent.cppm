@@ -39,7 +39,7 @@ namespace pf {
 namespace detail {
 
 template <typename T>
-class ConcurrentLLQueue {
+class [[gsl::Owner(T)]] ConcurrentLLQueue {
 
 public:
   struct Node {

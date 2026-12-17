@@ -74,7 +74,7 @@ export namespace pf::adapters {
  *@note the queue must be drained before it is destroyed
  */
 template <typename T>
-class MPMCRingQueue {
+class [[gsl::Owner(T)]] MPMCRingQueue {
 public:
   struct Traits {
     using value_type = T;

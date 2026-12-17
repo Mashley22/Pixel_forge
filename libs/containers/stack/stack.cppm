@@ -21,7 +21,7 @@ import PixelForge.core;
 export namespace pf::adapters {
 
 template <class T>
-class Stack {
+class [[gsl::Owner(T)]] Stack {
 public:
   struct Error : public Exception {
     Error() : Exception("Stack error") {}
