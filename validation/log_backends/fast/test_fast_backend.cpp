@@ -177,6 +177,8 @@ PF_TEST_CASE("Block add_record overload stores header fields", "[log][backends][
   std::memset(buffer.data(), 0, buffer.size());
   Block& block = *std::construct_at(pf::pointer_cast<Block*>(buffer.data()));
 
+  std::uint64_t seq = 1;
+
   pf::log::Record record;
   record.time = {};
   record.level = pf::log::Level::INFO;
@@ -184,7 +186,7 @@ PF_TEST_CASE("Block add_record overload stores header fields", "[log][backends][
   record.msg = "first";
   const std::size_t first = block.add_record(
       record,
-      /*id=*/42,
+      seq++,
       static_cast<Header::Status>(
           pf::Flag<Header::Status>(Header::Status::FIRST_FRAGMENT).val() |
           pf::Flag<Header::Status>(Header::Status::LAST_IN_BLOCK).val()));
@@ -192,24 +194,24 @@ PF_TEST_CASE("Block add_record overload stores header fields", "[log][backends][
 
   record.msg = "second";
   const std::size_t second = block.add_record(record,
-                                              /*id=*/43,
+                                              seq++,
                                               Header::single);
   REQUIRE(second == record.msg.size());
 
   // delegation: record.id -> id, single
   record.msg = "third";
-  const std::size_t third = block.add_record(record);
+  const std::size_t third = block.add_record(record, seq++, Header::single);
   REQUIRE(third == record.msg.size());
 
   const Payload* payload = block.first();
-  REQUIRE(payload->id == 42);
+  REQUIRE(payload->id == 9);
   REQUIRE(payload->seq > 0);
   const std::uint64_t seq1 = payload->seq;
   REQUIRE(payload->status == Header::Status::FIRST_FRAGMENT);
   REQUIRE(!payload->is_last());
 
   payload = payload->next();
-  REQUIRE(payload->id == 43);
+  REQUIRE(payload->id == 9);
   REQUIRE(payload->seq > seq1);
   const std::uint64_t seq2 = payload->seq;
   REQUIRE(payload->status ==

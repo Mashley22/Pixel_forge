@@ -148,12 +148,12 @@ public:
   // NOTE: truncated payloads keep single_fragment; record-splitting must set real flags.
   [[nodiscard]] constexpr size_type
   add_record(const Record& record) {
-    return add_record(record, record.id, Header::single);
+    return add_record(record, next_sequence(), Header::single);
   }
 
   [[nodiscard]] constexpr size_type
   add_record(const Record& record,
-             std::uint32_t id,
+             std::uint64_t seq,
              Header::Status status = Header::single) {
     PF_REQUIRE(record.msg.size() > 0);
     constexpr size_type iota = 64;
@@ -179,8 +179,8 @@ public:
 
     *static_cast<Header*>(new_payload) = Header{
         .time = record.time,
-        .seq = next_sequence(),
-        .id = id,
+        .seq = seq,
+        .id = record.id,
         .size = static_cast<std::uint16_t>(std::min(record.msg.size(), remaining)),
         .level = record.level,
         .status = status,
