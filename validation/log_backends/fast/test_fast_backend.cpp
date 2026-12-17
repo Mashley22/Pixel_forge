@@ -16,7 +16,7 @@ PF_TEST_CASE("Payload", "[log][backends][fast]") {
   Payload payload;
   payload.status =
       static_cast<Header::Status>(static_cast<std::uint8_t>(payload.status) &
-                                  ~static_cast<unsigned>(Header::Status::last_in_block));
+                                  ~static_cast<unsigned>(Header::Status::LAST_IN_BLOCK));
   payload.size = 0;
 
   constexpr decltype(payload.size) some_stupid_number = 1'000;
@@ -168,9 +168,9 @@ PF_TEST_CASE("Block add_record overload stores header fields", "[log][backends][
   // pins Header layout; capacity math depends on sizeof(Header)
   REQUIRE(sizeof(Header) == 24);
   REQUIRE(alignof(Header) == 8);
-  REQUIRE(static_cast<std::uint8_t>(Header::Status::last_in_block) == 0b001);
-  REQUIRE(static_cast<std::uint8_t>(Header::Status::first_fragment) == 0b010);
-  REQUIRE(static_cast<std::uint8_t>(Header::Status::last_fragment) == 0b100);
+  REQUIRE(static_cast<std::uint8_t>(Header::Status::LAST_IN_BLOCK) == 0b001);
+  REQUIRE(static_cast<std::uint8_t>(Header::Status::FIRST_FRAGMENT) == 0b010);
+  REQUIRE(static_cast<std::uint8_t>(Header::Status::LAST_FRAGMENT) == 0b100);
   REQUIRE(static_cast<std::uint8_t>(Header::single) == 0b111);
 
   alignas(Block) std::array<char, block_size> buffer{};
@@ -186,8 +186,8 @@ PF_TEST_CASE("Block add_record overload stores header fields", "[log][backends][
       record,
       /*id=*/42,
       static_cast<Header::Status>(
-          pf::Flag<Header::Status>(Header::Status::first_fragment).val() |
-          pf::Flag<Header::Status>(Header::Status::last_in_block).val()));
+          pf::Flag<Header::Status>(Header::Status::FIRST_FRAGMENT).val() |
+          pf::Flag<Header::Status>(Header::Status::LAST_IN_BLOCK).val()));
   REQUIRE(first == record.msg.size());
 
   record.msg = "second";
@@ -205,7 +205,7 @@ PF_TEST_CASE("Block add_record overload stores header fields", "[log][backends][
   REQUIRE(payload->id == 42);
   REQUIRE(payload->seq > 0);
   const std::uint64_t seq1 = payload->seq;
-  REQUIRE(payload->status == Header::Status::first_fragment);
+  REQUIRE(payload->status == Header::Status::FIRST_FRAGMENT);
   REQUIRE(!payload->is_last());
 
   payload = payload->next();
@@ -214,8 +214,8 @@ PF_TEST_CASE("Block add_record overload stores header fields", "[log][backends][
   const std::uint64_t seq2 = payload->seq;
   REQUIRE(payload->status ==
           (static_cast<Header::Status>(
-              pf::Flag<Header::Status>(Header::Status::first_fragment).val() |
-              pf::Flag<Header::Status>(Header::Status::last_fragment).val())));
+              pf::Flag<Header::Status>(Header::Status::FIRST_FRAGMENT).val() |
+              pf::Flag<Header::Status>(Header::Status::LAST_FRAGMENT).val())));
   REQUIRE(!payload->is_last());
 
   payload = payload->next();

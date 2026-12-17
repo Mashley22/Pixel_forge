@@ -307,7 +307,7 @@ private:
       head = claim;
 
       for (;;) {
-        const size_type next_block_idx = get_next_block_idx(head_block_idx);
+        const size_type next_block_idx = get_next_block_idx_(head_block_idx);
         const size_type generation = generation_of(claim);
         const size_type next_head =
             next_block_idx == null ? null : tag_idx(generation, next_block_idx);
@@ -335,7 +335,7 @@ private:
   }
 
   size_type
-  get_next_block_idx(size_type block_idx) const PF_NOEXCEPT {
+  get_next_block_idx_(size_type block_idx) const PF_NOEXCEPT {
     // same as the link write in deallocate: the popper reads this only after
     // claiming the head, so a relaxed atomic load suffices and the access is
     // visible to the thread sanitizer
