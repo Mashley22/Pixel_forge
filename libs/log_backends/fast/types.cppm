@@ -26,8 +26,7 @@ static_assert(std::is_convertible_v<decltype(Record::time), time_point_t>);
 
 export constexpr std::size_t block_size = PIXELFORGE_FAST_LOG_BACKEND_BLOCK_SIZE;
 
-// ConcurrentPoolArena requires a power-of-two block size; fail at compile
-// time rather than in its constructor.
+// ConcurrentPoolArena needs a power-of-two block size; fail here, not in its ctor.
 static_assert(std::has_single_bit(block_size),
               "PIXELFORGE_FAST_LOG_BACKEND_BLOCK_SIZE must be a power of two");
 
@@ -35,27 +34,36 @@ static_assert(sizeof(time_point_t) == sizeof(std::uint64_t));
 
 PF_TEST_EXPORT
 struct Header {
+  static constexpr std::uint8_t last_in_block = std::uint8_t{0b001};
+  static constexpr std::uint8_t first_fragment = std::uint8_t{0b010};
+  static constexpr std::uint8_t last_fragment = std::uint8_t{0b100};
+  static constexpr std::uint8_t single = std::uint8_t{0b111};
+
+  [[nodiscard]] constexpr bool
+  is_last() const {
+    return (status & last_in_block) != 0;
+  }
+
   time_point_t time{};
   std::uint32_t id{};
   std::uint16_t size{0};
   Level level{Level::DEBUG};
-  bool is_last{true};
+  std::uint8_t status{single};
 };
 
-static_assert(sizeof(Header) == 2 * sizeof(time_point_t));
-static_assert(alignof(Header) == alignof(time_point_t));
+static_assert(sizeof(Header) == 16);
+static_assert(alignof(Header) == 8);
 
-// Per-block overhead before the first payload byte: the `Block::next` link
-// word (sized as void*, assuming sizeof(Block*) == sizeof(void*)) plus the
-// in-block first payload's Header. Payload adds no members beyond Header.
+// Per-block overhead: `Block::next` link word + first payload Header
+// (Payload adds no members). Lives here because Header follows block_size.
 constexpr size_type block_link_and_first_header_size = sizeof(void*) + sizeof(Header);
 
 static_assert(block_size >= block_link_and_first_header_size,
               "PIXELFORGE_FAST_LOG_BACKEND_BLOCK_SIZE must be large enough to hold "
               "the Block link word plus one Header");
 
-// Guarded implication: the subtraction is only evaluated when block_size is
-// large enough (already required above), avoiding unsigned underflow.
+// Max payload per block must fit in Header::size (uint16_t); implication avoids
+// underflow.
 static_assert(block_size < block_link_and_first_header_size ||
                   block_size - block_link_and_first_header_size <=
                       std::numeric_limits<std::uint16_t>::max(),
@@ -91,7 +99,7 @@ struct Payload : public Header {
 
   [[nodiscard]] constexpr Payload*
   next() const PF_NOEXCEPT {
-    PF_REQUIRE(!Header::is_last);
+    PF_REQUIRE(!is_last());
     return next_loc();
   }
 
@@ -119,8 +127,16 @@ public:
   }
 
   // returns the number of payload bytes recorded
+  // NOTE: truncated payloads keep single_fragment; record-splitting must set real flags.
   [[nodiscard]] constexpr size_type
   add_record(const Record& record) {
+    return add_record(record, record.id, Header::single);
+  }
+
+  [[nodiscard]] constexpr size_type
+  add_record(const Record& record,
+             std::uint32_t id,
+             std::uint8_t status = Header::single) {
     PF_REQUIRE(record.msg.size() > 0);
     constexpr size_type iota = 64;
     const size_type remaining = max_remaining_payload_capacity();
@@ -135,17 +151,19 @@ public:
       new_payload = &m_impl.impl.first;
     } else {
       new_payload = std::construct_at(m_impl.impl.tail->next_loc());
-      m_impl.impl.tail->is_last = false;
+      m_impl.impl.tail->status = static_cast<Header::Status>(
+          static_cast<unsigned>(pf::Flag<Header::Status>(m_impl.impl.tail->status).val()) &
+          ~static_cast<unsigned>(Header::Status::last_in_block));
     }
 
     m_impl.impl.tail = new_payload;
 
     *static_cast<Header*>(new_payload) = Header{
         .time = record.time,
-        .id = record.id,
+        .id = id,
         .size = static_cast<std::uint16_t>(std::min(record.msg.size(), remaining)),
         .level = record.level,
-        .is_last = true,
+        .status = status,
     };
 
     memcpy_host(Buffer::from(new_payload->data()),
@@ -192,14 +210,18 @@ private:
     alignas(alignof(Payload)) Block* next{nullptr};
 
     // Runtime-only cache of the last payload in the chain; updated on every
-    // append. Stored before `first` so it does not overlap the first
-    // payload's data region.
+    // append.
     Payload* tail{&first};
 
-    static constexpr Header initial_header = {.size = 0, .is_last = true};
+    static constexpr Header initial_header = {.size = 0, .status = Header::single};
 
     Payload first{initial_header};
   };
+
+  // Impl = link word + first payload Header; Payload adds no members.
+  static_assert(sizeof(Impl) == block_link_and_first_header_size &&
+                    sizeof(Payload) == sizeof(Header),
+                "Block Impl/Payload layout must match the charged per-block overhead");
 
   union FixedSizeImpl {
     Impl impl;

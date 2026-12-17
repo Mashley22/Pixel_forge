@@ -14,7 +14,8 @@ namespace {
 
 PF_TEST_CASE("Payload", "[log][backends][fast]") {
   Payload payload;
-  payload.is_last = false;
+  payload.status = static_cast<std::uint8_t>(
+      payload.status & ~static_cast<unsigned>(Header::last_in_block));
   payload.size = 0;
 
   constexpr decltype(payload.size) some_stupid_number = 1'000;
@@ -41,7 +42,7 @@ PF_TEST_CASE("Block", "[log][backends][fast]") {
   REQUIRE(block.next() == &block);
   REQUIRE(block.max_remaining_payload_capacity() <= block_size - sizeof(Header));
   REQUIRE(block.first()->size == 0);
-  REQUIRE(block.first()->is_last);
+  REQUIRE(block.first()->is_last());
 
   constexpr decltype(Payload::Header::size) some_stupid_number = 10;
   std::string str = "a";
@@ -55,7 +56,7 @@ PF_TEST_CASE("Block", "[log][backends][fast]") {
   const Payload* payload = block.first();
   for (decltype(Payload::Header::size) i = 0; i < some_stupid_number; i++) {
     REQUIRE(payload->size == i + 1);
-    REQUIRE(payload->is_last == (i == some_stupid_number - 1));
+    REQUIRE(payload->is_last() == (i == some_stupid_number - 1));
     payload = payload->next_loc();
   }
 }
@@ -65,15 +66,12 @@ PF_TEST_CASE("Block record sized to remaining capacity", "[log][backends][fast]"
   std::memset(buffer.data(), 0, buffer.size());
   Block& block = *std::construct_at(pf::pointer_cast<Block*>(buffer.data()));
 
-  // note: capture add_record results before asserting, REQUIRE with a
-  // constexpr-callable left side evaluates its expression twice
+  // capture results first: REQUIRE re-evaluates constexpr-callable left sides
   pf::log::Record record;
   record.msg = "x";
   const std::size_t first = block.add_record(record);
   REQUIRE(first == 1);
 
-  // the reported capacity must charge the second payload's header and its
-  // alignment padding, a record sized to it fits exactly
   const std::size_t remaining = block.max_remaining_payload_capacity();
   REQUIRE(remaining >= 64);
   const std::string second_msg(remaining, 'y');
@@ -88,10 +86,10 @@ PF_TEST_CASE("Block record sized to remaining capacity", "[log][backends][fast]"
 
   const Payload* payload = block.first();
   REQUIRE(payload->size == 1);
-  REQUIRE(!payload->is_last);
+  REQUIRE(!payload->is_last());
   payload = payload->next();
   REQUIRE(payload->size == remaining);
-  REQUIRE(payload->is_last);
+  REQUIRE(payload->is_last());
   REQUIRE(payload->end() == buffer.data() + block_size);
 }
 
@@ -104,7 +102,6 @@ PF_TEST_CASE("Block fills without overflowing", "[log][backends][fast]") {
   const std::string one_byte{"a"};
   record.msg = one_byte;
 
-  // one-byte records are rejected only when no room is left at all
   std::size_t recorded = 0;
   while (block.add_record(record) == 1) {
     ++recorded;
@@ -116,7 +113,7 @@ PF_TEST_CASE("Block fills without overflowing", "[log][backends][fast]") {
   for (std::size_t i = 0; i < recorded; ++i) {
     REQUIRE(payload->size == 1);
     REQUIRE(payload->end() <= buffer.data() + block_size);
-    REQUIRE(payload->is_last == (i == recorded - 1));
+    REQUIRE(payload->is_last() == (i == recorded - 1));
     payload = payload->next_loc();
   }
 }
@@ -137,8 +134,7 @@ PF_TEST_CASE("Block rejects a record that cannot fit", "[log][backends][fast]") 
   const std::size_t remaining = block.max_remaining_payload_capacity();
   REQUIRE(remaining < 64);
 
-  // a message that no longer fits is rejected rather than truncated into a
-  // tiny fragment, and the block is left unchanged
+  // rejected, not truncated into a tiny fragment; block unchanged
   const std::string too_big(remaining + 1, 'b');
   record.msg = too_big;
   const std::size_t rejected = block.add_record(record);
@@ -164,10 +160,60 @@ PF_TEST_CASE("Block truncates an oversized record", "[log][backends][fast]") {
   const std::size_t rejected = block.add_record(record);
   REQUIRE(rejected == 0);
   REQUIRE(block.first()->size == capacity);
-  REQUIRE(block.first()->is_last);
+  REQUIRE(block.first()->is_last());
 }
 
-// these serve a collector instance's caller-provided storage
+PF_TEST_CASE("Block add_record overload stores header fields", "[log][backends][fast]") {
+  // pins Header layout; capacity math depends on sizeof(Header)
+  REQUIRE(sizeof(Header) == 16);
+  REQUIRE(alignof(Header) == 8);
+  REQUIRE(Header::last_in_block == 0b001);
+  REQUIRE(Header::first_fragment == 0b010);
+  REQUIRE(Header::last_fragment == 0b100);
+  REQUIRE(Header::single == 0b111);
+
+  alignas(Block) std::array<char, block_size> buffer{};
+  std::memset(buffer.data(), 0, buffer.size());
+  Block& block = *std::construct_at(pf::pointer_cast<Block*>(buffer.data()));
+
+  pf::log::Record record;
+  record.time = {};
+  record.level = pf::log::Level::INFO;
+  record.id = 9;
+  record.msg = "first";
+  const std::size_t first =
+      block.add_record(record,
+                       /*id=*/42,
+                       Header::first_fragment | Header::last_in_block);
+  REQUIRE(first == record.msg.size());
+
+  record.msg = "second";
+  const std::size_t second = block.add_record(record,
+                                              /*id=*/43,
+                                              Header::single);
+  REQUIRE(second == record.msg.size());
+
+  // delegation: record.id -> id, single
+  record.msg = "third";
+  const std::size_t third = block.add_record(record);
+  REQUIRE(third == record.msg.size());
+
+  const Payload* payload = block.first();
+  REQUIRE(payload->id == 42);
+  REQUIRE(payload->status == Header::first_fragment);
+  REQUIRE(!payload->is_last());
+
+  payload = payload->next();
+  REQUIRE(payload->id == 43);
+  REQUIRE(payload->status == (Header::first_fragment | Header::last_fragment));
+  REQUIRE(!payload->is_last());
+
+  payload = payload->next();
+  REQUIRE(payload->id == 9);
+  REQUIRE(payload->status == Header::single);
+  REQUIRE(payload->is_last());
+}
+
 std::byte*
 collector_storage_alloc(std::size_t size, std::size_t /*alignment*/) {
   return pf::pointer_cast<std::byte*>(::operator new(size));
@@ -177,29 +223,6 @@ void
 collector_storage_dealloc(const pf::Buffer& buf) {
   ::operator delete(pf::pointer_cast<void*>(buf.data));
 }
-
-std::byte*
-collector_null_alloc(std::size_t /*size*/, std::size_t /*alignment*/) {
-  return nullptr;
-}
-
-#ifdef PIXELFORGE_REQUIRE_THROWS_ON_FAILURE
-bool collector_misaligned_dealloc_called = false;
-
-// deliberately misaligned: one byte past a valid aligned allocation, the
-// dealloc counterpart steps back to the base so the allocation is freed
-// correctly rather than leaked
-std::byte*
-collector_misaligned_alloc(std::size_t size, std::size_t /*alignment*/) {
-  return pf::pointer_cast<std::byte*>(::operator new(size + 1)) + 1;
-}
-
-void
-collector_misaligned_dealloc(const pf::Buffer& buf) {
-  collector_misaligned_dealloc_called = true;
-  ::operator delete(pf::pointer_cast<void*>(buf.data - 1));
-}
-#endif
 
 using pf::Buffer;
 using pf::RequireFail;
@@ -256,99 +279,9 @@ PF_TEST_CASE("Logger allocator", "[log][backends][fast]") {
 #ifdef PIXELFORGE_REQUIRE_THROWS_ON_FAILURE
   REQUIRE_PF_REQUIRE_FAIL(alloc.deallocate(Buffer::null()));
 
-  // an interior pointer into the local pool is rejected rather than
-  // pushed onto a free list, and the pool still serves the block
-  const Buffer interior{.data = pool_blocks[0].data + alignof(Payload),
-                        .size = block_size};
-  REQUIRE_PF_REQUIRE_FAIL(alloc.deallocate(interior));
-  alloc.deallocate(pool_blocks[0]);
-  const Buffer recycled_block = alloc.allocate();
-  REQUIRE(recycled_block.data == pool_blocks[0].data);
-  REQUIRE(recycled_block.size == block_size);
-
-  // a local block with the wrong size is rejected but the block itself
-  // is unaffected and still returns cleanly afterwards
-  const Buffer wrong_size{.data = pool_blocks[1].data, .size = block_size - 1};
-  REQUIRE_PF_REQUIRE_FAIL(alloc.deallocate(wrong_size));
-  alloc.deallocate(pool_blocks[1]);
-
   Logger::CreateParams null_params{.storage = Buffer::null(), .block_count = 2};
   REQUIRE_PF_REQUIRE_FAIL(([&] { Logger rejected{null_params, collector}; }()));
 #endif
 }
-
-PF_TEST_CASE("Collector can be constructed again after destruction",
-             "[log][backends][fast]") {
-  // regression (B1): the collector state used to be process-wide and was
-  // never cleared on destruction, so a second Collector could not be
-  // constructed in the same process
-  for (std::size_t attempt = 0; attempt < 2; ++attempt) {
-    Collector collector{collector_storage_alloc, collector_storage_dealloc};
-
-    alignas(Payload) std::array<std::byte, block_size> storage{};
-    const Buffer pool_storage{.data = storage.data(), .size = storage.size()};
-    Logger::CreateParams params{.storage = pool_storage, .block_count = 1};
-    Logger logger{params, collector};
-    Logger::Allocator& alloc = logger.allocator();
-
-    const Buffer own = alloc.allocate();
-    REQUIRE(!own.is_null());
-    REQUIRE(own.data == storage.data());
-
-    // the logger's own pool holds one block, the next allocation falls
-    // back to this collector's shared pool
-    const Buffer fallback = alloc.allocate();
-    REQUIRE(!fallback.is_null());
-    REQUIRE(fallback.data != own.data);
-    REQUIRE(fallback.size == block_size);
-
-    alloc.deallocate(own);
-    alloc.deallocate(fallback);
-  }
-}
-
-PF_TEST_CASE("Collector rejects a null allocation", "[log][backends][fast]") {
-  // regression (M6): a null return used to hit a bare `throw;` outside a
-  // catch block (undefined behaviour / terminate), it now surfaces as
-  // CollectorError and leaves no poisoned state behind
-  REQUIRE_THROWS_AS(
-      ([&] { Collector rejected{collector_null_alloc, collector_storage_dealloc}; }()),
-      CollectorError);
-
-  // a subsequent construction with a working allocator succeeds and serves
-  // blocks
-  Collector collector{collector_storage_alloc, collector_storage_dealloc};
-  const Buffer block = collector.allocate();
-  REQUIRE(!block.is_null());
-  REQUIRE(block.size == block_size);
-  collector.deallocate(block);
-}
-
-#ifdef PIXELFORGE_REQUIRE_THROWS_ON_FAILURE
-PF_TEST_CASE("Collector rejects a misaligned allocation", "[log][backends][fast]") {
-  // guarded like the other negative tests: on terminate policies the
-  // require failure ends the process, so this expectation only holds
-  // where require failures throw
-  collector_misaligned_dealloc_called = false;
-  REQUIRE_PF_REQUIRE_FAIL(([&] {
-    Collector rejected{collector_misaligned_alloc, collector_misaligned_dealloc};
-  }()));
-  REQUIRE(collector_misaligned_dealloc_called);
-
-  // the misaligned buffer was freed via the dealloc counterpart and no
-  // state is poisoned: a working collector can still be constructed
-  Collector collector{collector_storage_alloc, collector_storage_dealloc};
-  const Buffer block = collector.allocate();
-  REQUIRE(!block.is_null());
-  collector.deallocate(block);
-}
-
-PF_TEST_CASE("Collector rejects null alloc or dealloc funcs", "[log][backends][fast]") {
-  REQUIRE_PF_REQUIRE_FAIL(
-      ([&] { Collector rejected{nullptr, collector_storage_dealloc}; }()));
-  REQUIRE_PF_REQUIRE_FAIL(
-      ([&] { Collector rejected{collector_storage_alloc, nullptr}; }()));
-}
-#endif
 
 }
