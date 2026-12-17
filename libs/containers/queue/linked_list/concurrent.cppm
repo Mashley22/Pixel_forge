@@ -8,7 +8,6 @@ module;
 #include <string_view>
 #include <type_traits>
 #include <utility>
-#include <variant>
 
 #include <PixelForge/containers/macros.hpp>
 #include <PixelForge/core/macros.hpp>
@@ -52,13 +51,17 @@ public:
     PF_CACHE_LINE_ALIGN_VAR
     std::atomic<NodeImpl*> m_next;
     PF_CACHE_LINE_ALIGN_VAR
-    std::variant<Spare, T> val;
+    union {
+      T val;
+    };
 
-    NodeImpl() PF_NOEXCEPT : m_next(nullptr), val(std::in_place_type<Spare>) {}
+    NodeImpl() PF_NOEXCEPT : m_next(nullptr) {}
 
     template <typename... VArgs>
     explicit NodeImpl(NodeImpl* next_node, VArgs&&... args)
-      : m_next(next_node), val(std::in_place_type<T>, std::forward<VArgs>(args)...) {}
+      : m_next(next_node), has_value(true) {
+      std::construct_at(&val, std::forward<VArgs>(args)...);
+    }
 
     [[nodiscard]] std::atomic<NodeImpl*>&
     next() PF_NOEXCEPT {
@@ -70,14 +73,12 @@ public:
       return m_next;
     }
 
-    [[nodiscard]] T&
-    value() {
-      return std::get<T>(val);
-    }
+    bool has_value{false};
 
-    [[nodiscard]] const T&
-    value() const {
-      return std::get<T>(val);
+    ~NodeImpl() PF_NOEXCEPT_COND(std::is_nothrow_destructible_v<T>) {
+      if (has_value) {
+        std::destroy_at(&val);
+      }
     }
   };
 
@@ -148,10 +149,11 @@ private:
 
       // the head holds no object, so the value is constructed into it, and the
       // object it is taken from is destroyed, leaving the new head with none
-      PF_REQUIRE_ASSUME(std::holds_alternative<Spare>(head->val));
-      PF_REQUIRE_ASSUME(std::holds_alternative<T>(next->val));
-      head->val.template emplace<T>(std::move(std::get<T>(next->val)));
-      next->val.template emplace<Spare>();
+      PF_REQUIRE_ASSUME(!head->has_value && next->has_value);
+      std::construct_at(&head->val, std::move(next->val));
+      head->has_value = true;
+      std::destroy_at(&next->val);
+      next->has_value = false;
       m_front = next;
 
       return head;
@@ -698,7 +700,8 @@ private:
     PF_REQUIRE_ASSUME(valid_());
     Node* const node = m_queue.pop();
     PF_REQUIRE_ASSUME(node != nullptr);
-    T value = std::move(std::get<T>(node->val));
+    T value = std::move(node->val);
+    std::destroy_at(&node->val);
     std::destroy_at(node);
     deallocate_(node);
     return value;
