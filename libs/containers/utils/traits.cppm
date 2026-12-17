@@ -1,5 +1,6 @@
 module;
 
+#include <atomic>
 #include <ranges>
 
 export module PixelForge.containers:utils.traits;
@@ -33,6 +34,11 @@ concept CompatibleOutputRange_c =
 template <typename T>
 concept ForwardIterable_c = requires(T val) {
   { val.next() } -> std::convertible_to<T*>;
+};
+
+template <typename T>
+concept AtomicForwardIterable_c = requires(T val) {
+  { val.next() } -> std::same_as<std::atomic<T*>&>;
 };
 
 }

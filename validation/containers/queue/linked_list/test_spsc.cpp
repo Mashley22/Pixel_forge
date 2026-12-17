@@ -5,6 +5,7 @@
 #include <cstdlib>
 #include <cstring>
 #include <memory>
+#include <memory_resource>
 #include <thread>
 #include <type_traits>
 #include <utility>
@@ -33,6 +34,13 @@ struct MoveOnlyValue {
   constexpr MoveOnlyValue(MoveOnlyValue&&) noexcept = default;
   constexpr MoveOnlyValue&
   operator=(MoveOnlyValue&&) noexcept = default;
+};
+
+struct NonDefaultValue {
+  std::uint32_t value;
+
+  constexpr explicit NonDefaultValue(std::uint32_t init) : value(init) {}
+  constexpr NonDefaultValue(NonDefaultValue&&) noexcept = default;
 };
 
 template <typename T>
@@ -78,7 +86,9 @@ PF_TEST_CASE("construction and type traits", "[containers][SPSCLLQueue]") {
     static_assert(std::is_same_v<Queue::pointer, std::uint32_t*>);
     static_assert(std::is_same_v<Queue::const_pointer, const std::uint32_t*>);
     static_assert(std::is_same_v<Queue::storage_type, Node>);
-    static_assert(std::is_same_v<decltype(Node::next), std::atomic<Node*>>);
+    static_assert(
+        std::is_same_v<decltype(std::declval<Node&>().next()), std::atomic<Node*>&>);
+    static_assert(pf::adapters::AtomicForwardIterable_c<Node>);
     static_assert(std::is_same_v<pf::adapters::SPSCLLQueue<std::uint32_t>, Queue>);
     static_assert(std::is_default_constructible_v<Queue>);
     static_assert(!std::is_copy_constructible_v<Queue>);
@@ -91,7 +101,7 @@ PF_TEST_CASE("construction and type traits", "[containers][SPSCLLQueue]") {
   Queue queue(spare.objStore());
 
   REQUIRE(queue.empty());
-  REQUIRE(spare.data()->next.load(std::memory_order_relaxed) == nullptr);
+  REQUIRE(spare.data()->next().load(std::memory_order_relaxed) == nullptr);
   REQUIRE_FALSE(queue.is_null());
 
   REQUIRE(queue.pop_spare() == spare.data());
@@ -179,7 +189,7 @@ PF_TEST_CASE("FIFO order and pop semantics", "[containers][SPSCLLQueue]") {
     REQUIRE(!queue.empty());
   }
 
-  REQUIRE(storage[0].data()->next.load(std::memory_order_acquire) == storage[1].data());
+  REQUIRE(storage[0].data()->next().load(std::memory_order_acquire) == storage[1].data());
 
   for (std::size_t i = 0; i < count; ++i) {
     const auto expected = static_cast<std::uint32_t>(i + 10);
@@ -322,6 +332,51 @@ PF_TEST_CASE("popping an empty queue", "[containers][SPSCLLQueue]") {
   REQUIRE(queue.empty());
   REQUIRE(queue.pop_spare() != nullptr);
   REQUIRE(queue.is_null());
+}
+
+PF_TEST_CASE("resource-owning SPSC queue manages its nodes",
+             "[containers][SPSCLLQueue]") {
+  using Resource = mem::std_memory_resource_adapter<std::pmr::memory_resource>;
+  using Queue = pf::containers::SPSCLLQueue<std::uint32_t, Resource>;
+
+  static_assert(std::is_same_v<Queue::resource_type, Resource>);
+  static_assert(!std::is_copy_constructible_v<Queue>);
+  static_assert(std::is_move_constructible_v<Queue>);
+  static_assert(std::is_move_assignable_v<Queue>);
+
+  Queue unavailable;
+  REQUIRE(unavailable.empty());
+  REQUIRE_FALSE(unavailable.try_emplace(1));
+
+  Queue queue{Resource{std::pmr::new_delete_resource()}};
+  REQUIRE(queue.empty());
+
+  REQUIRE(queue.try_emplace(10));
+  queue.push(20);
+  REQUIRE_FALSE(queue.empty());
+  REQUIRE(queue.pop() == 10);
+  REQUIRE(queue.pop_unchecked() == 20);
+  REQUIRE(queue.empty());
+  REQUIRE_FALSE(queue.try_pop().has_value());
+
+  queue.emplace(30);
+  queue.clear();
+  REQUIRE(queue.empty());
+
+  Queue moved{std::move(queue)};
+  REQUIRE(moved.empty());
+
+  Queue assignmentSource{Resource{std::pmr::new_delete_resource()}};
+  assignmentSource.emplace(50);
+  Queue assigned;
+  assigned = std::move(assignmentSource);
+  REQUIRE(assigned.pop() == 50);
+
+  using NonDefaultQueue = pf::containers::SPSCLLQueue<NonDefaultValue, Resource>;
+  NonDefaultQueue nonDefaultQueue{Resource{std::pmr::new_delete_resource()}};
+  nonDefaultQueue.emplace(40);
+  REQUIRE(nonDefaultQueue.pop().value == 40);
+  REQUIRE(nonDefaultQueue.empty());
 }
 
 PF_TEST_CASE("single producer and consumer", "[containers][SPSCLLQueue]") {

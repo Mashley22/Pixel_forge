@@ -6,6 +6,7 @@
 #include <cstdlib>
 #include <cstring>
 #include <memory>
+#include <memory_resource>
 #include <thread>
 #include <type_traits>
 #include <utility>
@@ -79,7 +80,9 @@ PF_TEST_CASE("construction", "[containers][MPSCLLQueue]") {
     static_assert(std::is_same_v<Queue::pointer, std::uint32_t*>);
     static_assert(std::is_same_v<Queue::const_pointer, const std::uint32_t*>);
     static_assert(std::is_same_v<Queue::storage_type, Node>);
-    static_assert(std::is_same_v<decltype(Node::next), std::atomic<Node*>>);
+    static_assert(
+        std::is_same_v<decltype(std::declval<Node&>().next()), std::atomic<Node*>&>);
+    static_assert(pf::adapters::AtomicForwardIterable_c<Node>);
     static_assert(std::is_same_v<pf::adapters::MPSCLLQueue<std::uint32_t>, Queue>);
     static_assert(std::is_default_constructible_v<Queue>);
     static_assert(!std::is_copy_constructible_v<Queue>);
@@ -92,7 +95,7 @@ PF_TEST_CASE("construction", "[containers][MPSCLLQueue]") {
   Queue queue(spare.objStore());
 
   REQUIRE(queue.empty());
-  REQUIRE(spare.data()->next.load(std::memory_order_relaxed) == nullptr);
+  REQUIRE(spare.data()->next().load(std::memory_order_relaxed) == nullptr);
   REQUIRE_FALSE(queue.is_null());
 
   REQUIRE(queue.pop_spare() == spare.data());
@@ -180,7 +183,7 @@ PF_TEST_CASE("FIFO order and pop semantics", "[containers][MPSCLLQueue]") {
     REQUIRE(!queue.empty());
   }
 
-  REQUIRE(storage[0].data()->next.load(std::memory_order_acquire) == storage[1].data());
+  REQUIRE(storage[0].data()->next().load(std::memory_order_acquire) == storage[1].data());
 
   for (std::size_t i = 0; i < count; ++i) {
     const auto expected = static_cast<std::uint32_t>(i + 10);
@@ -323,6 +326,80 @@ PF_TEST_CASE("popping an empty queue", "[containers][MPSCLLQueue]") {
   REQUIRE(queue.empty());
   REQUIRE(queue.pop_spare() != nullptr);
   REQUIRE(queue.is_null());
+}
+
+PF_TEST_CASE("resource-owning MPSC queue manages its nodes",
+             "[containers][MPSCLLQueue]") {
+  using Resource = mem::std_memory_resource_adapter<std::pmr::memory_resource>;
+  using Queue = pf::containers::MPSCLLQueue<std::uint32_t, Resource>;
+
+  static_assert(std::is_same_v<Queue::resource_type, Resource>);
+  static_assert(!std::is_copy_constructible_v<Queue>);
+  static_assert(std::is_move_constructible_v<Queue>);
+
+  Queue queue{Resource{std::pmr::new_delete_resource()}};
+  REQUIRE(queue.empty());
+
+  REQUIRE(queue.try_push(10));
+  queue.push(20);
+  REQUIRE_FALSE(queue.empty());
+  REQUIRE(queue.pop() == 10);
+  REQUIRE(queue.pop_unchecked() == 20);
+  REQUIRE(queue.empty());
+  REQUIRE_FALSE(queue.try_pop().has_value());
+
+  queue.emplace(30);
+  queue.clear();
+  REQUIRE(queue.empty());
+
+  Queue moved{std::move(queue)};
+  REQUIRE(moved.empty());
+}
+
+PF_TEST_CASE("resource-owning MPSC queue supports concurrent producers",
+             "[containers][MPSCLLQueue]") {
+  using Resource = mem::std_memory_resource_adapter<std::pmr::memory_resource>;
+  using Queue = pf::containers::MPSCLLQueue<std::uint32_t, Resource>;
+
+  constexpr std::size_t producerCount = 3;
+  constexpr std::size_t perProducer = 250;
+  constexpr std::size_t total = producerCount * perProducer;
+
+  Queue queue{Resource{std::pmr::new_delete_resource()}};
+  std::atomic<bool> start{false};
+  std::vector<std::uint32_t> consumed;
+  consumed.reserve(total);
+
+  std::vector<std::thread> producers;
+  producers.reserve(producerCount);
+  for (std::size_t producer = 0; producer < producerCount; ++producer) {
+    producers.emplace_back([&, producer] {
+      while (!start.load(std::memory_order_acquire)) {
+        std::this_thread::yield();
+      }
+      for (std::size_t i = 0; i < perProducer; ++i) {
+        queue.emplace(static_cast<std::uint32_t>(producer * perProducer + i));
+      }
+    });
+  }
+
+  start.store(true, std::memory_order_release);
+  while (consumed.size() < total) {
+    if (const auto value = queue.try_pop()) {
+      consumed.push_back(*value);
+    } else {
+      std::this_thread::yield();
+    }
+  }
+  for (std::thread& producer : producers) {
+    producer.join();
+  }
+
+  std::sort(consumed.begin(), consumed.end());
+  for (std::size_t i = 0; i < total; ++i) {
+    REQUIRE(consumed[i] == i);
+  }
+  REQUIRE(queue.empty());
 }
 
 PF_TEST_CASE("multiple producers and a single consumer", "[containers][MPSCLLQueue]") {
