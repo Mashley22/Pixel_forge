@@ -166,7 +166,7 @@ PF_TEST_CASE("Block truncates an oversized record", "[log][backends][fast]") {
 
 PF_TEST_CASE("Block add_record overload stores header fields", "[log][backends][fast]") {
   // pins Header layout; capacity math depends on sizeof(Header)
-  REQUIRE(sizeof(Header) == 16);
+  REQUIRE(sizeof(Header) == 24);
   REQUIRE(alignof(Header) == 8);
   REQUIRE(static_cast<std::uint8_t>(Header::Status::last_in_block) == 0b001);
   REQUIRE(static_cast<std::uint8_t>(Header::Status::first_fragment) == 0b010);
@@ -203,11 +203,15 @@ PF_TEST_CASE("Block add_record overload stores header fields", "[log][backends][
 
   const Payload* payload = block.first();
   REQUIRE(payload->id == 42);
+  REQUIRE(payload->seq > 0);
+  const std::uint64_t seq1 = payload->seq;
   REQUIRE(payload->status == Header::Status::first_fragment);
   REQUIRE(!payload->is_last());
 
   payload = payload->next();
   REQUIRE(payload->id == 43);
+  REQUIRE(payload->seq > seq1);
+  const std::uint64_t seq2 = payload->seq;
   REQUIRE(payload->status ==
           (static_cast<Header::Status>(
               pf::Flag<Header::Status>(Header::Status::first_fragment).val() |
@@ -216,6 +220,7 @@ PF_TEST_CASE("Block add_record overload stores header fields", "[log][backends][
 
   payload = payload->next();
   REQUIRE(payload->id == 9);
+  REQUIRE(payload->seq > seq2);
   REQUIRE(payload->status == Header::single);
   REQUIRE(payload->is_last());
 }
