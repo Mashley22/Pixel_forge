@@ -1,5 +1,8 @@
 #include <cstdint>
 #include <new>
+#include <string_view>
+#include <type_traits>
+#include <utility>
 
 #include <PixelForgeValidationHelpers/helpers.hpp>
 #include <catch2/catch_test_macros.hpp>
@@ -11,6 +14,51 @@ import PixelForge.logging.backends.fast;
 using namespace pf::log::fast_backend;
 
 namespace {
+
+void
+require_same_payloads(const Block& lhs, const Block& rhs) {
+  const Payload* l = lhs.first();
+  const Payload* r = rhs.first();
+  while (true) {
+    REQUIRE(l != r);
+    REQUIRE(l->time == r->time);
+    REQUIRE(l->seq == r->seq);
+    REQUIRE(l->id == r->id);
+    REQUIRE(l->size == r->size);
+    REQUIRE(l->level == r->level);
+    REQUIRE(l->status == r->status);
+    REQUIRE(l->is_last() == r->is_last());
+    REQUIRE(std::string_view(l->data().data(), l->data().size()) ==
+            std::string_view(r->data().data(), r->data().size()));
+    if (l->is_last()) break;
+    l = l->next();
+    r = r->next();
+  }
+  REQUIRE(lhs.max_remaining_payload_capacity() == rhs.max_remaining_payload_capacity());
+}
+
+void
+fill_block(Block& block) {
+  pf::log::Record record{};
+  record.id = 7;
+  record.level = pf::log::Level::INFO;
+  record.time = {};
+
+  record.msg = "alpha";
+  REQUIRE(block.add_record(record) == record.msg.size());
+
+  record.msg = "beta";
+  REQUIRE(block.add_record(
+              record,
+              99,
+              static_cast<Header::Status>(
+                  pf::Flag<Header::Status>(Header::Status::FIRST_FRAGMENT).val() |
+                  pf::Flag<Header::Status>(Header::Status::LAST_FRAGMENT).val())) ==
+          record.msg.size());
+
+  record.msg = "gamma";
+  REQUIRE(block.add_record(record) == record.msg.size());
+}
 
 PF_TEST_CASE("Payload", "[log][backends][fast]") {
   Payload payload;
@@ -193,9 +241,7 @@ PF_TEST_CASE("Block add_record overload stores header fields", "[log][backends][
   REQUIRE(first == record.msg.size());
 
   record.msg = "second";
-  const std::size_t second = block.add_record(record,
-                                              seq++,
-                                              Header::single);
+  const std::size_t second = block.add_record(record, seq++, Header::single);
   REQUIRE(second == record.msg.size());
 
   // delegation: record.id -> id, single
@@ -225,6 +271,144 @@ PF_TEST_CASE("Block add_record overload stores header fields", "[log][backends][
   REQUIRE(payload->seq > seq2);
   REQUIRE(payload->status == Header::single);
   REQUIRE(payload->is_last());
+}
+
+PF_TEST_CASE("Block is copy and move constructible and assignable",
+             "[log][backends][fast]") {
+  static_assert(std::is_copy_constructible_v<Block>);
+  static_assert(std::is_copy_assignable_v<Block>);
+  static_assert(std::is_move_constructible_v<Block>);
+  static_assert(std::is_move_assignable_v<Block>);
+}
+
+PF_TEST_CASE("Block copy constructor deep-copies payloads", "[log][backends][fast]") {
+  Block source;
+  Block linked;
+  source.next() = &linked;
+  fill_block(source);
+  const Block original{source};
+
+  Block copy{source};
+  require_same_payloads(copy, source);
+  REQUIRE(copy.next() == &linked);
+
+  pf::log::Record record{};
+  record.msg = "delta";
+  REQUIRE(copy.add_record(record) == record.msg.size());
+  REQUIRE(copy.max_remaining_payload_capacity() <
+          original.max_remaining_payload_capacity());
+  require_same_payloads(source, original);
+}
+
+PF_TEST_CASE("Block copy assignment deep-copies payloads", "[log][backends][fast]") {
+  Block source;
+  Block linked;
+  Block other_link;
+  source.next() = &linked;
+  fill_block(source);
+
+  Block destination;
+  destination.next() = &other_link;
+  pf::log::Record extra{};
+  extra.msg = "extra";
+  REQUIRE(destination.add_record(extra) == extra.msg.size());
+  REQUIRE(destination.add_record(extra) == extra.msg.size());
+
+  destination = source;
+  require_same_payloads(destination, source);
+  REQUIRE(destination.next() == &linked);
+
+  auto& alias = destination;
+  destination = alias;
+  require_same_payloads(destination, source);
+}
+
+PF_TEST_CASE("Block move constructor leaves source empty", "[log][backends][fast]") {
+  Block source;
+  Block linked;
+  source.next() = &linked;
+  fill_block(source);
+  const Block expected{source};
+
+  Block moved{std::move(source)};
+  require_same_payloads(moved, expected);
+  REQUIRE(moved.next() == &linked);
+
+  Block empty;
+  REQUIRE(source.next() == nullptr);
+  REQUIRE(source.first()->size == 0);
+  REQUIRE(source.first()->is_last());
+  REQUIRE(source.max_remaining_payload_capacity() ==
+          empty.max_remaining_payload_capacity());
+
+  pf::log::Record record{};
+  record.msg = "reused";
+  const std::size_t moved_capacity = moved.max_remaining_payload_capacity();
+  REQUIRE(source.add_record(record) == record.msg.size());
+  REQUIRE(moved.max_remaining_payload_capacity() == moved_capacity);
+}
+
+PF_TEST_CASE("Block move assignment leaves source empty", "[log][backends][fast]") {
+  Block source;
+  Block linked;
+  Block other_link;
+  source.next() = &linked;
+  fill_block(source);
+  const Block expected{source};
+
+  Block destination;
+  destination.next() = &other_link;
+  pf::log::Record extra{};
+  extra.msg = "extra";
+  REQUIRE(destination.add_record(extra) == extra.msg.size());
+
+  destination = std::move(source);
+  require_same_payloads(destination, expected);
+  REQUIRE(destination.next() == &linked);
+
+  Block empty;
+  REQUIRE(source.next() == nullptr);
+  REQUIRE(source.first()->size == 0);
+  REQUIRE(source.max_remaining_payload_capacity() ==
+          empty.max_remaining_payload_capacity());
+}
+
+PF_TEST_CASE("Block copy and move cover empty, shorter, full and self cases",
+             "[log][backends][fast]") {
+  pf::log::Record record{};
+  record.msg = "one";
+
+  Block populated;
+  REQUIRE(populated.add_record(record) == record.msg.size());
+  Block empty;
+  populated = empty;
+  require_same_payloads(populated, empty);
+
+  Block shorter;
+  REQUIRE(shorter.add_record(record) == record.msg.size());
+  Block longer;
+  for (int i = 0; i < 3; ++i) {
+    REQUIRE(longer.add_record(record) == record.msg.size());
+  }
+  longer = shorter;
+  require_same_payloads(longer, shorter);
+
+  Block full;
+  const std::size_t capacity = full.max_remaining_payload_capacity();
+  const std::string oversized(2 * block_size, 'c');
+  record.msg = oversized;
+  REQUIRE(full.add_record(record) == capacity);
+  REQUIRE(full.max_remaining_payload_capacity() == 0);
+  const Block full_copy{full};
+  require_same_payloads(full_copy, full);
+  REQUIRE(full_copy.max_remaining_payload_capacity() == 0);
+
+  Block self;
+  fill_block(self);
+  const Block expected_self{self};
+  auto& self_alias = self;
+  self = std::move(self_alias);
+  require_same_payloads(self, expected_self);
 }
 
 std::byte*

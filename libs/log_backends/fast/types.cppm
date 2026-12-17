@@ -6,6 +6,7 @@ module;
 #include <cstdint>
 #include <cstring>
 #include <limits>
+#include <utility>
 
 #include <PixelForge/core/macros.hpp>
 
@@ -131,6 +132,40 @@ PF_TEST_EXPORT
 struct Block {
 public:
   Block() PF_NOEXCEPT : m_impl{} { std::construct_at(&m_impl.impl); }
+
+  ~Block() PF_NOEXCEPT = default;
+
+  // Copies deep-copy inline payloads and keep the non-owning next link;
+  // moves transfer next and leave the source empty and reusable.
+  Block(const Block& other) PF_NOEXCEPT : Block{} {
+    m_impl.impl.next = other.m_impl.impl.next;
+    copy_payloads_from_(other);
+  }
+
+  // NOLINTNEXTLINE(bugprone-exception-escape)
+  Block(Block&& other) PF_NOEXCEPT : Block{} {
+    m_impl.impl.next = std::exchange(other.m_impl.impl.next, nullptr);
+    copy_payloads_from_(other);
+    other.clear_payloads_();
+  }
+
+  Block&
+  operator=(const Block& other) PF_NOEXCEPT {
+    if (this == &other) return *this;
+    m_impl.impl.next = other.m_impl.impl.next;
+    copy_payloads_from_(other);
+    return *this;
+  }
+
+  Block&
+  // NOLINTNEXTLINE(bugprone-exception-escape)
+  operator=(Block&& other) PF_NOEXCEPT {
+    if (this == &other) return *this;
+    m_impl.impl.next = std::exchange(other.m_impl.impl.next, nullptr);
+    copy_payloads_from_(other);
+    other.clear_payloads_();
+    return *this;
+  }
 
   PF_PURE_FUNC
   Block*
@@ -267,6 +302,33 @@ private:
   constexpr bool
   is_empty() const PF_NOEXCEPT {
     return m_impl.impl.first.size == 0;
+  }
+
+  void
+  clear_payloads_() PF_NOEXCEPT {
+    m_impl.impl.tail = &m_impl.impl.first;
+    static_cast<Header&>(m_impl.impl.first) = Header{};
+  }
+
+  void
+  copy_payloads_from_(const Block& other) PF_NOEXCEPT {
+    const Payload* source = other.first();
+    Payload* destination = &m_impl.impl.first;
+
+    while (true) {
+      static_cast<Header&>(*destination) = static_cast<const Header&>(*source);
+      const std::span<const char> data = source->data();
+      if (!data.empty()) {
+        memcpy_host(Buffer::from(destination->data()),
+                    BufferView{.data = pointer_cast<const std::byte*>(data.data()),
+                               .size = data.size()});
+      }
+      m_impl.impl.tail = destination;
+      if (source == other.last_payload()) break;
+
+      source = source->next_loc();
+      destination = std::construct_at(destination->next_loc());
+    }
   }
 };
 
