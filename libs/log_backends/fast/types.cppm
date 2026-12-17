@@ -34,6 +34,9 @@ static_assert(std::has_single_bit(block_size),
 inline std::atomic<std::uint64_t> g_sequence_counter{0};
 
 export [[nodiscard]] std::uint64_t
+next_sequence() PF_NOEXCEPT;
+
+export [[nodiscard]] std::uint64_t
 next_sequence() PF_NOEXCEPT {
   return g_sequence_counter.fetch_add(1, std::memory_order_relaxed) + 1;
 }
