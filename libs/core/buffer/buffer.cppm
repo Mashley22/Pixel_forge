@@ -28,7 +28,7 @@ export namespace pf {
  *
  */
 template <typename T>
-struct [[gsl::Pointer]] ObjectStorage {
+struct PF_GSL_POINTER ObjectStorage {
 public:
   using size_type = std::size_t;
   // no derefencing (atleast automatically)
@@ -52,7 +52,7 @@ public:
 
 template <typename TVal>
   requires std::same_as<TVal, std::byte> || std::same_as<TVal, const std::byte>
-struct [[gsl::Pointer]] BasicBuffer {
+struct PF_GSL_POINTER BasicBuffer {
   using value_type = TVal;
   using pointer = TVal*;
   using char_t =
