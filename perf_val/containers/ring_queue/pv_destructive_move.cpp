@@ -1,7 +1,3 @@
-import Benchpp;
-import PixelForge.containers.ringQueue;
-import PixelForge.core;
-
 #include <array>
 #include <cmath>
 #include <iostream>
@@ -11,7 +7,11 @@ import PixelForge.core;
 
 #include <PixelForge/core/macros.hpp>
 
-#define BUF_SIZE 1000
+import Benchpp;
+import PixelForge.containers;
+import PixelForge.core;
+
+#define BUF_SIZE 1024
 #define RUN_NUM 10000
 #define RUN_SIZE 10000
 #define TOLERANCE 5
@@ -69,7 +69,7 @@ static_assert(sizeof(NoOpDestructor) == sizeof(void*));
 benchpp::Timer noOpTimer;
 benchpp::Timer noOpAfterMoveTimer;
 
-PF_ATTRIB_NOINLINE_CACHE_LINE_ALIGN
+PF_NOINLINE_CACHE_LINE_ALIGN_FUNC
 void
 noOpRun(RingQueue<NoOpDestructor>& rq) {
   noOpTimer.start();
@@ -82,7 +82,7 @@ noOpRun(RingQueue<NoOpDestructor>& rq) {
   noOpTimer.recordAndReset();
 }
 
-PF_ATTRIB_NOINLINE_CACHE_LINE_ALIGN
+PF_NOINLINE_CACHE_LINE_ALIGN_FUNC
 void
 noOpAfterMoveRun(RingQueue<NoOpAfterMoveDestructor>& rq) {
   noOpAfterMoveTimer.start();
@@ -100,10 +100,11 @@ std::array<void*, BUF_SIZE> otherBuf;
 
 TEST_CASE("validate destructor is not called if no op", "[containers][RingQueue]") {
 
-  RingQueue<NoOpDestructor> noOp(reinterpret_cast<NoOpDestructor*>(noOpBuf.data()),
-                                 BUF_SIZE);
-  RingQueue<NoOpAfterMoveDestructor> noOpAfterMove(
-      reinterpret_cast<NoOpAfterMoveDestructor*>(otherBuf.data()), BUF_SIZE);
+  ObjectStorage<NoOpDestructor> noOpStorage{noOpBuf.data(), BUF_SIZE};
+  ObjectStorage<NoOpAfterMoveDestructor> noOpAfterMoveStorage{otherBuf.data(), BUF_SIZE};
+
+  RingQueue<NoOpDestructor> noOp(noOpStorage);
+  RingQueue<NoOpAfterMoveDestructor> noOpAfterMove(noOpAfterMoveStorage);
 
   for (std::size_t i = 0; i < RUN_NUM; i++) {
     noOpAfterMoveRun(noOpAfterMove);
