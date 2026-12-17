@@ -46,16 +46,16 @@ static_assert(sizeof(time_point_t) == sizeof(std::uint64_t));
 PF_TEST_EXPORT
 struct Header {
   enum class Status : std::uint8_t {
-    last_in_block = std::uint8_t{0b001},
-    first_fragment = std::uint8_t{0b010},
-    last_fragment = std::uint8_t{0b100},
+    LAST_IN_BLOCK = std::uint8_t{0b001},
+    FIRST_FRAGMENT = std::uint8_t{0b010},
+    LAST_FRAGMENT = std::uint8_t{0b100},
   };
   static constexpr Status single = static_cast<Status>(0b111);
 
   [[nodiscard]] constexpr bool
   is_last() const {
     return (static_cast<std::uint8_t>(status) &
-            static_cast<std::uint8_t>(Status::last_in_block)) != 0;
+            static_cast<std::uint8_t>(Status::LAST_IN_BLOCK)) != 0;
   }
 
   time_point_t time{};
@@ -66,8 +66,11 @@ struct Header {
   Status status{single};
 };
 
-static_assert(sizeof(Header) == 24);
-static_assert(alignof(Header) == 8);
+constexpr size_type expected_header_size = 24;
+constexpr size_type expected_header_alignment = 8;
+
+static_assert(sizeof(Header) == expected_header_size);
+static_assert(alignof(Header) == expected_header_alignment);
 
 // Per-block overhead: `Block::next` link word + first payload Header
 // (Payload adds no members). Lives here because Header follows block_size.
@@ -169,7 +172,7 @@ public:
       m_impl.impl.tail->status = static_cast<Header::Status>(
           static_cast<unsigned>(
               pf::Flag<Header::Status>(m_impl.impl.tail->status).val()) &
-          ~static_cast<unsigned>(Header::Status::last_in_block));
+          ~static_cast<unsigned>(Header::Status::LAST_IN_BLOCK));
     }
 
     m_impl.impl.tail = new_payload;

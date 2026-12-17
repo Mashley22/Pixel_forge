@@ -75,6 +75,9 @@ public:
 
     bool has_value{false};
 
+    PF_DELETE_COPY_CONSTRUCTOR(NodeImpl);
+    PF_DELETE_MOVE_CONSTRUCTOR(NodeImpl);
+
     ~NodeImpl() PF_NOEXCEPT_COND(std::is_nothrow_destructible_v<T>) {
       if (has_value) {
         std::destroy_at(&val);

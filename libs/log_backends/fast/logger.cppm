@@ -92,7 +92,7 @@ public:
     friend class Logger;
 
     Allocator(const Buffer& storage, size_type block_count, Collector& collector)
-      : m_pool(pool_params(storage, block_count)), m_pool_storage(storage),
+      : m_pool(pool_params_(storage, block_count)), m_pool_storage(storage),
         m_collector(&collector) {}
 
     /**
@@ -102,7 +102,7 @@ public:
      *        the storage sized and aligned for it)
      */
     [[nodiscard]] static mem::ConcurrentPoolArena::CreateParams
-    pool_params(const Buffer& storage, size_type block_count) {
+    pool_params_(const Buffer& storage, size_type block_count) {
       PF_REQUIRE(!storage.is_null(), "the logger pool storage is null");
       return {.buffer = storage,
               .block_size = block_size,
