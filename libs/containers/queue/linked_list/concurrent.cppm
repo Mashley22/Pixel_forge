@@ -208,15 +208,20 @@ private:
     SpBack&
     operator=(SpBack&& other) PF_NOEXCEPT {
       if (this != &other) {
-        PF_REQUIRE_ASSUME(is_null_());
+        PF_REQUIRE_ASSUME(is_null());
         std::swap(m_back, other.m_back);
       }
       return *this;
     }
 
+    [[nodiscard]] bool
+    is_null() const PF_NOEXCEPT {
+      return m_back == nullptr;
+    }
+
     [[nodiscard]] Node*
     link(Node* new_node) PF_NOEXCEPT {
-      PF_REQUIRE_ASSUME(!is_null_());
+      PF_REQUIRE_ASSUME(!is_null());
       m_back->next().store(new_node, std::memory_order::release);
       m_back = new_node;
       return new_node;
@@ -228,11 +233,6 @@ private:
     }
 
   private:
-    [[nodiscard]] bool
-    is_null_() PF_NOEXCEPT {
-      return m_back == nullptr;
-    }
-
     Node* m_back{nullptr};
   };
 
@@ -263,7 +263,7 @@ private:
     MpBack&
     operator=(MpBack&& other) PF_NOEXCEPT {
       if (this != &other) {
-        PF_REQUIRE_ASSUME(is_null_());
+        PF_REQUIRE_ASSUME(is_null());
         Node* const other_back =
             other.m_back.exchange(nullptr, std::memory_order_acq_rel);
         m_back.store(other_back, std::memory_order_release);
@@ -271,9 +271,15 @@ private:
       return *this;
     }
 
+    [[nodiscard]] bool
+    is_null(const std::memory_order& order = std::memory_order_acquire) const
+        PF_NOEXCEPT {
+      return m_back.load(order) == nullptr;
+    }
+
     [[nodiscard]] Node*
     link(Node* new_node) PF_NOEXCEPT {
-      PF_REQUIRE_ASSUME(!is_null_());
+      PF_REQUIRE_ASSUME(!is_null());
       Node* const prev_node = m_back.exchange(new_node, std::memory_order_acq_rel);
       prev_node->next().store(new_node, std::memory_order_release);
       return new_node;
@@ -285,12 +291,6 @@ private:
     }
 
   private:
-    [[nodiscard]] bool
-    is_null_(const std::memory_order& order = std::memory_order_acquire) const
-        PF_NOEXCEPT {
-      return m_back.load(order) == nullptr;
-    }
-
     std::atomic<Node*> m_back{nullptr};
   };
 
@@ -325,6 +325,11 @@ private:
     [[nodiscard]] bool
     is_null() const PF_NOEXCEPT {
       return m_front.is_null();
+    }
+
+    [[nodiscard]] bool
+    is_back_null() const PF_NOEXCEPT {
+      return m_back.is_null();
     }
 
     /**
@@ -564,8 +569,9 @@ public:
   emplace(VArgs&&... args) PF_NOEXCEPT_COND(
       Traits::is_nothrow_allocate_v&& Traits::template is_nothrow_construct_v<VArgs...>&&
           ErrPolicy::is_noexcept) {
-    PF_CHECK_ERR_POLICY(ErrPolicy, !valid_());
-    PF_REQUIRE_ASSUME(valid_(), "ConcurrentLLQueue: the queue has no memory resource");
+    PF_CHECK_ERR_POLICY(ErrPolicy, !producer_valid_());
+    PF_REQUIRE_ASSUME(producer_valid_(),
+                      "ConcurrentLLQueue: the queue has no memory resource");
 
     Buffer buffer = m_resource.allocate(sizeof(Node), alignof(Node));
     PF_CHECK_ERR_POLICY(ErrPolicy, buffer.is_null());
@@ -731,14 +737,21 @@ private:
   }
 
   [[nodiscard]] bool
-  valid_() const PF_NOEXCEPT {
-    if (m_queue.is_null()) {
-      return false;
-    }
+  resource_valid_() const PF_NOEXCEPT {
     if constexpr (mem::NullableResource_c<Resource>) {
       return !m_resource.is_null();
     }
     return true;
+  }
+
+  [[nodiscard]] bool
+  valid_() const PF_NOEXCEPT {
+    return !m_queue.is_null() && resource_valid_();
+  }
+
+  [[nodiscard]] bool
+  producer_valid_() const PF_NOEXCEPT {
+    return !m_queue.is_back_null() && resource_valid_();
   }
 
   Adapter m_queue;
