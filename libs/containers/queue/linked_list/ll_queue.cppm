@@ -233,7 +233,7 @@ public:
 
     Node* const node = m_front;
     if constexpr (AtomicForwardIterable_c<T>) {
-      m_front = node->next().load(std::memory_order_acquire);
+      m_front = node->next().load(std::memory_order_relaxed);
     } else {
       m_front = node->next();
     }
@@ -263,7 +263,7 @@ private:
       m_front = node;
     } else {
       if constexpr (AtomicForwardIterable_c<T>) {
-        m_back->next().store(node, std::memory_order_release);
+        m_back->next().store(node, std::memory_order_relaxed);
       } else {
         m_back->next() = node;
       }
@@ -797,7 +797,7 @@ private:
     try {
       if constexpr (pf::adapters::AtomicForwardIterable_c<T>) {
         for (auto* node = other.m_queue.front_node(); node != nullptr;
-             node = node->next().load(std::memory_order_acquire)) {
+             node = node->next().load(std::memory_order_relaxed)) {
           emplace_unchecked(*node);
         }
       } else if constexpr (pf::adapters::ForwardIterable_c<T>) {
@@ -827,7 +827,7 @@ private:
     try {
       if constexpr (pf::adapters::AtomicForwardIterable_c<T>) {
         for (auto* node = other.m_queue.front_node(); node != nullptr;
-             node = node->next().load(std::memory_order_acquire)) {
+             node = node->next().load(std::memory_order_relaxed)) {
           emplace_unchecked(std::move(*node));
         }
       } else if constexpr (pf::adapters::ForwardIterable_c<T>) {
