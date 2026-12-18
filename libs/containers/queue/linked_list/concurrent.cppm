@@ -130,6 +130,22 @@ private:
       return m_front->next().load(std::memory_order::acquire) == nullptr;
     }
 
+    [[nodiscard]] Node*
+    front_node() PF_NOEXCEPT {
+      PF_REQUIRE_ASSUME(!is_null());
+      Node* const next = m_front->next().load(std::memory_order::acquire);
+      PF_REQUIRE_ASSUME(next != nullptr);
+      return next;
+    }
+
+    [[nodiscard]] const Node*
+    front_node() const PF_NOEXCEPT {
+      PF_REQUIRE_ASSUME(!is_null());
+      const Node* const next = m_front->next().load(std::memory_order::acquire);
+      PF_REQUIRE_ASSUME(next != nullptr);
+      return next;
+    }
+
     /**
      *@brief moves the value at the front into the head and hands the head
      *  over, the head it vacated is left holding no value
@@ -220,6 +236,18 @@ private:
       return new_node;
     }
 
+    [[nodiscard]] Node*
+    back_node() PF_NOEXCEPT {
+      PF_REQUIRE_ASSUME(!is_null());
+      return m_back;
+    }
+
+    [[nodiscard]] const Node*
+    back_node() const PF_NOEXCEPT {
+      PF_REQUIRE_ASSUME(!is_null());
+      return m_back;
+    }
+
     void
     make_null() PF_NOEXCEPT {
       m_back = nullptr;
@@ -278,6 +306,20 @@ private:
       return new_node;
     }
 
+    [[nodiscard]] Node*
+    back_node() PF_NOEXCEPT {
+      Node* const node = m_back.load(std::memory_order_acquire);
+      PF_REQUIRE_ASSUME(node != nullptr);
+      return node;
+    }
+
+    [[nodiscard]] const Node*
+    back_node() const PF_NOEXCEPT {
+      const Node* const node = m_back.load(std::memory_order_acquire);
+      PF_REQUIRE_ASSUME(node != nullptr);
+      return node;
+    }
+
     void
     make_null() PF_NOEXCEPT {
       m_back.store(nullptr, std::memory_order_release);
@@ -323,6 +365,28 @@ private:
     [[nodiscard]] bool
     is_back_null() const PF_NOEXCEPT {
       return m_back.is_null();
+    }
+
+    [[nodiscard]] reference
+    front() PF_NOEXCEPT {
+      return value_of_(m_front.front_node());
+    }
+
+    [[nodiscard]] const_reference
+    front() const PF_NOEXCEPT {
+      return value_of_(m_front.front_node());
+    }
+
+    [[nodiscard]] reference
+    back() PF_NOEXCEPT {
+      PF_REQUIRE_ASSUME(!empty());
+      return value_of_(m_back.back_node());
+    }
+
+    [[nodiscard]] const_reference
+    back() const PF_NOEXCEPT {
+      PF_REQUIRE_ASSUME(!empty());
+      return value_of_(m_back.back_node());
     }
 
     /**
@@ -397,6 +461,26 @@ private:
     }
 
   private:
+    [[nodiscard]] static reference
+    value_of_(Node* node) PF_NOEXCEPT {
+      PF_REQUIRE_ASSUME(node != nullptr);
+      if constexpr (pf::adapters::AtomicForwardIterable_c<T>) {
+        return *node;
+      } else {
+        return node->val;
+      }
+    }
+
+    [[nodiscard]] static const_reference
+    value_of_(const Node* node) PF_NOEXCEPT {
+      PF_REQUIRE_ASSUME(node != nullptr);
+      if constexpr (pf::adapters::AtomicForwardIterable_c<T>) {
+        return *node;
+      } else {
+        return node->val;
+      }
+    }
+
     PF_CACHE_LINE_ALIGN_VAR
     FrontT m_front;
     PF_CACHE_LINE_ALIGN_VAR
@@ -542,6 +626,30 @@ public:
   [[nodiscard]] bool
   empty() const PF_NOEXCEPT {
     return m_queue.is_null() || m_queue.empty();
+  }
+
+  [[nodiscard]] reference
+  front() PF_NOEXCEPT {
+    PF_REQUIRE_ASSUME(!empty());
+    return m_queue.front();
+  }
+
+  [[nodiscard]] const_reference
+  front() const PF_NOEXCEPT {
+    PF_REQUIRE_ASSUME(!empty());
+    return m_queue.front();
+  }
+
+  [[nodiscard]] reference
+  back() PF_NOEXCEPT {
+    PF_REQUIRE_ASSUME(!empty());
+    return m_queue.back();
+  }
+
+  [[nodiscard]] const_reference
+  back() const PF_NOEXCEPT {
+    PF_REQUIRE_ASSUME(!empty());
+    return m_queue.back();
   }
 
   [[nodiscard]] Resource&
