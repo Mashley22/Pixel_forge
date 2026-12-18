@@ -171,6 +171,19 @@ public:
     ++m_records_dropped;
   }
 
+  /**
+   * @brief The logger's outbound block queue
+   */
+  [[nodiscard]] containers::SPSCLLQueue<Block, Allocator>&
+  queue() PF_NOEXCEPT {
+    return m_queue;
+  }
+
+  [[nodiscard]] const containers::SPSCLLQueue<Block, Allocator>&
+  queue() const PF_NOEXCEPT {
+    return m_queue;
+  }
+
 private:
   containers::SPSCLLQueue<Block, Allocator> m_queue;
   std::size_t m_records_dropped{0};

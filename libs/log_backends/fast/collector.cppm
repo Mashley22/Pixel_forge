@@ -142,6 +142,82 @@ public:
     m_queue.resource().deallocate(buf);
   }
 
+  template <typename Source>
+  static auto&
+  queue_of_(Source& source) PF_NOEXCEPT {
+    if constexpr (requires { source.queue(); }) {
+      return source.queue();
+    } else {
+      return source;
+    }
+  }
+
+  /**
+   * @brief Pops a single block from @p source's logger queue and pushes it
+   *        into the collector queue
+   *
+   * @returns true when a block was transferred, false when the source was empty
+   *          or the collector queue could not accept it
+   */
+  template <typename Source>
+  static bool
+  try_collect_one(Source& source) PF_NOEXCEPT {
+    auto& q = queue_of_(source);
+    auto popped = q.try_pop();
+    if (!popped) return false;
+    return m_queue.try_push(std::move(*popped));
+  }
+
+  template <typename Source>
+  static void
+  collect(Source& source) {
+    PF_REQUIRE(try_collect_one(source),
+               "Collector: collect failed (source empty or collector full)");
+  }
+
+  template <typename Source>
+  static bool
+  try_pop_from(Source& source) PF_NOEXCEPT {
+    return try_collect_one(source);
+  }
+
+  template <typename Source>
+  static void
+  pop_from(Source& source) {
+    collect(source);
+  }
+
+  /**
+   * @brief Transfers every available block from @p source into the collector
+   *
+   * @returns the number of blocks transferred
+   */
+  template <typename Source>
+  static std::size_t
+  try_transfer(Source& source) PF_NOEXCEPT {
+    std::size_t count = 0;
+    while (try_collect_one(source)) ++count;
+    return count;
+  }
+
+  template <typename Source>
+  static void
+  transfer(Source& source) PF_NOEXCEPT {
+    static_cast<void>(try_transfer(source));
+  }
+
+  template <typename Source>
+  static void
+  drain(Source& source) PF_NOEXCEPT {
+    transfer(source);
+  }
+
+  template <typename Source>
+  static void
+  drain_all(Source& source) PF_NOEXCEPT {
+    drain(source);
+  }
+
 private:
   inline static std::byte* g_buf{nullptr};
   inline static dealloc_func g_deallocator{nullptr};
