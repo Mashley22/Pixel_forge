@@ -202,6 +202,71 @@ PF_TEST_CASE("FIFO order and pop semantics", "[containers][MPSCLLQueue]") {
   REQUIRE(queue.is_null());
 }
 
+PF_TEST_CASE("front, back and empty accessors", "[containers][MPSCLLQueue]") {
+  using Queue = MPSCLLQueue<std::uint32_t>;
+
+  std::array<NodeStorage<std::uint32_t>, 3> storage;
+  Queue queue(storage[0].objStore());
+
+  REQUIRE(queue.empty());
+
+  queue.emplace(storage[1].objStore(), 10);
+  REQUIRE_FALSE(queue.empty());
+  REQUIRE(queue.front() == 10);
+  REQUIRE(queue.back() == 10);
+
+  queue.emplace(storage[2].objStore(), 20);
+  REQUIRE_FALSE(queue.empty());
+  REQUIRE(queue.front() == 10);
+  REQUIRE(queue.back() == 20);
+
+  const Queue& constQueue = queue;
+  REQUIRE(constQueue.front() == 10);
+  REQUIRE(constQueue.back() == 20);
+  REQUIRE_FALSE(constQueue.empty());
+
+  auto* first = queue.pop();
+  REQUIRE(first->val == 10);
+  std::destroy_at(first);
+  REQUIRE_FALSE(queue.empty());
+  REQUIRE(queue.front() == 20);
+  REQUIRE(queue.back() == 20);
+
+  auto* second = queue.pop();
+  REQUIRE(second->val == 20);
+  std::destroy_at(second);
+  REQUIRE(queue.empty());
+  REQUIRE(queue.pop_spare() != nullptr);
+  REQUIRE(queue.is_null());
+}
+
+PF_TEST_CASE("resource-owning MPSC queue exposes front and back",
+             "[containers][MPSCLLQueue]") {
+  using Resource = mem::std_memory_resource_adapter<std::pmr::memory_resource>;
+  using Queue = pf::containers::MPSCLLQueue<std::uint32_t, Resource>;
+
+  Queue queue{Resource{std::pmr::new_delete_resource()}};
+  REQUIRE(queue.empty());
+
+  queue.emplace(10);
+  REQUIRE_FALSE(queue.empty());
+  REQUIRE(queue.front() == 10);
+  REQUIRE(queue.back() == 10);
+
+  queue.push(20);
+  const Queue& constQueue = queue;
+  REQUIRE(constQueue.front() == 10);
+  REQUIRE(constQueue.back() == 20);
+  REQUIRE_FALSE(constQueue.empty());
+
+  REQUIRE(queue.pop() == 10);
+  REQUIRE(queue.front() == 20);
+  REQUIRE(queue.back() == 20);
+
+  REQUIRE(queue.pop() == 20);
+  REQUIRE(queue.empty());
+}
+
 PF_TEST_CASE("push and emplace overloads", "[containers][MPSCLLQueue]") {
   SECTION("copy push preserves the source value") {
     using Queue = MPSCLLQueue<std::uint32_t>;
