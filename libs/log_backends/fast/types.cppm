@@ -6,7 +6,6 @@ module;
 #include <cstdint>
 #include <cstring>
 #include <limits>
-#include <utility>
 
 #include <PixelForge/core/macros.hpp>
 
@@ -136,15 +135,19 @@ public:
   ~Block() PF_NOEXCEPT = default;
 
   // Copies deep-copy inline payloads and keep the non-owning next link;
-  // moves transfer next and leave the source empty and reusable.
+  // moves transfer next and leave the source empty and reusable. The link
+  // is atomic, so a Block itself can be the queue node.
   Block(const Block& other) PF_NOEXCEPT : Block{} {
-    m_impl.impl.next = other.m_impl.impl.next;
+    m_impl.impl.next.store(other.m_impl.impl.next.load(std::memory_order_relaxed),
+                           std::memory_order_relaxed);
     copy_payloads_from_(other);
   }
 
   // NOLINTNEXTLINE(bugprone-exception-escape)
   Block(Block&& other) PF_NOEXCEPT : Block{} {
-    m_impl.impl.next = std::exchange(other.m_impl.impl.next, nullptr);
+    m_impl.impl.next.store(other.m_impl.impl.next.load(std::memory_order_relaxed),
+                           std::memory_order_relaxed);
+    other.m_impl.impl.next.store(nullptr, std::memory_order_relaxed);
     copy_payloads_from_(other);
     other.clear_payloads_();
   }
@@ -152,7 +155,8 @@ public:
   Block&
   operator=(const Block& other) PF_NOEXCEPT {
     if (this == &other) return *this;
-    m_impl.impl.next = other.m_impl.impl.next;
+    m_impl.impl.next.store(other.m_impl.impl.next.load(std::memory_order_relaxed),
+                           std::memory_order_relaxed);
     copy_payloads_from_(other);
     return *this;
   }
@@ -161,26 +165,29 @@ public:
   // NOLINTNEXTLINE(bugprone-exception-escape)
   operator=(Block&& other) PF_NOEXCEPT {
     if (this == &other) return *this;
-    m_impl.impl.next = std::exchange(other.m_impl.impl.next, nullptr);
+    m_impl.impl.next.store(other.m_impl.impl.next.load(std::memory_order_relaxed),
+                           std::memory_order_relaxed);
+    other.m_impl.impl.next.store(nullptr, std::memory_order_relaxed);
     copy_payloads_from_(other);
     other.clear_payloads_();
     return *this;
   }
 
   PF_PURE_FUNC
-  Block*
-  next() const PF_NOEXCEPT {
-    return m_impl.impl.next;
-  }
-
-  PF_PURE_FUNC
-  Block*&
+  std::atomic<Block*>&
   next() PF_NOEXCEPT {
     return m_impl.impl.next;
   }
 
+  PF_PURE_FUNC
+  const std::atomic<Block*>&
+  next() const PF_NOEXCEPT {
+    return m_impl.impl.next;
+  }
+
   // returns the number of payload bytes recorded
-  // NOTE: truncated payloads keep single_fragment; record-splitting must set real flags.
+  // NOTE: the status is stored as given, no fragment bookkeeping; record
+  // splitting with real fragment flags is the logger's job
   [[nodiscard]] constexpr size_type
   add_record(const Record& record) {
     return add_record(record, next_sequence(), Header::single);
@@ -262,7 +269,8 @@ private:
   struct Impl {
     Impl() = default;
 
-    alignas(alignof(Payload)) Block* next{nullptr};
+    // the link word a queue node needs; atomic so a Block is the node itself
+    alignas(alignof(Payload)) std::atomic<Block*> next{};
 
     // Runtime-only cache of the last payload in the chain; updated on every
     // append.
@@ -333,5 +341,9 @@ private:
 };
 
 static_assert(sizeof(Block) == block_size);
+
+// a Block links itself, so in a queue holding Blocks the node is the Block
+static_assert(adapters::AtomicForwardIterable_c<Block>,
+              "Block must satisfy the atomic forward iterable node contract");
 
 }

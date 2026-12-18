@@ -1,7 +1,10 @@
 module;
 
+#include <algorithm>
 #include <cstddef>
 #include <cstdint>
+#include <string_view>
+#include <utility>
 
 #include <PixelForge/core/macros.hpp>
 
@@ -10,21 +13,23 @@ export module PixelForge.logging.backends.fast:logger;
 import PixelForge.core;
 import PixelForge.mem;
 import PixelForge.containers;
+import PixelForge.logging;
 import :types;
 import :collector;
 
 namespace pf::log::fast_backend {
 
 /**
- * @brief A per-thread logger instance. Empty for now: it only carries its
- *        own block allocator, which serves blocks from the logger's own
- *        pool and falls back to the collector's shared pool once that is
- *        exhausted
+ * @brief A per-thread logger instance. log() appends records into the
+ *        logger's own current block, and a sealed block is moved onto the
+ *        logger's queue as a node itself, ready for the collector to take
+ *        over
  *
- * @note Drop policy: logging never blocks the producer. On pool/queue
- *       exhaustion the affected record is dropped, counted via
- *       @ref records_dropped, and leaves a gap in the record stream
- *       (future: per-logger sequence number).
+ * @note Drop policy: logging never blocks the producer. On pool exhaustion
+ *       the affected record is dropped, counted once via
+ *       @ref records_dropped, and leaves a gap in the record stream: its
+ *       sequence number is consumed and already published fragments never
+ *       see their last fragment
  */
 export class Logger {
 public:
@@ -149,34 +154,98 @@ public:
   PF_DELETE_COPY_CONSTRUCTOR(Logger);
   PF_DELETE_MOVE_CONSTRUCTOR(Logger);
 
+  // no flush: the current block's records are dropped, the queue is drained
+  // by the queue destructor
+  // NOLINTNEXTLINE(bugprone-exception-escape)
   ~Logger() PF_NOEXCEPT = default;
 
   Logger(const CreateParams& params)
     : m_queue(Allocator(params.storage, params.block_count)) {}
 
   /**
-   * @brief Number of records dropped due to pool/queue exhaustion
-   */
-  [[nodiscard]] std::size_t
-  records_dropped() const PF_NOEXCEPT {
-    return m_records_dropped;
-  }
-
-  /**
-   * @brief Records that a record was dropped; called by log() on
-   *        pool/queue exhaustion
+   * @brief Appends @p record to the current block, sealing and publishing
+   *        blocks onto the logger's own queue as they fill; a record that
+   *        cannot fit the remaining capacity is split across blocks
+   *
+   * An empty message is a no-op and consumes no sequence number.
    */
   void
-  record_dropped() PF_NOEXCEPT {
-    ++m_records_dropped;
+  log(const Record& record) PF_NOEXCEPT {
+    PF_REQUIRE(!record.msg.empty());
+
+    const std::uint64_t seq = next_sequence();
+
+    const char* pos = record.msg.data();
+    size_type left = record.msg.size();
+    bool first_fragment = true;
+    static constexpr size_type iota = sizeof(Payload);
+
+    while (left > 0) {
+      const size_type capacity = m_current.max_remaining_payload_capacity();
+      if (capacity < iota) {
+        try {
+          m_queue.push(std::move(m_current));
+        } catch (const containers::SPSCLLQueue<Block, Allocator>::AllocError&) {
+          record_dropped_();
+          return;
+        }
+        continue;
+      }
+
+      // a fragment larger than the capacity would be truncated by
+      // add_record, so the record is split at the capacity instead
+      const size_type chunk = std::min(left, capacity);
+      Record fragment = record;
+      fragment.msg = std::string_view{pos, chunk};
+
+      unsigned bits = static_cast<unsigned>(
+          pf::Flag<Header::Status>(Header::Status::LAST_IN_BLOCK).val());
+      if (first_fragment) {
+        bits |= pf::Flag<Header::Status>(Header::Status::FIRST_FRAGMENT).val();
+      }
+      if (left == chunk) {
+        bits |= pf::Flag<Header::Status>(Header::Status::LAST_FRAGMENT).val();
+      }
+
+      const size_type written =
+          m_current.add_record(fragment, seq, static_cast<Header::Status>(bits));
+      // the fragment fits the measured capacity, add_record cannot reject it
+      PF_REQUIRE_ASSUME(written == chunk);
+
+      pos += chunk;
+      left -= chunk;
+      first_fragment = false;
+    }
   }
 
   /**
-   * @brief The logger's outbound block queue
+   * @brief The block currently being appended to, null until the first
+   *        non-empty record and while a sealed block is pending publication
+   */
+  [[nodiscard]] const Block*
+  current_block() const PF_NOEXCEPT {
+    if (m_current.first()->size == 0 ||
+        m_current.max_remaining_payload_capacity() < sizeof(Payload)) {
+      return nullptr;
+    }
+    return &m_current;
+  }
+
+  /**
+   * @brief The logger's own queue of sealed blocks, every linked node is
+   *        the Block itself
    */
   [[nodiscard]] containers::SPSCLLQueue<Block, Allocator>&
   queue() PF_NOEXCEPT {
     return m_queue;
+  }
+
+  /**
+   * @brief Number of records dropped due to pool exhaustion
+   */
+  [[nodiscard]] std::size_t
+  records_dropped() const PF_NOEXCEPT {
+    return m_records_dropped;
   }
 
   [[nodiscard]] const containers::SPSCLLQueue<Block, Allocator>&
@@ -185,8 +254,20 @@ public:
   }
 
 private:
+  /**
+   * @brief Records that a record was dropped; log() calls it once per
+   *        dropped record, fragments already published stay queued
+   */
+  void
+  record_dropped_() PF_NOEXCEPT {
+    ++m_records_dropped;
+  }
+
+  Block m_current{};
   containers::SPSCLLQueue<Block, Allocator> m_queue;
   std::size_t m_records_dropped{0};
 };
+
+static_assert(Backend_c<Logger>, "Logger must satisfy Backend_c");
 
 }
