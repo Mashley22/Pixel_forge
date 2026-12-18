@@ -57,8 +57,7 @@ public:
     NodeImpl() PF_NOEXCEPT : m_next(nullptr) {}
 
     template <typename... VArgs>
-    explicit NodeImpl(NodeImpl* next_node, VArgs&&... args)
-      : m_next(next_node), has_value(true) {
+    explicit NodeImpl(NodeImpl* next_node, VArgs&&... args) : m_next(next_node) {
       std::construct_at(&val, std::forward<VArgs>(args)...);
     }
 
@@ -72,16 +71,13 @@ public:
       return m_next;
     }
 
-    bool has_value{false};
-
     PF_DELETE_COPY_CONSTRUCTOR(NodeImpl);
     PF_DELETE_MOVE_CONSTRUCTOR(NodeImpl);
 
-    ~NodeImpl() PF_NOEXCEPT_COND(std::is_nothrow_destructible_v<T>) {
-      if (has_value) {
-        std::destroy_at(&val);
-      }
-    }
+    // Spare nodes never have `val` constructed; queued nodes destroy `val`
+    // explicitly at their consumption/deallocation sites, so the destructor
+    // must not touch it.
+    ~NodeImpl() PF_NOEXCEPT_COND(std::is_nothrow_destructible_v<T>) {}
   };
 
   // NOLINTNEXTLINE
@@ -151,11 +147,8 @@ private:
 
       // the head holds no object, so the value is constructed into it, and the
       // object it is taken from is destroyed, leaving the new head with none
-      PF_REQUIRE_ASSUME(!head->has_value && next->has_value);
       std::construct_at(&head->val, std::move(next->val));
-      head->has_value = true;
       std::destroy_at(&next->val);
-      next->has_value = false;
       m_front = next;
 
       return head;
@@ -676,6 +669,7 @@ public:
       return;
     }
     while (Node* const node = m_queue.pop()) {
+      std::destroy_at(&node->val);
       std::destroy_at(node);
       deallocate_(node);
     }
