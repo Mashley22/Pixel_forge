@@ -1,4 +1,6 @@
 #include <array>
+#include <atomic>
+#include <chrono>
 #include <cstddef>
 #include <cstdint>
 #include <cstring>
@@ -12,6 +14,7 @@
 #include <catch2/catch_test_macros.hpp>
 
 import PixelForge.core;
+import PixelForge.containers;
 import PixelForge.logging;
 import PixelForge.logging.backends.fast;
 
@@ -87,12 +90,16 @@ PF_TEST_CASE("Payload", "[log][backends][fast]") {
 }
 
 PF_TEST_CASE("Block", "[log][backends][fast]") {
-  std::array<char, block_size> buffer;
+  static_assert(
+      std::is_same_v<decltype(std::declval<Block&>().next()), std::atomic<Block*>&>);
+  static_assert(pf::adapters::AtomicForwardIterable_c<Block>);
+
+  alignas(Block) std::array<char, block_size> buffer;
   std::memset(buffer.data(), 0, buffer.size());
   Block& block = *std::construct_at(pf::pointer_cast<Block*>(buffer.data()));
-  block.next() = &block;
+  block.next().store(&block);
 
-  REQUIRE(block.next() == &block);
+  REQUIRE(block.next().load() == &block);
   REQUIRE(block.max_remaining_payload_capacity() <= block_size - sizeof(Header));
   REQUIRE(block.first()->size == 0);
   REQUIRE(block.first()->is_last());
@@ -288,13 +295,13 @@ PF_TEST_CASE("Block is copy and move constructible and assignable",
 PF_TEST_CASE("Block copy constructor deep-copies payloads", "[log][backends][fast]") {
   Block source;
   Block linked;
-  source.next() = &linked;
+  source.next().store(&linked);
   fill_block(source);
   const Block original{source};
 
   Block copy{source};
   require_same_payloads(copy, source);
-  REQUIRE(copy.next() == &linked);
+  REQUIRE(copy.next().load() == &linked);
 
   pf::log::Record record{};
   record.msg = "delta";
@@ -308,11 +315,11 @@ PF_TEST_CASE("Block copy assignment deep-copies payloads", "[log][backends][fast
   Block source;
   Block linked;
   Block other_link;
-  source.next() = &linked;
+  source.next().store(&linked);
   fill_block(source);
 
   Block destination;
-  destination.next() = &other_link;
+  destination.next().store(&other_link);
   pf::log::Record extra{};
   extra.msg = "extra";
   REQUIRE(destination.add_record(extra) == extra.msg.size());
@@ -320,7 +327,7 @@ PF_TEST_CASE("Block copy assignment deep-copies payloads", "[log][backends][fast
 
   destination = source;
   require_same_payloads(destination, source);
-  REQUIRE(destination.next() == &linked);
+  REQUIRE(destination.next().load() == &linked);
 
   auto& alias = destination;
   destination = alias;
@@ -330,16 +337,16 @@ PF_TEST_CASE("Block copy assignment deep-copies payloads", "[log][backends][fast
 PF_TEST_CASE("Block move constructor leaves source empty", "[log][backends][fast]") {
   Block source;
   Block linked;
-  source.next() = &linked;
+  source.next().store(&linked);
   fill_block(source);
   const Block expected{source};
 
   Block moved{std::move(source)};
   require_same_payloads(moved, expected);
-  REQUIRE(moved.next() == &linked);
+  REQUIRE(moved.next().load() == &linked);
 
   Block empty;
-  REQUIRE(source.next() == nullptr);
+  REQUIRE(source.next().load() == nullptr);
   REQUIRE(source.first()->size == 0);
   REQUIRE(source.first()->is_last());
   REQUIRE(source.max_remaining_payload_capacity() ==
@@ -356,22 +363,22 @@ PF_TEST_CASE("Block move assignment leaves source empty", "[log][backends][fast]
   Block source;
   Block linked;
   Block other_link;
-  source.next() = &linked;
+  source.next().store(&linked);
   fill_block(source);
   const Block expected{source};
 
   Block destination;
-  destination.next() = &other_link;
+  destination.next().store(&other_link);
   pf::log::Record extra{};
   extra.msg = "extra";
   REQUIRE(destination.add_record(extra) == extra.msg.size());
 
   destination = std::move(source);
   require_same_payloads(destination, expected);
-  REQUIRE(destination.next() == &linked);
+  REQUIRE(destination.next().load() == &linked);
 
   Block empty;
-  REQUIRE(source.next() == nullptr);
+  REQUIRE(source.next().load() == nullptr);
   REQUIRE(source.first()->size == 0);
   REQUIRE(source.max_remaining_payload_capacity() ==
           empty.max_remaining_payload_capacity());
@@ -535,6 +542,171 @@ PF_TEST_CASE("Logger allocator validates its storage and requests",
   Logger::CreateParams null_params{.storage = Buffer::null(), .block_count = 2};
   REQUIRE_PF_REQUIRE_FAIL(([&] { Logger rejected{null_params}; }()));
 #endif
+}
+
+PF_TEST_CASE("Logger log appends and stores header fields", "[log][backends][fast]") {
+  static_assert(pf::log::Backend_c<Logger>);
+  using Queue = std::remove_reference_t<decltype(std::declval<Logger&>().queue())>;
+  // the queue node is the Block itself, so a node fits the allocator contract
+  static_assert(std::is_same_v<Queue::storage_type, Block>);
+
+  constexpr std::size_t block_count = 4;
+  alignas(Payload) std::array<std::byte, block_count * block_size> storage{};
+  Logger logger({.storage = Buffer{.data = storage.data(), .size = storage.size()},
+                 .block_count = block_count});
+
+  REQUIRE(logger.current_block() == nullptr);
+  REQUIRE(logger.queue().empty());
+
+  pf::log::Record record;
+  record.time = std::chrono::system_clock::time_point{} + std::chrono::seconds(12);
+  record.level = pf::log::Level::WARNING;
+  record.id = 42;
+  record.msg = "header fields";
+  logger.log(record);
+
+  // an empty message is a no-op: no extra payload, no drop
+  pf::log::Record empty = record;
+  empty.msg = "";
+  logger.log(empty);
+  REQUIRE(logger.records_dropped() == 0);
+  REQUIRE(logger.queue().empty());
+  REQUIRE(logger.current_block() != nullptr);
+
+  const Payload* payload = logger.current_block()->first();
+  REQUIRE(payload->time == record.time);
+  REQUIRE(payload->level == record.level);
+  REQUIRE(payload->id == record.id);
+  REQUIRE(payload->size == record.msg.size());
+  REQUIRE(payload->seq > 0);
+  REQUIRE(payload->status == Header::single);
+  REQUIRE(payload->is_last());
+  REQUIRE(std::string_view(payload->data().data(), payload->data().size()) == record.msg);
+}
+
+PF_TEST_CASE("Logger log splits records across sealed blocks", "[log][backends][fast]") {
+  constexpr std::size_t block_count = 8;
+  alignas(Payload) std::array<std::byte, block_count * block_size> storage{};
+  Logger logger({.storage = Buffer{.data = storage.data(), .size = storage.size()},
+                 .block_count = block_count});
+
+  Block probe;
+  const std::size_t capacity = probe.max_remaining_payload_capacity();
+  REQUIRE(capacity >= 64);
+
+  pf::log::Record record;
+  record.time = std::chrono::system_clock::time_point{} + std::chrono::seconds(30);
+  record.level = pf::log::Level::ERROR;
+  record.id = 7;
+  record.msg = "first";
+  logger.log(record);
+
+  // the record to split: one fragment fills the current block, the tail
+  // lands in the next one
+  const std::size_t remaining = logger.current_block()->max_remaining_payload_capacity();
+  REQUIRE(remaining >= 64);
+  const std::string tail(10, 'x');
+  const std::string split_record = std::string(remaining, 'x') + tail;
+  record.msg = split_record;
+  logger.log(record);
+
+  // the sealed block is published as a node and handed over by pop
+  REQUIRE(!logger.queue().empty());
+  const auto published = logger.queue().try_pop();
+  REQUIRE(published.has_value());
+  REQUIRE(logger.queue().empty());
+
+  const Payload* payload = published->first();
+  REQUIRE(payload->size == 5);
+  REQUIRE(payload->seq > 0);
+  REQUIRE(std::string_view(payload->data().data(), payload->data().size()) == "first");
+  // LAST_IN_BLOCK moved to the appended fragment
+  REQUIRE(payload->status ==
+          static_cast<Header::Status>(
+              pf::Flag<Header::Status>(Header::Status::FIRST_FRAGMENT).val() |
+              pf::Flag<Header::Status>(Header::Status::LAST_FRAGMENT).val()));
+  REQUIRE(!payload->is_last());
+
+  payload = payload->next();
+  REQUIRE(payload->is_last());
+  REQUIRE(payload->size == remaining);
+  REQUIRE(payload->seq > published->first()->seq);
+  const std::uint64_t split_seq = payload->seq;
+  REQUIRE(payload->status ==
+          static_cast<Header::Status>(
+              pf::Flag<Header::Status>(Header::Status::FIRST_FRAGMENT).val() |
+              pf::Flag<Header::Status>(Header::Status::LAST_IN_BLOCK).val()));
+  REQUIRE(std::string_view(payload->data().data(), payload->data().size()) ==
+          std::string(remaining, 'x'));
+
+  // the last fragment sits in the fresh current block, unsealed
+  REQUIRE(logger.current_block() != nullptr);
+  const Payload* last = logger.current_block()->first();
+  REQUIRE(last->seq == split_seq);
+  REQUIRE(last->size == tail.size());
+  REQUIRE(last->status ==
+          static_cast<Header::Status>(
+              pf::Flag<Header::Status>(Header::Status::LAST_FRAGMENT).val() |
+              pf::Flag<Header::Status>(Header::Status::LAST_IN_BLOCK).val()));
+  REQUIRE(std::string_view(last->data().data(), last->data().size()) == tail);
+  REQUIRE(logger.records_dropped() == 0);
+}
+
+PF_TEST_CASE("Logger log drops records once the pools are exhausted",
+             "[log][backends][fast]") {
+  // one block: the queue's spare consumes it, no collector is behind the
+  // fallback
+  constexpr std::size_t block_count = 1;
+  alignas(Payload) std::array<std::byte, block_count * block_size> storage{};
+  Logger logger({.storage = Buffer{.data = storage.data(), .size = storage.size()},
+                 .block_count = block_count});
+
+  pf::log::Record record;
+  record.msg = "dropped";
+
+  logger.log(record);
+  REQUIRE(logger.records_dropped() == 1);
+  REQUIRE(logger.current_block() == nullptr);
+
+  logger.log(record);
+  REQUIRE(logger.records_dropped() == 2);
+  REQUIRE(logger.queue().empty());
+}
+
+PF_TEST_CASE("Logger pool exhaustion recycles queued blocks back through pop",
+             "[log][backends][fast]") {
+  constexpr std::size_t block_count = 2;
+  alignas(Payload) std::array<std::byte, block_count * block_size> storage{};
+  Logger logger({.storage = Buffer{.data = storage.data(), .size = storage.size()},
+                 .block_count = block_count});
+
+  Block probe;
+  const std::size_t capacity = probe.max_remaining_payload_capacity();
+
+  pf::log::Record record;
+  record.msg = "kept";
+  logger.log(record);
+
+  // the spare holds one block, the current one holds "kept": filling the
+  // current block publishes it and the next block cannot be served
+  const std::string oversized(2 * capacity, 'y');
+  record.msg = oversized;
+  logger.log(record);
+  REQUIRE(logger.records_dropped() == 1);
+  REQUIRE(logger.current_block() == nullptr);
+
+  // popping the sealed node returns it to the pool, the next record logs
+  const auto published = logger.queue().try_pop();
+  REQUIRE(published.has_value());
+  REQUIRE(published->first()->size == 4);
+
+  record.msg = "recovered";
+  logger.log(record);
+  REQUIRE(logger.records_dropped() == 1);
+  REQUIRE(logger.current_block() != nullptr);
+  REQUIRE(logger.current_block()->first()->size == record.msg.size());
+  REQUIRE(std::string_view(logger.current_block()->first()->data().data(),
+                           logger.current_block()->first()->data().size()) == record.msg);
 }
 
 }

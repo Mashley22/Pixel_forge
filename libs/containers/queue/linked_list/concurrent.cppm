@@ -11,7 +11,6 @@ module;
 
 #include <PixelForge/containers/macros.hpp>
 #include <PixelForge/core/macros.hpp>
-
 export module PixelForge.containers:concurrentLLQueue;
 import :utils.traits;
 
@@ -161,10 +160,18 @@ private:
         return nullptr;
       }
 
-      // the head holds no object, so the value is constructed into it, and the
-      // object it is taken from is destroyed, leaving the new head with none
-      std::construct_at(&head->val, std::move(next->val));
-      std::destroy_at(&next->val);
+      if constexpr (std::same_as<Node, T>) {
+        // the node is the value: end the stale object the vacated head holds
+        // and move the value into it, the source stays live as the new spare
+        std::destroy_at(head);
+        std::construct_at(head, std::move(*next));
+      } else {
+        // the head holds no object, so the value is constructed into it, and
+        // the object it is taken from is destroyed, leaving the new head
+        // with none
+        std::construct_at(&head->val, std::move(next->val));
+        std::destroy_at(&next->val);
+      }
       m_front = next;
 
       return head;
@@ -701,6 +708,17 @@ public:
     emplace<ErrPolicyNothing<void, AllocError::what_arg>>(std::forward<VArgs>(args)...);
   }
 
+  /**
+   *@brief links a node the caller already constructed in storage the queue's
+   *  resource handed out, nothing is allocated and no value is constructed
+   */
+  void
+  link(Node* node) PF_NOEXCEPT {
+    PF_REQUIRE(producer_valid_(), "ConcurrentLLQueue: the queue has no memory resource");
+    PF_REQUIRE(node != nullptr, "ConcurrentLLQueue: cannot link a null node");
+    m_queue.link(node);
+  }
+
   template <typename ErrPolicy = ErrPolicyThrows<void, AllocError>>
     requires VoidErrPolicy_c<ErrPolicy> && requires {
       { ErrPolicy::fail() } -> std::same_as<typename ErrPolicy::return_type>;
@@ -777,7 +795,9 @@ public:
       return;
     }
     while (Node* const node = m_queue.pop()) {
-      std::destroy_at(&node->val);
+      if constexpr (!adapters::AtomicForwardIterable_c<T>) {
+        std::destroy_at(&node->val);
+      }
       std::destroy_at(node);
       deallocate_(node);
     }
@@ -810,11 +830,19 @@ private:
     PF_REQUIRE_ASSUME(valid_());
     Node* const node = m_queue.pop();
     PF_REQUIRE_ASSUME(node != nullptr);
-    T value = std::move(node->val);
-    std::destroy_at(&node->val);
-    std::destroy_at(node);
-    deallocate_(node);
-    return value;
+    if constexpr (std::same_as<Node, T>) {
+      // the node is the value, it goes back to the resource whole
+      T value = std::move(*node);
+      std::destroy_at(node);
+      deallocate_(node);
+      return value;
+    } else {
+      T value = std::move(node->val);
+      std::destroy_at(&node->val);
+      std::destroy_at(node);
+      deallocate_(node);
+      return value;
+    }
   }
 
   void
