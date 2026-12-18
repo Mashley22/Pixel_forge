@@ -162,7 +162,7 @@ public:
   // no flush: the current block is released to its pool and the records in
   // it are dropped, the queue is drained by the queue destructor
   // NOLINTNEXTLINE(bugprone-exception-escape)
-  ~Logger() PF_NOEXCEPT { release_current_(); }
+  ~Logger() PF_NOEXCEPT {}
 
   Logger(const CreateParams& params)
     : m_queue(Allocator(params.storage, params.block_count)) {}
@@ -185,16 +185,16 @@ public:
     bool first_fragment = true;
 
     while (left > 0) {
-      Block*& current = m_queue.resource().current;
-      if (current == nullptr && !acquire_current_()) {
-        record_dropped();
-        return;
-      }
+      const size_type capacity = m_queue.back().max_remaining_payload_capacity();
+      static constexpr size_type iota = sizeof(Payload);
 
-      const size_type capacity = current->max_remaining_payload_capacity();
-      if (capacity == 0) {
-        publish_current_();
-        continue;
+      if (capacity < iota) {
+        try {
+          m_queue.emplace();
+        } catch(containers::SPSCLLQueue<Block, Allocator>::AllocError&) {
+          record_dropped_();
+          return;
+        }
       }
 
       // a fragment larger than the capacity would be truncated by
@@ -202,8 +202,19 @@ public:
       const size_type chunk = std::min(left, capacity);
       Record fragment = record;
       fragment.msg = std::string_view{pos, chunk};
-      const size_type written = current->add_record(
-          fragment, seq, fragment_status_(first_fragment, chunk == left));
+
+
+      unsigned bits = static_cast<unsigned>(
+          pf::Flag<Header::Status>(Header::Status::LAST_IN_BLOCK).val());
+      if (first_fragment) {
+        bits |= pf::Flag<Header::Status>(Header::Status::FIRST_FRAGMENT).val();
+      }
+      if (left == chunk) {
+        bits |= pf::Flag<Header::Status>(Header::Status::LAST_FRAGMENT).val();
+      }
+
+      const size_type written = m_queue.back().add_record(
+          fragment, seq, static_cast<Header::Status>(bits));
       // the fragment fits the measured capacity, add_record cannot reject it
       PF_REQUIRE_ASSUME(written == chunk);
 
@@ -239,80 +250,22 @@ public:
     return m_records_dropped;
   }
 
-  /**
-   * @brief Records that a record was dropped; log() calls it once per
-   *        dropped record, fragments already published stay queued
-   */
-  void
-  record_dropped() PF_NOEXCEPT {
-    ++m_records_dropped;
-  }
-
   [[nodiscard]] const containers::SPSCLLQueue<Block, Allocator>&
   queue() const PF_NOEXCEPT {
     return m_queue;
   }
 
 private:
-  /**
-   * @brief The status a payload gets: every payload is the current last one
-   *        in its block, the fragment bits mark where the record's own
-   *        fragments start and end
-   */
-  [[nodiscard]] static Header::Status
-  fragment_status_(bool first_fragment, bool last_fragment) {
-    unsigned bits = static_cast<unsigned>(
-        pf::Flag<Header::Status>(Header::Status::LAST_IN_BLOCK).val());
-    if (first_fragment) {
-      bits |= pf::Flag<Header::Status>(Header::Status::FIRST_FRAGMENT).val();
-    }
-    if (last_fragment) {
-      bits |= pf::Flag<Header::Status>(Header::Status::LAST_FRAGMENT).val();
-    }
-    // Status is a bitmask, the combinations are not enumerators, the
-    // analyzer cannot know the out of range cast is the point
-    // NOLINTNEXTLINE(clang-analyzer-optin.core.EnumCastOutOfRange)
-    return static_cast<Header::Status>(bits);
-  }
 
   /**
-   * @brief Takes a block from the allocator and starts filling it
-   *
-   * @returns false when both the logger's own pool and the collector's
-   *          shared pool are exhausted
-   */
-  [[nodiscard]] bool
-  acquire_current_() PF_NOEXCEPT {
-    const Buffer block = m_queue.resource().allocate(sizeof(Block), alignof(Block));
-    if (block.is_null()) {
-      return false;
-    }
-    m_queue.resource().current = std::construct_at(pointer_cast<Block*>(block.data));
-    return true;
-  }
-
-  /**
-   * @brief Links the sealed current block onto the queue as a node, the
-   *        next record starts a fresh block
+   * @brief Records that a record was dropped; log() calls it once per
+   *        dropped record, fragments already published stay queued
    */
   void
-  publish_current_() PF_NOEXCEPT {
-    Block* cur = m_queue.resource().current;
-    m_queue.link(cur);
-    m_queue.resource().current = nullptr;
+  record_dropped_() PF_NOEXCEPT {
+    ++m_records_dropped;
   }
 
-  void
-  release_current_() PF_NOEXCEPT {
-    Block* cur = m_queue.resource().current;
-    if (cur == nullptr) {
-      return;
-    }
-    const Buffer block = Buffer::from(pointer_cast<std::byte*>(cur), sizeof(Block));
-    std::destroy_at(cur);
-    m_queue.resource().current = nullptr;
-    m_queue.resource().deallocate(block);
-  }
 
   containers::SPSCLLQueue<Block, Allocator> m_queue;
   std::size_t m_records_dropped{0};
