@@ -145,7 +145,7 @@ public:
 private:
   inline static std::byte* g_buf{nullptr};
   inline static dealloc_func g_deallocator{nullptr};
-  inline static containers::LLQueue<Block*, mem::ConcurrentPoolArena> m_queue{};
+  inline static containers::LLQueue<Block, mem::ConcurrentPoolArena> m_queue{};
 };
 
 }

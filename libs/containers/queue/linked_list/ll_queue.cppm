@@ -1,5 +1,6 @@
 module;
 
+#include <atomic>
 #include <concepts>
 #include <cstddef>
 #include <memory>
@@ -51,7 +52,8 @@ public:
   };
 
   // NOLINTNEXTLINE
-  using Node = std::conditional_t<ForwardIterable_c<T>, T, NodeImpl>;
+  using Node =
+      std::conditional_t<ForwardIterable_c<T> || AtomicForwardIterable_c<T>, T, NodeImpl>;
 
   struct Traits {
     using value_type = T;
@@ -185,9 +187,15 @@ public:
     PF_REQUIRE_ASSUME(storage.size == 1);
 
     Node* const node = [&]() {
-      if constexpr (ForwardIterable_c<T>) {
-        return std::construct_at(pointer_cast<Node*>(storage.data),
-                                 std::forward<VArgs>(args)...);
+      if constexpr (ForwardIterable_c<T> || AtomicForwardIterable_c<T>) {
+        Node* const constructed = std::construct_at(pointer_cast<Node*>(storage.data),
+                                                    std::forward<VArgs>(args)...);
+        if constexpr (AtomicForwardIterable_c<T>) {
+          constructed->next().store(nullptr, std::memory_order_relaxed);
+        } else {
+          constructed->next() = nullptr;
+        }
+        return constructed;
       } else {
         return std::construct_at(
             pointer_cast<Node*>(storage.data), nullptr, std::forward<VArgs>(args)...);
@@ -224,7 +232,11 @@ public:
     PF_CHECK_ERR_POLICY(ErrPolicy, empty());
 
     Node* const node = m_front;
-    m_front = node->next();
+    if constexpr (AtomicForwardIterable_c<T>) {
+      m_front = node->next().load(std::memory_order_acquire);
+    } else {
+      m_front = node->next();
+    }
     if (m_front == nullptr) {
       m_back = nullptr;
     }
@@ -250,7 +262,11 @@ private:
     if (m_back == nullptr) {
       m_front = node;
     } else {
-      m_back->next() = node;
+      if constexpr (AtomicForwardIterable_c<T>) {
+        m_back->next().store(node, std::memory_order_release);
+      } else {
+        m_back->next() = node;
+      }
     }
     m_back = node;
   }
@@ -735,9 +751,21 @@ private:
     PF_REQUIRE_ASSUME(!empty() && valid_());
 
     Node* const node = m_queue.pop().get();
-    T val = std::move(node->val);
+    T val = [&]() {
+      if constexpr (pf::adapters::ForwardIterable_c<T> ||
+                    pf::adapters::AtomicForwardIterable_c<T>) {
+        return std::move(*node);
+      } else {
+        return std::move(node->val);
+      }
+    }();
 
-    std::destroy_at(&node->val);
+    if constexpr (pf::adapters::ForwardIterable_c<T> ||
+                  pf::adapters::AtomicForwardIterable_c<T>) {
+      std::destroy_at(node);
+    } else {
+      std::destroy_at(&node->val);
+    }
 
     // nodes are taken from the resource with alignof(Node), they must go back
     // with it too when the resource keeps track of the alignment, e.g. the
@@ -767,9 +795,21 @@ private:
   void
   copy_from_(const OtherQueue& other) {
     try {
-      for (const auto* node = other.m_queue.front_node(); node != nullptr;
-           node = node->next()) {
-        emplace_unchecked(node->val);
+      if constexpr (pf::adapters::AtomicForwardIterable_c<T>) {
+        for (auto* node = other.m_queue.front_node(); node != nullptr;
+             node = node->next().load(std::memory_order_acquire)) {
+          emplace_unchecked(*node);
+        }
+      } else if constexpr (pf::adapters::ForwardIterable_c<T>) {
+        for (auto* node = other.m_queue.front_node(); node != nullptr;
+             node = node->next()) {
+          emplace_unchecked(*node);
+        }
+      } else {
+        for (auto* node = other.m_queue.front_node(); node != nullptr;
+             node = node->next()) {
+          emplace_unchecked(node->val);
+        }
       }
     } catch (...) {
       clear();
@@ -785,9 +825,21 @@ private:
   void
   move_from_(OtherQueue& other) {
     try {
-      for (auto* node = other.m_queue.front_node(); node != nullptr;
-           node = node->next()) {
-        emplace_unchecked(std::move(node->val));
+      if constexpr (pf::adapters::AtomicForwardIterable_c<T>) {
+        for (auto* node = other.m_queue.front_node(); node != nullptr;
+             node = node->next().load(std::memory_order_acquire)) {
+          emplace_unchecked(std::move(*node));
+        }
+      } else if constexpr (pf::adapters::ForwardIterable_c<T>) {
+        for (auto* node = other.m_queue.front_node(); node != nullptr;
+             node = node->next()) {
+          emplace_unchecked(std::move(*node));
+        }
+      } else {
+        for (auto* node = other.m_queue.front_node(); node != nullptr;
+             node = node->next()) {
+          emplace_unchecked(std::move(node->val));
+        }
       }
     } catch (...) {
       clear();
