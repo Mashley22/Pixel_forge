@@ -89,8 +89,22 @@ struct PF_GSL_POINTER BasicBuffer {
   template <typename T>
     requires std::is_object_v<T> && (std::is_const_v<value_type> || !std::is_const_v<T>)
   static constexpr BasicBuffer
-  from_type(T* ptr) PF_NOEXCEPT {
-    return BasicBuffer{.data = pointer_cast<pointer>(ptr), .size = sizeof(T)};
+  from_type(T* ptr, size_type size = sizeof(T)) PF_NOEXCEPT {
+    return BasicBuffer{.data = pointer_cast<pointer>(ptr), .size = size};
+  }
+
+  template <typename T, std::size_t Extent>
+    requires std::is_object_v<T> && (std::is_const_v<value_type> || !std::is_const_v<T>)
+  static constexpr BasicBuffer
+  from_type(std::span<T, Extent> values) PF_NOEXCEPT {
+    return from_type(values.data(), values.size_bytes());
+  }
+
+  template <typename T, std::size_t Extent>
+    requires std::is_object_v<T> && (std::is_const_v<value_type> || !std::is_const_v<T>)
+  static constexpr BasicBuffer
+  from_type(std::span<T, Extent> values, size_type size) PF_NOEXCEPT {
+    return from_type(values.data(), size);
   }
 
   template <typename Other>

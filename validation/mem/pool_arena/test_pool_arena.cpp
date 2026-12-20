@@ -6,6 +6,7 @@
 #include <limits>
 #include <new>
 #include <numeric>
+#include <span>
 #include <thread>
 #include <vector>
 
@@ -49,7 +50,7 @@ public:
                 "storage is too small for the requested blocks");
 
   PoolStorage()
-    : m_buffer(Buffer::from(static_cast<std::byte*>(m_storage.data()), m_storage.size())),
+    : m_buffer(Buffer::from_type(std::span{m_storage})),
       m_params{.buffer = m_buffer,
                .block_size = BlockSize,
                .block_count = BlockCount,
@@ -443,7 +444,7 @@ PF_TEST_CASE("create params are validated", "[mem][poolArena]") {
   {
     // the block size must be a power of two
     alignas(alignment) std::array<std::byte, block_size * blockCount> storage{};
-    Buffer buffer{Buffer::from(static_cast<std::byte*>(storage.data()), storage.size())};
+    Buffer buffer{Buffer::from_type(std::span{storage})};
     ConcurrentPoolArena::CreateParams params{.buffer = buffer,
                                              .block_size = block_size - 1,
                                              .block_count = blockCount,
@@ -455,8 +456,7 @@ PF_TEST_CASE("create params are validated", "[mem][poolArena]") {
   {
     // the buffer must be exactly block_count * stride bytes
     alignas(alignment) std::array<std::byte, block_size * blockCount> storage{};
-    Buffer buffer{
-        Buffer::from(static_cast<std::byte*>(storage.data()), storage.size() - 1)};
+    Buffer buffer{Buffer::from_type(std::span{storage}, storage.size() - 1)};
     ConcurrentPoolArena::CreateParams params{.buffer = buffer,
                                              .block_size = block_size,
                                              .block_count = blockCount,
@@ -468,8 +468,7 @@ PF_TEST_CASE("create params are validated", "[mem][poolArena]") {
   {
     // the base pointer must satisfy the requested alignment
     alignas(alignment) std::array<std::byte, block_size * blockCount> storage{};
-    Buffer buffer{Buffer::from(static_cast<std::byte*>(storage.data()) + 1,
-                               block_size * blockCount)};
+    Buffer buffer{Buffer::from_type(storage.data() + 1, block_size * blockCount)};
     ConcurrentPoolArena::CreateParams params{.buffer = buffer,
                                              .block_size = block_size,
                                              .block_count = blockCount,
@@ -1007,7 +1006,7 @@ PF_TEST_CASE("single threaded create params are validated", "[mem][poolArena][st
   {
     // the block size must be a power of two
     alignas(alignment) std::array<std::byte, block_size * blockCount> storage{};
-    Buffer buffer{Buffer::from(static_cast<std::byte*>(storage.data()), storage.size())};
+    Buffer buffer{Buffer::from_type(std::span{storage})};
     PoolArena::CreateParams params{.buffer = buffer,
                                    .block_size = block_size - 1,
                                    .block_count = blockCount,
@@ -1019,7 +1018,7 @@ PF_TEST_CASE("single threaded create params are validated", "[mem][poolArena][st
   {
     // the block count must be a power of two
     alignas(alignment) std::array<std::byte, block_size * blockCount> storage{};
-    Buffer buffer{Buffer::from(static_cast<std::byte*>(storage.data()), storage.size())};
+    Buffer buffer{Buffer::from_type(std::span{storage})};
     PoolArena::CreateParams params{.buffer = buffer,
                                    .block_size = block_size,
                                    .block_count = blockCount - 1,
@@ -1031,8 +1030,7 @@ PF_TEST_CASE("single threaded create params are validated", "[mem][poolArena][st
   {
     // the buffer must be exactly block_count * stride bytes
     alignas(alignment) std::array<std::byte, block_size * blockCount> storage{};
-    Buffer buffer{
-        Buffer::from(static_cast<std::byte*>(storage.data()), storage.size() - 1)};
+    Buffer buffer{Buffer::from_type(std::span{storage}, storage.size() - 1)};
     PoolArena::CreateParams params{.buffer = buffer,
                                    .block_size = block_size,
                                    .block_count = blockCount,
@@ -1044,8 +1042,7 @@ PF_TEST_CASE("single threaded create params are validated", "[mem][poolArena][st
   {
     // the base pointer must satisfy the requested alignment
     alignas(alignment) std::array<std::byte, block_size * blockCount> storage{};
-    Buffer buffer{Buffer::from(static_cast<std::byte*>(storage.data()) + 1,
-                               block_size * blockCount)};
+    Buffer buffer{Buffer::from_type(storage.data() + 1, block_size * blockCount)};
     PoolArena::CreateParams params{.buffer = buffer,
                                    .block_size = block_size,
                                    .block_count = blockCount,
