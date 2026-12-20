@@ -2,6 +2,7 @@
 #include <cstddef>
 #include <cstdint>
 #include <limits>
+#include <string_view>
 
 #include <catch2/catch_test_macros.hpp>
 
@@ -64,6 +65,18 @@ PF_TEST_CASE("align", "[core][mem]") {
     REQUIRE(result == expected);
     REQUIRE(expected == base + alignof(int));
     REQUIRE(result + sizeof(int) <= base + sizeof(buffer));
+  }
+
+  SECTION("AlignmentError formats and exposes its arguments") {
+    constexpr std::size_t requested_alignment = 3;
+    constexpr std::size_t min_alignment = 1;
+
+    const AlignmentError error("test", requested_alignment, min_alignment);
+
+    REQUIRE(error.requested_alignment() == requested_alignment);
+    REQUIRE(error.min_alignmnet() == min_alignment);
+    REQUIRE(std::string_view(error.what()).find("requested alignment: 3") !=
+            std::string_view::npos);
   }
 
   SECTION("align_up_checked") {
