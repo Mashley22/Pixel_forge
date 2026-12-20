@@ -23,6 +23,18 @@ PF_TEST_CASE("Construction", "[core][Buffer]") {
   REQUIRE(buf16.size == storage.size());
 }
 
+PF_TEST_CASE("from_type", "[core][Buffer]") {
+  int value = 7;
+  const Buffer buf = Buffer::from_type(&value);
+  REQUIRE(buf.data == reinterpret_cast<std::byte*>(&value));
+  REQUIRE(buf.size == sizeof(int));
+
+  const int const_value = 9;
+  const BufferView view = BufferView::from_type(&const_value);
+  REQUIRE(view.data == reinterpret_cast<const std::byte*>(&const_value));
+  REQUIRE(view.size == sizeof(int));
+}
+
 PF_TEST_CASE("as_objects", "[core][Buffer][ObjectStorage]") {
   alignas(std::max_align_t) std::array<std::byte, 64> storage{};
   Buffer buf{.data = storage.data(), .size = storage.size()};

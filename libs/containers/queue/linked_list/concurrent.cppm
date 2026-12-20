@@ -898,7 +898,7 @@ private:
 
   [[nodiscard]] static Buffer
   node_buffer_(Node* node) PF_NOEXCEPT {
-    return Buffer::from(pointer_cast<std::byte*>(node), sizeof(Node));
+    return Buffer::from_type(node);
   }
 
   [[nodiscard]] bool

@@ -174,8 +174,7 @@ public:
     Collector::unregister_logger(this);
     if (m_current != nullptr) {
       std::destroy_at(m_current);
-      m_queue.resource().deallocate(
-          Buffer::from(pointer_cast<std::byte*>(m_current), sizeof(Block)));
+      m_queue.resource().deallocate(Buffer::from_type(m_current));
       m_current = nullptr;
     }
   }
@@ -299,7 +298,7 @@ Collector::try_collect_one(Logger& logger) PF_NOEXCEPT {
   Block* const node = source.unlink();
   if (node == nullptr) return false;
 
-  const Buffer storage = Buffer::from(pointer_cast<std::byte*>(node), sizeof(Block));
+  const Buffer storage = Buffer::from_type(node);
   if (is_known_block(storage)) {
     node->next().store(nullptr, std::memory_order_relaxed);
     m_queue.link(node);

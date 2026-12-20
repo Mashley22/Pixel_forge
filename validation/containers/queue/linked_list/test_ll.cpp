@@ -118,9 +118,7 @@ PF_TEST_CASE("a node handed out by pop is storage emplace can use again",
 
   auto* const recycled = queue.pop().get();
   std::destroy_at(&recycled->val);
-  queue.emplace(
-      Buffer::from(pointer_cast<std::byte*>(recycled), sizeof(Node)).as_objects<Node>(1),
-      3);
+  queue.emplace(Buffer::from_type(recycled).as_objects<Node>(1), 3);
 
   REQUIRE(queue.front() == 2);
   REQUIRE(queue.back() == 3);
