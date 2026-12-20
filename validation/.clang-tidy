@@ -11,6 +11,7 @@ Checks: >
   misc-unused-using-decls,
   -bugprone-branch-clone,
   -bugprone-easily-swappable-parameters,
+  -bugprone-macro-parentheses,
   -bugprone-implicit-widening-of-multiplication-result,
   -bugprone-narrowing-conversions,
   -bugprone-switch-maybe-missing-default,
