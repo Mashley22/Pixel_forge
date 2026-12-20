@@ -51,6 +51,16 @@ queue_families(VkPhysicalDevice physical,
 [[nodiscard]] std::optional<std::uint32_t>
 compute_queue_family(std::span<const VkQueueFamilyProperties> families) PF_NOEXCEPT;
 
+/**
+ *@brief First queue of a family on a logical device
+ *
+ *@param device raw logical device handle
+ *@param family queue family index enabled at device creation
+ *@pre @p device is not VK_NULL_HANDLE and @p family was enabled on it
+ */
+[[nodiscard]] VkQueue
+device_queue(VkDevice device, std::uint32_t family) PF_NOEXCEPT;
+
 } // namespace pf::gpu
 
 namespace pf::gpu {
@@ -81,6 +91,15 @@ compute_queue_family(std::span<const VkQueueFamilyProperties> families) PF_NOEXC
     }
   }
   return std::nullopt;
+}
+
+[[nodiscard]] VkQueue
+device_queue(VkDevice device, std::uint32_t family) PF_NOEXCEPT {
+  PF_REQUIRE(device != VK_NULL_HANDLE, "logical device handle is null");
+  VkQueue queue = VK_NULL_HANDLE;
+  vkGetDeviceQueue(device, family, 0, &queue);
+  PF_REQUIRE(queue != VK_NULL_HANDLE, "queue handle is null");
+  return queue;
 }
 
 } // namespace pf::gpu
