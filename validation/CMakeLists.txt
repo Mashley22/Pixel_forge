@@ -5,7 +5,7 @@ function(add_unit_test TEST_NAME)
       PixelForge_validation_helpers
   )
 
-  catch_discover_tests(${TEST_NAME})
+  catch_discover_tests(${TEST_NAME} ${ARGN})
 
   target_compile_options(${TEST_NAME}
     PRIVATE

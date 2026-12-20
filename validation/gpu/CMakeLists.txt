@@ -12,7 +12,16 @@ function(add_gpu_unit_test TEST_NAME)
       PixelForge_gpu_lib
   )
 
-  add_unit_test(${TEST_NAME})
+  if(PIXELFORGE_SANITIZE_ADDRESS)
+    # The Vulkan driver makes a one-time 128-byte allocation from a driver
+    # thread's pthread_once path (realloc inside the driver, not PixelForge
+    # code), which LeakSanitizer reports at exit. Keep the address and
+    # undefined behaviour sanitizers active for GPU tests, but turn off leak
+    # detection so driver-internal allocations do not fail the sanitizer job.
+    add_unit_test(${TEST_NAME} PROPERTIES ENVIRONMENT "ASAN_OPTIONS=detect_leaks=0")
+  else()
+    add_unit_test(${TEST_NAME})
+  endif()
 endfunction()
 
 add_executable(test_loader
