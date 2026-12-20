@@ -1,5 +1,6 @@
 #include <PixelForgeValidationHelpers/helpers.hpp>
 #include <cstddef>
+#include <cstdint>
 #include <limits>
 
 #include <catch2/catch_test_macros.hpp>
@@ -47,6 +48,22 @@ PF_TEST_CASE("align", "[core][mem]") {
     test(100, 4, 100);
     test(99, 4, 100);
     test(255, 64, 256);
+  }
+
+  SECTION("typed pointers advance in byte units") {
+    alignas(int) std::byte buffer[2 * sizeof(int) + alignof(int)];
+    int* const misaligned = reinterpret_cast<int*>(buffer + 1);
+
+    int* const aligned = align(misaligned, alignof(int));
+
+    const auto base = reinterpret_cast<std::uintptr_t>(buffer);
+    const auto result = reinterpret_cast<std::uintptr_t>(aligned);
+    const auto expected = base + alignment_padding(base + 1, alignof(int)) + 1;
+
+    REQUIRE(result % alignof(int) == 0);
+    REQUIRE(result == expected);
+    REQUIRE(expected == base + alignof(int));
+    REQUIRE(result + sizeof(int) <= base + sizeof(buffer));
   }
 
   SECTION("align_up_checked") {
