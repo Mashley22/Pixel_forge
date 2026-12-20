@@ -252,8 +252,18 @@ public:
     deallocate(slot.block_idx);
   }
 
+  /**
+   * @brief Returns a block to the pool by pointer
+   *
+   * @note deallocating a null pointer is a no-op: @ref allocate hands out
+   *       Buffer::null() once the pool is exhausted, so the null buffer must
+   *       be safe to return
+   */
   void
   deallocate(std::byte* ptr) PF_NOEXCEPT {
+    if (ptr == nullptr) {
+      return;
+    }
     PF_REQUIRE_ASSUME(
         (pointer_cast<std::uintptr_t>(ptr) - pointer_cast<std::uintptr_t>(m_data)) %
             m_stride ==
@@ -510,8 +520,18 @@ public:
     deallocate(buffer.data);
   }
 
+  /**
+   * @brief Returns a block to the pool by pointer
+   *
+   * @note deallocating a null pointer is a no-op: @ref allocate hands out
+   *       Buffer::null() once the pool is exhausted, so the null buffer must
+   *       be safe to return
+   */
   void
   deallocate(std::byte* ptr) PF_NOEXCEPT {
+    if (ptr == nullptr) {
+      return;
+    }
     PF_REQUIRE_ASSUME(
         (pointer_cast<std::uintptr_t>(ptr) - pointer_cast<std::uintptr_t>(m_data)) %
             stride() ==

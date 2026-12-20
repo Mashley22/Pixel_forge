@@ -413,6 +413,27 @@ PF_TEST_CASE("a default constructed arena is null and empty", "[mem][poolArena]"
   REQUIRE(arena.allocate().is_null());
 }
 
+PF_TEST_CASE("deallocating a null buffer is a no-op", "[mem][poolArena]") {
+  // allocate hands out Buffer::null() on exhaustion, so returning it must be
+  // safe even for a default constructed arena whose stride is zero
+  ConcurrentPoolArena arena;
+  arena.deallocate(Buffer::null());
+  REQUIRE(arena.is_null());
+  REQUIRE(arena.full());
+}
+
+PF_TEST_CASE("a deallocated block returns to the pool", "[mem][poolArena]") {
+  PoolStorage<blockCount * block_size> storage;
+  ConcurrentPoolArena arena{storage.params()};
+
+  const Buffer block = arena.allocate();
+  REQUIRE_FALSE(block.is_null());
+  arena.deallocate(block);
+  REQUIRE_FALSE(arena.full());
+
+  REQUIRE(drain(arena).size() == blockCount);
+}
+
 PF_TEST_CASE("destruction does not demand a drained pool", "[mem][poolArena]") {
   // the arena does not own the blocks, so outstanding allocations are the
   // caller's business, destroying must not require or forbid any state
@@ -973,6 +994,14 @@ PF_TEST_CASE("single threaded default constructed arena is null and empty",
   REQUIRE(arena.full());
   REQUIRE(arena.block_capacity() == 0);
   REQUIRE(arena.allocate().is_null());
+}
+
+PF_TEST_CASE("single threaded deallocating a null buffer is a no-op",
+             "[mem][poolArena][st]") {
+  PoolArena arena;
+  arena.deallocate(Buffer::null());
+  REQUIRE(arena.is_null());
+  REQUIRE(arena.full());
 }
 
 PF_TEST_CASE("single threaded dealloc rejects pointers that are not block starts",
