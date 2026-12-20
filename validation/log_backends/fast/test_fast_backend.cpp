@@ -769,4 +769,25 @@ PF_TEST_CASE("Collector drains registered logger queues into its own queue",
   REQUIRE(Collector::try_collect_all() == 0);
 }
 
+PF_TEST_CASE("Collector collect job requests collection when run",
+             "[log][backends][fast]") {
+  Collector collector{collector_storage_alloc, collector_storage_dealloc};
+
+  constexpr std::size_t block_count = 8;
+  alignas(Payload) std::array<std::byte, block_count * block_size> storage{};
+  Logger logger({.storage = Buffer{.data = storage.data(), .size = storage.size()},
+                 .block_count = block_count});
+
+  pf::log::Record record{};
+  const std::string message(2 * block_size, 'j');
+  record.msg = message;
+  logger.log(record);
+  REQUIRE(!logger.queue().empty());
+
+  pf::Job job = Collector::collect_job();
+  REQUIRE(job.invoke != nullptr);
+  job.run();
+  REQUIRE(logger.queue().empty());
+}
+
 }
