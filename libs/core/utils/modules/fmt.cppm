@@ -22,7 +22,7 @@ template <typename ErrPolicy, typename ValueReturnType, typename ImplFunc>
            requires(const char* str) {
              { ErrPolicy::fail(str) } -> std::same_as<typename ErrPolicy::return_type>;
            }
-PF_PURE_FUNC [[nodiscard]] ErrPolicy::return_type
+[[nodiscard]] ErrPolicy::return_type
 fmt_structure_impl(ImplFunc fmt_impl)
     PF_NOEXCEPT_COND(ErrPolicy::is_noexcept && !ErrPolicy::enabled) {
 
@@ -91,7 +91,7 @@ export template <typename ErrPolicy = ErrPolicyThrows<std::size_t, FmtError>,
   requires ErrPolicy_c<ErrPolicy, std::size_t> && requires(const char* str) {
     { ErrPolicy::fail(str) } -> std::same_as<typename ErrPolicy::return_type>;
   }
-PF_PURE_FUNC [[nodiscard]] ErrPolicy::return_type
+[[nodiscard]] ErrPolicy::return_type
 fmt(std::span<char> buf, std::format_string<VArgs...> format_str, VArgs&&... args)
     PF_NOEXCEPT_COND(ErrPolicy::is_noexcept && !ErrPolicy::enabled) {
   PF_REQUIRE_ASSUME(format_str.get().size() <= buf.size());
@@ -112,7 +112,7 @@ fmt(std::span<char> buf, std::format_string<VArgs...> format_str, VArgs&&... arg
  * @brief Unchecked version of fmt()
  */
 export template <class... VArgs>
-PF_PURE_FUNC [[nodiscard]] std::size_t
+[[nodiscard]] std::size_t
 fmt_unchecked(std::span<char> buf,
               std::format_string<VArgs...> format_str,
               VArgs&&... args) {
@@ -127,7 +127,7 @@ fmt_unchecked(std::span<char> buf,
  *@error_handling Catches all exceptions and returns std::nullopt instead
  */
 export template <class... VArgs>
-PF_PURE_FUNC [[nodiscard]] std::optional<std::size_t>
+[[nodiscard]] std::optional<std::size_t>
 try_fmt(std::span<char> buf,
         std::format_string<VArgs...> format_str,
         VArgs&&... args) PF_NOEXCEPT {
@@ -146,7 +146,7 @@ export template <std::size_t BufLen,
   requires ErrPolicy_c<ErrPolicy, FmtResult<BufLen>> && requires(const char* str) {
     { ErrPolicy::fail(str) } -> std::same_as<typename ErrPolicy::return_type>;
   }
-PF_PURE_FUNC [[nodiscard]] ErrPolicy::return_type
+[[nodiscard]] ErrPolicy::return_type
 fmt(std::format_string<VArgs...> format_str, VArgs&&... args)
     PF_NOEXCEPT_COND(ErrPolicy::is_noexcept && !ErrPolicy::enabled) {
   FmtResult<BufLen> result;
@@ -162,7 +162,7 @@ fmt(std::format_string<VArgs...> format_str, VArgs&&... args)
 }
 
 export template <std::size_t BufLen, class... VArgs>
-PF_PURE_FUNC [[nodiscard]] FmtResult<BufLen>
+[[nodiscard]] FmtResult<BufLen>
 fmt_unchecked(std::format_string<VArgs...> format_str, VArgs&&... args) {
   static constexpr std::string_view fail_msg = "format error";
   return fmt<BufLen, ErrPolicyNothing<FmtResult<BufLen>, fail_msg>>(
@@ -170,7 +170,7 @@ fmt_unchecked(std::format_string<VArgs...> format_str, VArgs&&... args) {
 }
 
 export template <std::size_t BufLen, class... VArgs>
-PF_PURE_FUNC [[nodiscard]] std::optional<FmtResult<BufLen>>
+[[nodiscard]] std::optional<FmtResult<BufLen>>
 try_fmt(std::format_string<VArgs...> format_str, VArgs&&... args) PF_NOEXCEPT {
   return fmt<BufLen, ErrPolicyOptional<FmtResult<BufLen>>>(format_str,
                                                            std::forward<VArgs>(args)...);
@@ -196,7 +196,7 @@ export template <typename ErrPolicy = ErrPolicyThrows<std::size_t, FmtError>,
   requires ErrPolicy_c<ErrPolicy, std::size_t> && requires(const char* str) {
     { ErrPolicy::fail(str) } -> std::same_as<typename ErrPolicy::return_type>;
   }
-PF_PURE_FUNC [[nodiscard]] ErrPolicy::return_type
+[[nodiscard]] ErrPolicy::return_type
 fmt_cstr(std::span<char> buf, std::format_string<VArgs...> format_str, VArgs&&... args)
     PF_NOEXCEPT_COND(ErrPolicy::is_noexcept && !ErrPolicy::enabled) {
   PF_REQUIRE_ASSUME(format_str.get().size() < buf.size());
@@ -216,7 +216,7 @@ fmt_cstr(std::span<char> buf, std::format_string<VArgs...> format_str, VArgs&&..
 }
 
 export template <class... VArgs>
-PF_PURE_FUNC [[nodiscard]] std::size_t
+[[nodiscard]] std::size_t
 fmt_cstr_unchecked(std::span<char> buf,
                    std::format_string<VArgs...> format_str,
                    VArgs&&... args) {
@@ -227,7 +227,7 @@ fmt_cstr_unchecked(std::span<char> buf,
 }
 
 export template <class... VArgs>
-PF_PURE_FUNC [[nodiscard]] std::optional<std::size_t>
+[[nodiscard]] std::optional<std::size_t>
 try_fmt_cstr(std::span<char> buf,
              std::format_string<VArgs...> format_str,
              VArgs&&... args) PF_NOEXCEPT {
@@ -242,7 +242,7 @@ export template <std::size_t BufLen,
   requires ErrPolicy_c<ErrPolicy, FmtResult<BufLen>> && requires(const char* str) {
     { ErrPolicy::fail(str) } -> std::same_as<typename ErrPolicy::return_type>;
   }
-PF_PURE_FUNC [[nodiscard]] ErrPolicy::return_type
+[[nodiscard]] ErrPolicy::return_type
 fmt_cstr(std::format_string<VArgs...> format_str, VArgs&&... args)
     PF_NOEXCEPT_COND(ErrPolicy::is_noexcept && !ErrPolicy::enabled) {
   FmtResult<BufLen> result;
@@ -257,7 +257,7 @@ fmt_cstr(std::format_string<VArgs...> format_str, VArgs&&... args)
 }
 
 export template <std::size_t BufLen, class... VArgs>
-PF_PURE_FUNC [[nodiscard]] FmtResult<BufLen>
+[[nodiscard]] FmtResult<BufLen>
 fmt_cstr_unchecked(std::format_string<VArgs...> format_str, VArgs&&... args) {
   static constexpr std::string_view fail_msg = "format error";
   return fmt_cstr<BufLen, ErrPolicyNothing<FmtResult<BufLen>, fail_msg>>(
@@ -265,7 +265,7 @@ fmt_cstr_unchecked(std::format_string<VArgs...> format_str, VArgs&&... args) {
 }
 
 export template <std::size_t BufLen, class... VArgs>
-PF_PURE_FUNC [[nodiscard]] std::optional<FmtResult<BufLen>>
+[[nodiscard]] std::optional<FmtResult<BufLen>>
 try_cstr_fmt(std::format_string<VArgs...> format_str, VArgs&&... args) PF_NOEXCEPT {
   return fmt_cstr<BufLen, ErrPolicyOptional<FmtResult<BufLen>>>(
       format_str, std::forward<VArgs>(args)...);
