@@ -201,7 +201,7 @@ public:
   template <class... VArgs>
   pointer
   emplace_unchecked(VArgs&&... args)
-      PF_NOEXCEPT_COND(Traits::template is_nothrow_construct_v<T>) {
+      PF_NOEXCEPT_COND(Traits::template is_nothrow_construct_v<VArgs...>) {
     static constexpr std::string_view func_info{PF_FUNC_INFO};
     return emplace<ErrPolicyNothing<pointer, func_info>, VArgs...>(
         std::forward<VArgs>(args)...);
@@ -270,7 +270,7 @@ public:
     }
   constexpr ErrPolicy::return_type
   push(const T& value)
-      PF_NOEXCEPT_COND(Traits::is_nothrow_copy_v&& ErrPolicy::is_noexcept) {
+      PF_NOEXCEPT_COND(Traits::is_nothrow_copy_construct_v&& ErrPolicy::is_noexcept) {
 
     PF_CHECK_ERR_POLICY(ErrPolicy, full());
 
