@@ -1,5 +1,5 @@
 PROJECT_NAME           = "PixelForge"
-PROJECT_BRIEF_DESCRIPTION = "High-performance C++23 library"
+PROJECT_BRIEF_DESCRIPTION = "High-performance C++26 library"
 PROJECT_LOGO           = ""
 
 # Input source directories
