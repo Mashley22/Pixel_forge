@@ -1,6 +1,7 @@
 module;
 
 #include <algorithm>
+#include <atomic>
 #include <cstddef>
 #include <cstdint>
 #include <memory>
@@ -294,9 +295,21 @@ static_assert(Backend_c<Logger>, "Logger must satisfy Backend_c");
 
 bool
 Collector::try_collect_one(Logger& logger) PF_NOEXCEPT {
-  auto popped = logger.queue().try_pop();
-  if (!popped) return false;
-  return m_queue.try_push(std::move(*popped));
+  auto& source = logger.queue();
+  Block* const node = source.unlink();
+  if (node == nullptr) return false;
+
+  const Buffer storage = Buffer::from(pointer_cast<std::byte*>(node), sizeof(Block));
+  if (is_known_block(storage)) {
+    node->next().store(nullptr, std::memory_order_relaxed);
+    m_queue.link(node);
+    return true;
+  }
+
+  const bool pushed = m_queue.try_push(std::move(*node));
+  std::destroy_at(node);
+  source.resource().deallocate(storage);
+  return pushed;
 }
 
 }
