@@ -3,6 +3,7 @@ module;
 #include <bit>
 #include <cstddef>
 #include <cstdint>
+#include <limits>
 
 #include <PixelForge/core/macros.hpp>
 
@@ -41,6 +42,17 @@ align(std::uintptr_t ptr, std::size_t alignment) PF_NOEXCEPT {
   PF_REQUIRE(std::has_single_bit(alignment));
 
   return ptr + alignment_padding(pointer_cast<std::uintptr_t>(ptr), alignment);
+}
+
+[[nodiscard]]
+constexpr std::size_t
+align_up_checked(std::size_t value, std::size_t alignment) {
+  PF_REQUIRE(std::has_single_bit(alignment),
+             "align_up_checked: alignment must be a power of two");
+  PF_REQUIRE(value <= std::numeric_limits<std::size_t>::max() - (alignment - 1),
+             "align_up_checked: size overflow");
+
+  return (value + alignment - 1) & ~(alignment - 1);
 }
 
 }

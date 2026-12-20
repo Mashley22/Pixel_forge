@@ -37,6 +37,7 @@ add_library(PixelForge_containers OBJECT)
 add_library(PixelForge_logging OBJECT)
 add_library(PixelForge_mem OBJECT)
 add_library(PixelForge_log_backends OBJECT)
+add_library(PixelForge_alloc OBJECT)
 
 include(options/build.cmake)
 include(options/log.cmake)
