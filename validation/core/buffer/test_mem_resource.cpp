@@ -34,7 +34,7 @@ struct OwningDummy {
   deallocate(Buffer) {}
 
   bool
-  was_allocated_from(const Buffer&) const {
+  is_known_to(const Buffer&) const {
     return true;
   }
 };
@@ -161,31 +161,31 @@ PF_TEST_CASE("std memory resource adapters compare their underlying resources",
 
 PF_TEST_CASE("resources report buffer ownership when supported",
              "[core][mem][resource]") {
-  STATIC_REQUIRE_FALSE(WasAllocatedFrom_c<Dummy>);
+  STATIC_REQUIRE_FALSE(IsKnownTo_c<Dummy>);
   STATIC_REQUIRE_FALSE(is_owning_resource_v<Dummy>);
 
   RecordingResource resource;
   std_memory_resource_adapter<RecordingResource> adapter{&resource};
-  STATIC_REQUIRE_FALSE(WasAllocatedFrom_c<decltype(adapter)>);
+  STATIC_REQUIRE_FALSE(IsKnownTo_c<decltype(adapter)>);
 
   Dummy dummy{};
   const Buffer buffer{};
-  REQUIRE_FALSE(was_allocated_from(dummy, buffer));
-  REQUIRE_FALSE(was_allocated_from(dummy, buffer));
+  REQUIRE_FALSE(is_known_to(dummy, buffer));
+  REQUIRE_FALSE(is_known_to(dummy, buffer));
 }
 
 PF_TEST_CASE("owning resources report buffer ownership", "[core][mem][resource]") {
-  STATIC_REQUIRE(WasAllocatedFrom_c<OwningDummy>);
+  STATIC_REQUIRE(IsKnownTo_c<OwningDummy>);
   STATIC_REQUIRE(is_owning_resource_v<OwningDummy>);
 
   OwningDummy owner{};
   const Buffer buffer{};
-  REQUIRE(was_allocated_from(owner, buffer));
-  REQUIRE(was_allocated_from(owner, buffer));
+  REQUIRE(is_known_to(owner, buffer));
+  REQUIRE(is_known_to(owner, buffer));
 
   ResourceRef<OwningDummy> ref{owner};
-  STATIC_REQUIRE(WasAllocatedFrom_c<ResourceRef<OwningDummy>>);
-  REQUIRE(ref.was_allocated_from(buffer));
+  STATIC_REQUIRE(IsKnownTo_c<ResourceRef<OwningDummy>>);
+  REQUIRE(ref.is_known_to(buffer));
 }
 
 }

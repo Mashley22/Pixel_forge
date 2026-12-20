@@ -51,7 +51,7 @@ public:
   }
 
   [[nodiscard]] constexpr bool
-  was_allocated_from(const Buffer& buffer) const PF_NOEXCEPT {
+  is_known_to(const Buffer& buffer) const PF_NOEXCEPT {
     if (buffer.is_null()) return false;
     const std::uintptr_t first = pointer_cast<std::uintptr_t>(m_stack.data());
     const std::uintptr_t last = first + capacity();

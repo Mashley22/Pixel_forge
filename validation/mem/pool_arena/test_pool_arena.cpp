@@ -1150,21 +1150,21 @@ PF_TEST_CASE("pool arenas report buffer ownership", "[mem][poolArena]") {
                                ConcurrentPoolArena>;
   CStorage cstorage;
   ConcurrentPoolArena carena{cstorage.params()};
-  STATIC_REQUIRE(WasAllocatedFrom_c<ConcurrentPoolArena>);
+  STATIC_REQUIRE(IsKnownTo_c<ConcurrentPoolArena>);
   const Buffer cbuf = carena.allocate();
   REQUIRE_FALSE(cbuf.is_null());
-  REQUIRE(carena.was_allocated_from(cbuf));
-  REQUIRE_FALSE(carena.was_allocated_from(Buffer::null()));
+  REQUIRE(carena.is_known_to(cbuf));
+  REQUIRE_FALSE(carena.is_known_to(Buffer::null()));
 
   using SStorage =
       PoolStorage<blockCount * block_size, block_size, blockCount, alignment, PoolArena>;
   SStorage sstorage;
   PoolArena sarena{sstorage.params()};
-  STATIC_REQUIRE(WasAllocatedFrom_c<PoolArena>);
+  STATIC_REQUIRE(IsKnownTo_c<PoolArena>);
   const Buffer sbuf = sarena.allocate();
   REQUIRE_FALSE(sbuf.is_null());
-  REQUIRE(sarena.was_allocated_from(sbuf));
-  REQUIRE_FALSE(sarena.was_allocated_from(Buffer::null()));
+  REQUIRE(sarena.is_known_to(sbuf));
+  REQUIRE_FALSE(sarena.is_known_to(Buffer::null()));
 }
 
 }
