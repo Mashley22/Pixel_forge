@@ -9,25 +9,53 @@
 #include <PixelForgeValidationHelpers/helpers.hpp>
 
 import PixelForge.gpu;
+import PixelForge.core;
+
+using pf::RequireFail;
 
 namespace {
+
+bool
+loader_available() {
+  try {
+    pf::gpu::LoaderGuard guard;
+  } catch (const pf::gpu::VulkanError& e) {
+    if (e.result() == VK_ERROR_INITIALIZATION_FAILED) {
+      return false;
+    }
+    throw;
+  }
+  return true;
+}
 
 std::optional<pf::gpu::Instance>
 make_instance() {
   try {
     return pf::gpu::Instance{"PixelForge_tests"};
   } catch (const pf::gpu::VulkanError& e) {
-    if (e.result() == VK_ERROR_INITIALIZATION_FAILED) {
-      SKIP("no vulkan loader present");
-    }
-    FAIL("unexpected VulkanError result from instance creation");
+    FAIL("unexpected VulkanError result from instance creation: "
+         << static_cast<int>(e.result()));
   }
   return std::nullopt;
 }
 
 } // namespace
 
+#ifdef PIXELFORGE_REQUIRE_THROWS_ON_FAILURE
+
+PF_TEST_CASE("instance requires an initialized loader", "[gpu]") {
+  REQUIRE_FALSE(pf::gpu::is_initialized());
+  REQUIRE_PF_REQUIRE_FAIL(pf::gpu::Instance{"PixelForge_tests"});
+}
+
+#endif
+
 PF_TEST_CASE("instance creation and move", "[gpu]") {
+  if (!loader_available()) {
+    SKIP("no vulkan loader present");
+  }
+  pf::gpu::LoaderGuard guard;
+
   auto instance = make_instance();
   REQUIRE(instance.has_value());
   REQUIRE(instance->handle() != VK_NULL_HANDLE);
@@ -38,6 +66,11 @@ PF_TEST_CASE("instance creation and move", "[gpu]") {
 }
 
 PF_TEST_CASE("physical device enumeration", "[gpu]") {
+  if (!loader_available()) {
+    SKIP("no vulkan loader present");
+  }
+  pf::gpu::LoaderGuard guard;
+
   auto instance = make_instance();
   REQUIRE(instance.has_value());
 
