@@ -4,6 +4,7 @@ module;
 #include <atomic>
 #include <bit>
 #include <cstddef>
+#include <cstdint>
 #include <limits>
 #include <memory>
 #include <utility>
@@ -106,6 +107,14 @@ public:
     return Buffer{.data = m_data, .size = capacity()};
   }
 
+  [[nodiscard]] constexpr bool
+  was_allocated_from(const Buffer& buffer) const PF_NOEXCEPT {
+    if (buffer.is_null() || is_null()) return false;
+    const std::uintptr_t first = pointer_cast<std::uintptr_t>(m_data);
+    const std::uintptr_t last = first + capacity();
+    const std::uintptr_t at = pointer_cast<std::uintptr_t>(buffer.data);
+    return at >= first && at < last;
+  }
 
   [[nodiscard]] constexpr bool
   full(const std::memory_order& order = std::memory_order::acquire) const PF_NOEXCEPT {
@@ -462,6 +471,14 @@ public:
     return block_capacity() * stride();
   }
 
+  [[nodiscard]] constexpr bool
+  was_allocated_from(const Buffer& buffer) const PF_NOEXCEPT {
+    if (buffer.is_null() || is_null()) return false;
+    const std::uintptr_t first = pointer_cast<std::uintptr_t>(m_data);
+    const std::uintptr_t last = first + capacity();
+    const std::uintptr_t at = pointer_cast<std::uintptr_t>(buffer.data);
+    return at >= first && at < last;
+  }
 
   /**
    * @brief Allocates a slot in the pool, returning the pointer to the allocated
