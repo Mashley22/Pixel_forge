@@ -1,0 +1,126 @@
+module;
+
+#include <cstdint>
+#include <span>
+
+#include <PixelForge/core/macros.hpp>
+#include <volk.h>
+
+export module PixelForge.gpu:device;
+
+import PixelForge.core;
+import :loader;
+
+export namespace pf::gpu {
+
+/**
+ *@brief Owning handle to a Vulkan instance
+ *
+ * Creates an instance with no layers or extensions enabled. The owner is
+ * singular and the handle may be moved; destruction releases the instance.
+ * Creation and destruction update process-global volk entry points, so
+ * they must not overlap other GPU activity.
+ */
+class Instance {
+public:
+  /**
+   *@brief Create a Vulkan instance for the named application
+   *
+   *@param app_name application name reported to the driver
+   *@param api_version Vulkan API version to request
+   */
+  explicit Instance(const char* app_name,
+                    std::uint32_t api_version = VK_API_VERSION_1_3) {
+    initialize();
+
+    VkApplicationInfo app_info{};
+    app_info.sType = VK_STRUCTURE_TYPE_APPLICATION_INFO;
+    app_info.pApplicationName = app_name;
+    app_info.pEngineName = "PixelForge";
+    app_info.apiVersion = api_version;
+
+    VkInstanceCreateInfo create_info{};
+    create_info.sType = VK_STRUCTURE_TYPE_INSTANCE_CREATE_INFO;
+    create_info.pApplicationInfo = &app_info;
+
+    throw_on_failure(vkCreateInstance(&create_info, nullptr, &m_instance));
+    volkLoadInstance(m_instance);
+  }
+
+  /**
+   *@brief Release the Vulkan instance on destruction
+   */
+  ~Instance() {
+    if (m_instance != VK_NULL_HANDLE) {
+      vkDestroyInstance(m_instance, nullptr);
+    }
+  }
+
+  /**
+   *@brief Non-copyable: a Vulkan instance has a single owner
+   */
+  Instance(const Instance&) PF_NOEXCEPT = delete;
+
+  /**
+   *@brief Non-copyable: a Vulkan instance has a single owner
+   */
+  Instance&
+  operator=(const Instance&) PF_NOEXCEPT = delete;
+
+  /**
+   *@brief Move-construct from another instance, leaving it empty
+   */
+  Instance(Instance&& other) PF_NOEXCEPT : m_instance(other.m_instance) {
+    other.m_instance = VK_NULL_HANDLE;
+  }
+
+  /**
+   *@brief Move-assign from another instance, releasing any instance already held
+   */
+  Instance&
+  operator=(Instance&& other) PF_NOEXCEPT {
+    if (this != &other) {
+      if (m_instance != VK_NULL_HANDLE) {
+        vkDestroyInstance(m_instance, nullptr);
+      }
+      m_instance = other.m_instance;
+      other.m_instance = VK_NULL_HANDLE;
+    }
+    return *this;
+  }
+
+  /**
+   *@brief Number of physical devices available to this instance
+   */
+  [[nodiscard]] std::uint32_t
+  count_physical_devices() const {
+    std::uint32_t count = 0;
+    throw_on_failure(vkEnumeratePhysicalDevices(m_instance, &count, nullptr));
+    return count;
+  }
+
+  /**
+   *@brief Vulkan two-call enumeration into caller-provided storage: fill the physical
+   * device list
+   */
+  [[nodiscard]] std::uint32_t
+  physical_devices(std::span<VkPhysicalDevice> out) const {
+    PF_REQUIRE(!out.empty());
+    std::uint32_t count = static_cast<std::uint32_t>(out.size());
+    throw_on_failure(vkEnumeratePhysicalDevices(m_instance, &count, out.data()));
+    return count;
+  }
+
+  /**
+   *@brief Raw Vulkan instance handle
+   */
+  [[nodiscard]] VkInstance
+  handle() const PF_NOEXCEPT {
+    return m_instance;
+  }
+
+private:
+  VkInstance m_instance{VK_NULL_HANDLE};
+};
+
+}
