@@ -429,7 +429,7 @@ public:
       m_stride = other.m_stride;
       m_alignment = other.m_alignment;
       m_user_block_size = other.m_user_block_size;
-      m_free_head = other.m_free_head;
+      m_free_head = std::exchange(other.m_free_head, nullptr);
     }
     return *this;
   }

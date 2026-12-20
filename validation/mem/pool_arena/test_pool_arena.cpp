@@ -1121,6 +1121,31 @@ PF_TEST_CASE("single threaded move assignment fills a null arena and rejects a l
   REQUIRE_FALSE(live.full());
 }
 
+PF_TEST_CASE("single threaded move assignment does not leak the source free list",
+             "[mem][poolArena][st]") {
+  using Storage =
+      PoolStorage<blockCount * block_size, block_size, blockCount, alignment, PoolArena>;
+  Storage storage;
+  PoolArena arena{storage.params()};
+
+  PoolArena target;
+  target = std::move(arena);
+
+  REQUIRE(arena.is_null());
+  REQUIRE(arena.full());
+  REQUIRE(arena.allocate().is_null());
+
+  const auto blocks = drainSt(target);
+  REQUIRE(blocks.size() == blockCount);
+  REQUIRE(allDistinct(blocks));
+  REQUIRE(target.full());
+  REQUIRE(target.allocate().is_null());
+
+  for (auto* block : blocks) {
+    target.deallocate(block);
+  }
+}
+
 PF_TEST_CASE("single threaded destruction does not demand a drained pool",
              "[mem][poolArena][st]") {
   // the arena does not own the blocks, so outstanding allocations are the
