@@ -163,8 +163,12 @@ private:
       if constexpr (std::same_as<Node, T>) {
         // the node is the value: end the stale object the vacated head holds
         // and move the value into it, the source stays live as the new spare
+        Node* const next_next = next->next().load(std::memory_order_acquire);
         std::destroy_at(head);
         std::construct_at(head, std::move(*next));
+        // moving a self-linked value may clear its link, restore the queue
+        // chain the live spare still owns
+        next->next().store(next_next, std::memory_order_relaxed);
       } else {
         // the head holds no object, so the value is constructed into it, and
         // the object it is taken from is destroyed, leaving the new head

@@ -722,4 +722,51 @@ PF_TEST_CASE("Logger pool exhaustion recycles queued blocks back through pop",
                            logger.current_block()->first()->data().size()) == record.msg);
 }
 
+PF_TEST_CASE("Collector drains registered logger queues into its own queue",
+             "[log][backends][fast]") {
+  Collector collector{collector_storage_alloc, collector_storage_dealloc};
+
+  constexpr std::size_t block_count = 8;
+  alignas(Payload) std::array<std::byte, block_count * block_size> storage_a{};
+  alignas(Payload) std::array<std::byte, block_count * block_size> storage_b{};
+
+  {
+    Logger first({.storage = Buffer{.data = storage_a.data(), .size = storage_a.size()},
+                  .block_count = block_count});
+    Logger second({.storage = Buffer{.data = storage_b.data(), .size = storage_b.size()},
+                   .block_count = block_count});
+
+    pf::log::Record record{};
+    const std::string message(2 * block_size, 'k');
+    record.msg = message;
+    first.log(record);
+    second.log(record);
+    REQUIRE(!first.queue().empty());
+    REQUIRE(!second.queue().empty());
+
+    REQUIRE(Collector::try_collect_one(first));
+    REQUIRE(Collector::try_collect_one(second));
+    REQUIRE(!first.queue().empty());
+    REQUIRE(!second.queue().empty());
+    REQUIRE(Collector::try_collect_all() == 2);
+    REQUIRE(first.queue().empty());
+    REQUIRE(second.queue().empty());
+    REQUIRE_FALSE(Collector::try_collect_one(first));
+    REQUIRE(Collector::try_collect_all() == 0);
+
+    first.log(record);
+    second.log(record);
+    REQUIRE(first.records_dropped() == 0);
+    REQUIRE(second.records_dropped() == 0);
+    REQUIRE(!first.queue().empty());
+    REQUIRE(!second.queue().empty());
+    const std::size_t moved = Collector::try_collect_all();
+    REQUIRE(moved >= 2);
+    REQUIRE(first.queue().empty());
+    REQUIRE(second.queue().empty());
+  }
+
+  REQUIRE(Collector::try_collect_all() == 0);
+}
+
 }
