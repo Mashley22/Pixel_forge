@@ -7,6 +7,10 @@ export module PixelForge.gpu:loader;
 
 import PixelForge.core;
 
+namespace pf::gpu {
+inline bool g_loader_loaded = false;
+}
+
 export namespace pf::gpu {
 
 /**
@@ -35,8 +39,10 @@ throw_on_failure(VkResult result);
 /**
  *@brief Load the Vulkan entry points
  *
- * Throws VulkanError with VK_ERROR_INITIALIZATION_FAILED when no Vulkan
- * loader is present. Call once before any other pf::gpu operation.
+ * Idempotent: the first call loads the Vulkan loader via volk and later
+ * calls are no-ops. Throws VulkanError with VK_ERROR_INITIALIZATION_FAILED
+ * when no Vulkan loader is present. Not synchronized: the GPU layer is
+ * initialized from a single thread.
  */
 void
 initialize();
@@ -50,7 +56,10 @@ throw_on_failure(VkResult result) {
 
 void
 initialize() {
-  throw_on_failure(volkInitialize());
+  if (!g_loader_loaded) {
+    throw_on_failure(volkInitialize());
+    g_loader_loaded = true;
+  }
 }
 
 } // namespace pf::gpu
