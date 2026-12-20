@@ -49,14 +49,6 @@ strcpyEmbeddedNullConstexpr() {
 }
 static_assert(strcpyEmbeddedNullConstexpr());
 
-constexpr bool
-strcpyEmptyDestConstexpr() {
-  char storage[1] = {'X'};
-  const std::size_t result = strcpy(std::span<char>{storage, 0}, std::string_view{"hi"});
-  return result == 0 && storage[0] == 'X';
-}
-static_assert(strcpyEmptyDestConstexpr());
-
 PF_TEST_CASE("Basic functionality", "[core][utils][strcpy]") {
   SECTION("Copy simple string") {
     std::string_view src = "hello";
@@ -155,19 +147,16 @@ PF_TEST_CASE("Empty source", "[core][utils][strcpy]") {
 }
 
 PF_TEST_CASE("Empty destination", "[core][utils][strcpy]") {
-  SECTION("Non-empty source into empty buffer writes nothing") {
+  SECTION("Non-empty source into empty buffer fails the requirement") {
     char storage[1] = {'X'};
 
-    auto result = strcpy(std::span<char>{storage, 0}, std::string_view{"hello"});
-
-    REQUIRE(result == 0);
+    REQUIRE_PF_REQUIRE_FAIL(
+        strcpy(std::span<char>{storage, 0}, std::string_view{"hello"}));
     REQUIRE(storage[0] == 'X');
   }
 
-  SECTION("Default-constructed empty span") {
-    auto result = strcpy(std::span<char>{}, std::string_view{"hello"});
-
-    REQUIRE(result == 0);
+  SECTION("Default-constructed empty span fails the requirement") {
+    REQUIRE_PF_REQUIRE_FAIL(strcpy(std::span<char>{}, std::string_view{"hello"}));
   }
 }
 
