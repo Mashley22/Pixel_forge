@@ -53,6 +53,29 @@ public:
  *       failure, or CollectorError under non-terminating policies) and
  *       never reaches the arena.
  */
+struct CollectorQueueResource {
+  mem::ConcurrentPoolArena pool{};
+
+  [[nodiscard]] bool
+  is_null() const PF_NOEXCEPT {
+    return pool.is_null();
+  }
+
+  [[nodiscard]] Buffer
+  allocate(std::size_t size,
+           std::size_t alignment = alignof(std::max_align_t)) PF_NOEXCEPT {
+    return pool.allocate(size, alignment);
+  }
+
+  void
+  deallocate(const Buffer& buffer) PF_NOEXCEPT;
+
+  [[nodiscard]] bool
+  is_known_to(const Buffer& buffer) const PF_NOEXCEPT {
+    return pool.is_known_to(buffer);
+  }
+};
+
 export class Collector {
 
 public:
@@ -104,7 +127,7 @@ public:
         .alignment = alignof(Payload)};
 
     try {
-      m_queue.resource() = mem::ConcurrentPoolArena(params);
+      m_queue.resource().pool = mem::ConcurrentPoolArena(params);
     } catch (...) {
       deallocate(Buffer{.data = g_buf, .size = storage_size});
       g_buf = nullptr;
@@ -123,7 +146,7 @@ public:
 
     {
       [[maybe_unused]] const mem::ConcurrentPoolArena released =
-          std::move(m_queue.resource());
+          std::move(m_queue.resource().pool);
     }
     const dealloc_func deallocator = std::exchange(g_deallocator, nullptr);
     std::byte* buf = std::exchange(g_buf, nullptr);
@@ -134,13 +157,19 @@ public:
 
   [[nodiscard]] static Buffer
   allocate() PF_NOEXCEPT {
-    return m_queue.resource().allocate();
+    return m_queue.resource().pool.allocate();
   }
 
   static void
   deallocate(const Buffer& buf) PF_NOEXCEPT {
     m_queue.resource().deallocate(buf);
   }
+
+  static bool
+  is_known_block(const Buffer& buffer) PF_NOEXCEPT;
+
+  static void
+  route_deallocate(const Buffer& buffer) PF_NOEXCEPT;
 
   template <typename Source>
   static auto&
@@ -196,7 +225,8 @@ public:
   static std::size_t
   try_transfer(Source& source) PF_NOEXCEPT {
     std::size_t count = 0;
-    while (try_collect_one(source)) ++count;
+    while (try_collect_one(source))
+      ++count;
     return count;
   }
 
@@ -221,7 +251,26 @@ public:
 private:
   inline static std::byte* g_buf{nullptr};
   inline static dealloc_func g_deallocator{nullptr};
-  inline static containers::LLQueue<Block, mem::ConcurrentPoolArena> m_queue{};
+  inline static containers::LLQueue<Block, CollectorQueueResource> m_queue{};
 };
+
+bool
+Collector::is_known_block(const Buffer& buffer) PF_NOEXCEPT {
+  PF_REQUIRE(!m_queue.resource().is_null(), "Collector: no active collector");
+  return m_queue.resource().is_known_to(buffer);
+}
+
+void
+Collector::route_deallocate(const Buffer& buffer) PF_NOEXCEPT {
+  PF_REQUIRE(!m_queue.resource().is_null(), "Collector: no active collector");
+  PF_REQUIRE(m_queue.resource().is_known_to(buffer),
+             "Collector: buffer was not allocated from the collector pool");
+  m_queue.resource().pool.deallocate(buffer);
+}
+
+void
+CollectorQueueResource::deallocate(const Buffer& buffer) PF_NOEXCEPT {
+  Collector::route_deallocate(buffer);
+}
 
 }
