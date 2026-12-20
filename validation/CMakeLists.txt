@@ -24,3 +24,7 @@ add_subdirectory(log)
 add_subdirectory(mem)
 add_subdirectory(log_backends)
 add_subdirectory(alloc)
+
+if(PIXELFORGE_GPU_TEST)
+  add_subdirectory(gpu)
+endif()
