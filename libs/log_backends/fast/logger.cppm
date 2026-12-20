@@ -163,14 +163,14 @@ public:
 
   Logger(const CreateParams& params)
     : m_queue(Allocator(params.storage, params.block_count)) {
-    Collector::register_source(*this);
+    Collector::register_logger(this);
   }
 
   // no flush: the current block's records are dropped, the queue is drained
   // by the queue destructor
   // NOLINTNEXTLINE(bugprone-exception-escape)
   ~Logger() PF_NOEXCEPT {
-    Collector::unregister_source(this);
+    Collector::unregister_logger(this);
     if (m_current != nullptr) {
       std::destroy_at(m_current);
       m_queue.resource().deallocate(
@@ -291,5 +291,12 @@ private:
 };
 
 static_assert(Backend_c<Logger>, "Logger must satisfy Backend_c");
+
+bool
+Collector::try_collect_one(Logger& logger) PF_NOEXCEPT {
+  auto popped = logger.queue().try_pop();
+  if (!popped) return false;
+  return m_queue.try_push(std::move(*popped));
+}
 
 }

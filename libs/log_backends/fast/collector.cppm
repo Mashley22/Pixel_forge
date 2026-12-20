@@ -20,6 +20,8 @@ import :types;
 
 namespace pf::log::fast_backend {
 
+export class Logger;
+
 /**
  * @brief Error thrown by Collector on allocation failure
  */
@@ -145,8 +147,8 @@ public:
   ~Collector() PF_NOEXCEPT {
     m_queue.clear();
     {
-      const std::lock_guard<std::mutex> lock(m_sources_mutex);
-      m_sources.clear();
+      const std::lock_guard<std::mutex> lock(m_loggers_mutex);
+      m_loggers.clear();
     }
     if (g_buf == nullptr) return;
 
@@ -177,125 +179,37 @@ public:
   static void
   route_deallocate(const Buffer& buffer) PF_NOEXCEPT;
 
-  template <typename Source>
   static void
-  register_source(Source& source) PF_NOEXCEPT {
-    register_source_(
-        &source, +[](void* ptr) PF_NOEXCEPT -> std::size_t {
-          return try_transfer(*static_cast<Source*>(ptr));
-        });
-  }
+  register_logger(Logger* logger) PF_NOEXCEPT;
 
   static void
-  unregister_source(const void* source) PF_NOEXCEPT;
+  unregister_logger(Logger* logger) PF_NOEXCEPT;
 
   /**
-   * @brief Transfers every available block from all registered sources into
-   *        the collector queue
+   * @brief Pops a single block from @p logger's queue and pushes it into the
+   *        collector queue
+   *
+   * @returns true when a block was transferred, false when the logger queue was
+   *          empty or the collector queue could not accept it
+   */
+  static bool
+  try_collect_one(Logger& logger) PF_NOEXCEPT;
+
+  /**
+   * @brief Transfers every available block from all registered loggers into the
+   *        collector queue
    *
    * @returns the number of blocks transferred
    */
   static std::size_t
   try_collect_all() PF_NOEXCEPT;
 
-  static void
-  collect_all() PF_NOEXCEPT {
-    static_cast<void>(try_collect_all());
-  }
-
-  template <typename Source>
-  static auto&
-  queue_of_(Source& source) PF_NOEXCEPT {
-    if constexpr (requires { source.queue(); }) {
-      return source.queue();
-    } else {
-      return source;
-    }
-  }
-
-  /**
-   * @brief Pops a single block from @p source's logger queue and pushes it
-   *        into the collector queue
-   *
-   * @returns true when a block was transferred, false when the source was empty
-   *          or the collector queue could not accept it
-   */
-  template <typename Source>
-  static bool
-  try_collect_one(Source& source) PF_NOEXCEPT {
-    auto& q = queue_of_(source);
-    auto popped = q.try_pop();
-    if (!popped) return false;
-    return m_queue.try_push(std::move(*popped));
-  }
-
-  template <typename Source>
-  static void
-  collect(Source& source) {
-    PF_REQUIRE(try_collect_one(source),
-               "Collector: collect failed (source empty or collector full)");
-  }
-
-  template <typename Source>
-  static bool
-  try_pop_from(Source& source) PF_NOEXCEPT {
-    return try_collect_one(source);
-  }
-
-  template <typename Source>
-  static void
-  pop_from(Source& source) {
-    collect(source);
-  }
-
-  /**
-   * @brief Transfers every available block from @p source into the collector
-   *
-   * @returns the number of blocks transferred
-   */
-  template <typename Source>
-  static std::size_t
-  try_transfer(Source& source) PF_NOEXCEPT {
-    std::size_t count = 0;
-    while (try_collect_one(source))
-      ++count;
-    return count;
-  }
-
-  template <typename Source>
-  static void
-  transfer(Source& source) PF_NOEXCEPT {
-    static_cast<void>(try_transfer(source));
-  }
-
-  template <typename Source>
-  static void
-  drain(Source& source) PF_NOEXCEPT {
-    transfer(source);
-  }
-
-  template <typename Source>
-  static void
-  drain_all(Source& source) PF_NOEXCEPT {
-    drain(source);
-  }
-
 private:
-  using source_collect_func = std::size_t (*)(void*) PF_NOEXCEPT;
-
-  struct SourceEntry {
-    void* source;
-    source_collect_func collect;
-  };
-
-  static void
-  register_source_(void* source, source_collect_func collect) PF_NOEXCEPT;
-
   inline static std::byte* g_buf{nullptr};
   inline static dealloc_func g_deallocator{nullptr};
   inline static containers::LLQueue<Block, CollectorQueueResource> m_queue{};
-  inline static std::mutex m_sources_mutex{};
-  inline static std::vector<SourceEntry> m_sources{};
+  inline static std::mutex m_loggers_mutex{};
+  inline static std::vector<Logger*> m_loggers{};
 };
 
 bool
@@ -318,18 +232,19 @@ CollectorQueueResource::deallocate(const Buffer& buffer) PF_NOEXCEPT {
 }
 
 void
-Collector::register_source_(void* source, source_collect_func collect) PF_NOEXCEPT {
-  const std::lock_guard<std::mutex> lock(m_sources_mutex);
-  m_sources.push_back(SourceEntry{.source = source, .collect = collect});
+Collector::register_logger(Logger* logger) PF_NOEXCEPT {
+  PF_REQUIRE(logger != nullptr, "Collector: cannot register a null logger");
+  const std::lock_guard<std::mutex> lock(m_loggers_mutex);
+  m_loggers.push_back(logger);
 }
 
 void
-Collector::unregister_source(const void* source) PF_NOEXCEPT {
-  const std::lock_guard<std::mutex> lock(m_sources_mutex);
-  for (std::size_t i = 0; i < m_sources.size(); ++i) {
-    if (m_sources[i].source == source) {
-      m_sources[i] = m_sources.back();
-      m_sources.pop_back();
+Collector::unregister_logger(Logger* logger) PF_NOEXCEPT {
+  const std::lock_guard<std::mutex> lock(m_loggers_mutex);
+  for (std::size_t i = 0; i < m_loggers.size(); ++i) {
+    if (m_loggers[i] == logger) {
+      m_loggers[i] = m_loggers.back();
+      m_loggers.pop_back();
       return;
     }
   }
@@ -337,10 +252,11 @@ Collector::unregister_source(const void* source) PF_NOEXCEPT {
 
 std::size_t
 Collector::try_collect_all() PF_NOEXCEPT {
-  const std::lock_guard<std::mutex> lock(m_sources_mutex);
+  const std::lock_guard<std::mutex> lock(m_loggers_mutex);
   std::size_t count = 0;
-  for (const SourceEntry& entry : m_sources) {
-    count += entry.collect(entry.source);
+  for (Logger* logger : m_loggers) {
+    while (try_collect_one(*logger))
+      ++count;
   }
   return count;
 }

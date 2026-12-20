@@ -43,6 +43,35 @@ struct NonDefaultValue {
   constexpr NonDefaultValue(NonDefaultValue&&) noexcept = default;
 };
 
+struct SelfLinkedValue {
+  std::atomic<SelfLinkedValue*> link{nullptr};
+  std::uint32_t value{0};
+
+  SelfLinkedValue() noexcept = default;
+  explicit SelfLinkedValue(std::uint32_t init) noexcept : value(init) {}
+  SelfLinkedValue(const SelfLinkedValue&) = delete;
+  SelfLinkedValue&
+  operator=(const SelfLinkedValue&) = delete;
+  SelfLinkedValue(SelfLinkedValue&& other) noexcept : value(other.value) {
+    other.link.store(nullptr, std::memory_order_relaxed);
+  }
+  SelfLinkedValue&
+  operator=(SelfLinkedValue&& other) noexcept {
+    value = other.value;
+    other.link.store(nullptr, std::memory_order_relaxed);
+    return *this;
+  }
+
+  std::atomic<SelfLinkedValue*>&
+  next() noexcept {
+    return link;
+  }
+  const std::atomic<SelfLinkedValue*>&
+  next() const noexcept {
+    return link;
+  }
+};
+
 template <typename T>
 class NodeStorage {
 public:
@@ -204,6 +233,39 @@ PF_TEST_CASE("FIFO order and pop semantics", "[containers][SPSCLLQueue]") {
 
   REQUIRE(queue.empty());
   REQUIRE(queue.pop() == nullptr);
+  REQUIRE(queue.pop_spare() != nullptr);
+  REQUIRE(queue.is_null());
+}
+
+PF_TEST_CASE("self-linked values keep the queue chain across pops",
+             "[containers][SPSCLLQueue]") {
+  using Queue = SPSCLLQueue<SelfLinkedValue>;
+  static_assert(pf::adapters::AtomicForwardIterable_c<SelfLinkedValue>);
+  static_assert(std::is_same_v<Queue::storage_type, SelfLinkedValue>);
+
+  std::array<NodeStorage<SelfLinkedValue>, 4> storage;
+  Queue queue(storage[0].objStore());
+  queue.emplace(storage[1].objStore(), 10);
+  queue.emplace(storage[2].objStore(), 20);
+  queue.emplace(storage[3].objStore(), 30);
+
+  auto* first = queue.pop();
+  REQUIRE(first == storage[0].data());
+  REQUIRE(first->value == 10);
+  std::destroy_at(first);
+  REQUIRE_FALSE(queue.empty());
+
+  auto* second = queue.pop();
+  REQUIRE(second == storage[1].data());
+  REQUIRE(second->value == 20);
+  std::destroy_at(second);
+  REQUIRE_FALSE(queue.empty());
+
+  auto* third = queue.pop();
+  REQUIRE(third == storage[2].data());
+  REQUIRE(third->value == 30);
+  std::destroy_at(third);
+  REQUIRE(queue.empty());
   REQUIRE(queue.pop_spare() != nullptr);
   REQUIRE(queue.is_null());
 }
