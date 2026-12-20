@@ -161,7 +161,7 @@ public:
   PF_DELETE_COPY_CONSTRUCTOR(Logger);
   PF_DELETE_MOVE_CONSTRUCTOR(Logger);
 
-  Logger(const CreateParams& params)
+  explicit Logger(const CreateParams& params)
     : m_queue(Allocator(params.storage, params.block_count)) {
     Collector::register_logger(this);
   }
@@ -285,8 +285,8 @@ private:
     ++m_records_dropped;
   }
 
-  Block* m_current{nullptr};
   containers::SPSCLLQueue<Block, Allocator> m_queue;
+  Block* m_current{nullptr};
   std::size_t m_records_dropped{0};
 };
 
