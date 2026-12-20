@@ -135,6 +135,11 @@ PF_TEST_CASE("Reservation commit and access", "[alloc][reservation]") {
     Reservation reservation(page_size, alignment);
     CHECK(reservation.alignment() == alignment);
     CHECK(reinterpret_cast<std::uintptr_t>(reservation.data()) % alignment == 0);
+    pf::Buffer buffer = reservation.commit();
+    buffer.data[0] = std::byte{77};
+    CHECK(reservation.buffer().data[0] == std::byte{77});
+    reservation.decommit();
+    CHECK(reservation.commit().data[0] == std::byte{0});
   }
 
   SECTION("release is idempotent") {

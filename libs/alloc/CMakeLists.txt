@@ -13,6 +13,7 @@ if(PIXELFORGE_TEST)
 endif()
 
 target_cxx_modules_public(PixelForge_alloc
+  modules/exception.cppm
   modules/virtual_memory.cppm
   alloc.cppm
 )

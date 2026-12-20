@@ -1,5 +1,6 @@
 #include <cstddef>
 #include <cstdint>
+#include <string_view>
 #include <type_traits>
 #include <utility>
 
@@ -20,6 +21,9 @@ PF_TEST_CASE("Alloc commit API surface", "[alloc][api]") {
       ProtectionFlags(Protection::read) | ProtectionFlags(Protection::write);
   constexpr ProtectionFlags read_execute =
       ProtectionFlags(Protection::read) | ProtectionFlags(Protection::execute);
+  const pf::alloc::SystemError system_error(42, "system failure");
+  CHECK(system_error.error_code() == 42);
+  CHECK(std::string_view(system_error.what()) == "system failure");
 
   STATIC_REQUIRE(std::is_default_constructible_v<Reservation>);
   STATIC_REQUIRE(std::is_constructible_v<Reservation, std::size_t>);
@@ -65,4 +69,5 @@ PF_TEST_CASE("Alloc commit API surface", "[alloc][api]") {
                   ProtectionFlags(Protection::execute)) ==
                  ProtectionFlags(Protection::execute));
   STATIC_REQUIRE(Flag<Protection>(Protection::none).val() == std::uint8_t{0});
+  STATIC_REQUIRE(std::is_base_of_v<pf::Exception, pf::alloc::SystemError>);
 }

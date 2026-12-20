@@ -7,7 +7,6 @@ module;
 #include <cstdint>
 #include <limits>
 #include <new>
-#include <system_error>
 #include <utility>
 
 #if defined(_WIN32)
@@ -24,7 +23,9 @@ module;
 
 export module PixelForge.alloc:virtual_memory;
 
+import :exception;
 import PixelForge.core;
+import PixelForge.mem;
 
 export namespace pf::alloc {
 
@@ -168,11 +169,12 @@ private:
   void
   validate_subrange_(size_type offset, size_type size) const;
 
-  std::byte* m_data{nullptr};
-  std::byte* m_mapping_base{nullptr};
-  size_type m_mapping_size{0};
-  size_type m_size{0};
-  size_type m_span_size{0};
+  [[nodiscard]] size_type
+  span_size_() const;
+
+  Buffer m_mapping{};
+  Buffer m_buffer{};
+  size_type m_page_size{0};
   size_type m_alignment{0};
 };
 
@@ -188,13 +190,9 @@ using pf::alloc::Protection;
 using pf::alloc::ProtectionFlags;
 using pf::alloc::size_type;
 
-[[noreturn]] void
+[[noreturn]] static void
 throw_os_error(int error, const char* what) {
-#if defined(_WIN32)
-  throw std::system_error(error, std::system_category(), what);
-#else
-  throw std::system_error(error, std::generic_category(), what);
-#endif
+  throw pf::alloc::SystemError(error, what);
 }
 
 [[nodiscard]] constexpr std::uint8_t
@@ -202,23 +200,8 @@ protection_bits(ProtectionFlags flags) PF_NOEXCEPT {
   return static_cast<std::uint8_t>(flags.val());
 }
 
-[[nodiscard]] constexpr size_type
-round_up_checked(size_type value, size_type alignment) {
-  PF_REQUIRE(std::has_single_bit(alignment),
-             "Reservation: alignment must be a power of two");
-  PF_REQUIRE(value <= std::numeric_limits<size_type>::max() - (alignment - 1),
-             "Reservation: size overflow");
-  return (value + alignment - 1) & ~(alignment - 1);
-}
-
-[[nodiscard]] constexpr std::uintptr_t
-align_up_uintptr(std::uintptr_t value, size_type alignment) PF_NOEXCEPT {
-  return (value + static_cast<std::uintptr_t>(alignment - 1)) &
-         ~static_cast<std::uintptr_t>(alignment - 1);
-}
-
 #if defined(_WIN32)
-[[nodiscard]] DWORD
+[[nodiscard]] static DWORD
 to_native_protection(ProtectionFlags flags) PF_NOEXCEPT {
   const auto bits = protection_bits(flags);
   const bool read = (bits & static_cast<std::uint8_t>(Protection::read)) != 0;
@@ -244,7 +227,7 @@ to_native_protection(ProtectionFlags flags) PF_NOEXCEPT {
   return PAGE_NOACCESS;
 }
 #else
-[[nodiscard]] int
+[[nodiscard]] static int
 to_native_protection(ProtectionFlags flags) PF_NOEXCEPT {
   const auto bits = protection_bits(flags);
   int protection = PROT_NONE;
@@ -261,7 +244,7 @@ to_native_protection(ProtectionFlags flags) PF_NOEXCEPT {
 }
 #endif
 
-void
+static void
 set_protection(void* addr, size_type size, ProtectionFlags flags) {
 #if defined(_WIN32)
   DWORD old_protection{};
@@ -276,7 +259,7 @@ set_protection(void* addr, size_type size, ProtectionFlags flags) {
 #endif
 }
 
-void
+static void
 touch_range_writable(void* addr, size_type size) {
   const size_type page_size = pf::alloc::native_page_size();
   volatile std::byte* bytes = static_cast<volatile std::byte*>(addr);
@@ -286,7 +269,7 @@ touch_range_writable(void* addr, size_type size) {
   }
 }
 
-void
+static void
 apply_commit(void* addr, size_type size, ProtectionFlags flags, bool lazy) {
 #if defined(_WIN32)
   const size_type page_size = pf::alloc::native_page_size();
@@ -333,7 +316,7 @@ apply_commit(void* addr, size_type size, ProtectionFlags flags, bool lazy) {
 #endif
 }
 
-void
+static void
 discard_range(void* addr, size_type size) {
 #if defined(_WIN32)
   if (::VirtualFree(addr, size, MEM_DECOMMIT) == 0) {
@@ -354,7 +337,7 @@ discard_range(void* addr, size_type size) {
 #endif
 }
 
-void
+static void
 decommit_range(void* addr, size_type size) {
   discard_range(addr, size);
 #if !defined(_WIN32)
@@ -392,7 +375,7 @@ Reservation::Reservation(size_type size, size_type alignment) {
              "Reservation: alignment must be a power of two");
 
   const size_type effective_alignment = std::max(alignment, page_size);
-  const size_type span_size = detail::round_up_checked(size, page_size);
+  const size_type span_size = pf::mem::align_up_checked(size, page_size);
   const size_type alignment_extra =
       effective_alignment > page_size ? effective_alignment : 0;
   PF_REQUIRE(span_size <= std::numeric_limits<size_type>::max() - alignment_extra,
@@ -414,7 +397,7 @@ Reservation::Reservation(size_type size, size_type alignment) {
 #endif
 
   const auto raw = reinterpret_cast<std::uintptr_t>(mapping);
-  const auto aligned = detail::align_up_uintptr(raw, effective_alignment);
+  const auto aligned = pf::mem::align(raw, effective_alignment);
   if (aligned < raw || aligned - raw > mapping_size - span_size) {
 #if defined(_WIN32)
     (void) ::VirtualFree(mapping, 0, MEM_RELEASE);
@@ -424,31 +407,25 @@ Reservation::Reservation(size_type size, size_type alignment) {
     detail::throw_os_error(ENOMEM, "Reservation: address alignment overflow");
   }
 
-  m_data = reinterpret_cast<std::byte*>(aligned);
-  m_mapping_base = static_cast<std::byte*>(mapping);
-  m_mapping_size = mapping_size;
-  m_size = size;
-  m_span_size = span_size;
+  m_mapping = Buffer::from(static_cast<std::byte*>(mapping), mapping_size);
+  m_buffer = Buffer::from(reinterpret_cast<std::byte*>(aligned), size);
+  m_page_size = page_size;
   m_alignment = effective_alignment;
 }
 
 Reservation::Reservation(Reservation&& other) PF_NOEXCEPT
-  : m_data(std::exchange(other.m_data, nullptr)),
-    m_mapping_base(std::exchange(other.m_mapping_base, nullptr)),
-    m_mapping_size(std::exchange(other.m_mapping_size, 0)),
-    m_size(std::exchange(other.m_size, 0)),
-    m_span_size(std::exchange(other.m_span_size, 0)),
+  : m_mapping(std::exchange(other.m_mapping, Buffer::null())),
+    m_buffer(std::exchange(other.m_buffer, Buffer::null())),
+    m_page_size(std::exchange(other.m_page_size, 0)),
     m_alignment(std::exchange(other.m_alignment, 0)) {}
 
 Reservation&
 Reservation::operator=(Reservation&& other) PF_NOEXCEPT {
   if (this != &other) {
     release();
-    m_data = std::exchange(other.m_data, nullptr);
-    m_mapping_base = std::exchange(other.m_mapping_base, nullptr);
-    m_mapping_size = std::exchange(other.m_mapping_size, 0);
-    m_size = std::exchange(other.m_size, 0);
-    m_span_size = std::exchange(other.m_span_size, 0);
+    m_mapping = std::exchange(other.m_mapping, Buffer::null());
+    m_buffer = std::exchange(other.m_buffer, Buffer::null());
+    m_page_size = std::exchange(other.m_page_size, 0);
     m_alignment = std::exchange(other.m_alignment, 0);
   }
   return *this;
@@ -458,12 +435,12 @@ Reservation::~Reservation() PF_NOEXCEPT { release(); }
 
 bool
 Reservation::is_null() const PF_NOEXCEPT {
-  return m_data == nullptr;
+  return m_buffer.is_null();
 }
 
 size_type
 Reservation::size() const PF_NOEXCEPT {
-  return m_size;
+  return m_buffer.size;
 }
 
 size_type
@@ -473,46 +450,50 @@ Reservation::alignment() const PF_NOEXCEPT {
 
 std::byte*
 Reservation::data() PF_NOEXCEPT {
-  return m_data;
+  return m_buffer.data;
 }
 
 const std::byte*
 Reservation::data() const PF_NOEXCEPT {
-  return m_data;
+  return m_buffer.data;
 }
 
 Buffer
 Reservation::buffer() PF_NOEXCEPT {
-  return Buffer{.data = m_data, .size = m_size};
+  return m_buffer;
 }
 
 BufferView
 Reservation::buffer() const PF_NOEXCEPT {
-  return BufferView{.data = m_data, .size = m_size};
+  return BufferView{.data = m_buffer.data, .size = m_buffer.size};
+}
+
+size_type
+Reservation::span_size_() const {
+  return pf::mem::align_up_checked(m_buffer.size, m_page_size);
 }
 
 void
 Reservation::validate_subrange_(size_type offset, size_type size) const {
   PF_REQUIRE(!is_null(), "Reservation: operation on a null reservation");
   PF_REQUIRE(size != 0, "Reservation: size must be non-zero");
-  const size_type page_size = native_page_size();
-  PF_REQUIRE(offset % page_size == 0 && size % page_size == 0,
+  PF_REQUIRE(offset % m_page_size == 0 && size % m_page_size == 0,
              "Reservation: offset and size must be page aligned");
-  PF_REQUIRE(offset <= m_size && size <= m_size - offset,
+  PF_REQUIRE(offset <= m_buffer.size && size <= m_buffer.size - offset,
              "Reservation: subrange exceeds reservation");
 }
 
 Buffer
 Reservation::commit(ProtectionFlags protection) {
   PF_REQUIRE(!is_null(), "Reservation: commit on a null reservation");
-  detail::apply_commit(m_data, m_span_size, protection, false);
-  return Buffer{.data = m_data, .size = m_size};
+  detail::apply_commit(m_buffer.data, span_size_(), protection, false);
+  return m_buffer;
 }
 
 Buffer
 Reservation::commit(size_type offset, size_type size, ProtectionFlags protection) {
   validate_subrange_(offset, size);
-  std::byte* const target = m_data + offset;
+  std::byte* const target = m_buffer.data + offset;
   detail::apply_commit(target, size, protection, false);
   return Buffer{.data = target, .size = size};
 }
@@ -520,14 +501,14 @@ Reservation::commit(size_type offset, size_type size, ProtectionFlags protection
 Buffer
 Reservation::commit_lazy(ProtectionFlags protection) {
   PF_REQUIRE(!is_null(), "Reservation: commit_lazy on a null reservation");
-  detail::apply_commit(m_data, m_span_size, protection, true);
-  return Buffer{.data = m_data, .size = m_size};
+  detail::apply_commit(m_buffer.data, span_size_(), protection, true);
+  return m_buffer;
 }
 
 Buffer
 Reservation::commit_lazy(size_type offset, size_type size, ProtectionFlags protection) {
   validate_subrange_(offset, size);
-  std::byte* const target = m_data + offset;
+  std::byte* const target = m_buffer.data + offset;
   detail::apply_commit(target, size, protection, true);
   return Buffer{.data = target, .size = size};
 }
@@ -535,41 +516,39 @@ Reservation::commit_lazy(size_type offset, size_type size, ProtectionFlags prote
 void
 Reservation::protect(ProtectionFlags protection) {
   PF_REQUIRE(!is_null(), "Reservation: protect on a null reservation");
-  detail::set_protection(m_data, m_span_size, protection);
+  detail::set_protection(m_buffer.data, span_size_(), protection);
 }
 
 void
 Reservation::protect(size_type offset, size_type size, ProtectionFlags protection) {
   validate_subrange_(offset, size);
-  detail::set_protection(m_data + offset, size, protection);
+  detail::set_protection(m_buffer.data + offset, size, protection);
 }
 
 void
 Reservation::decommit() {
   PF_REQUIRE(!is_null(), "Reservation: decommit on a null reservation");
-  detail::decommit_range(m_data, m_span_size);
+  detail::decommit_range(m_buffer.data, span_size_());
 }
 
 void
 Reservation::decommit(size_type offset, size_type size) {
   validate_subrange_(offset, size);
-  detail::decommit_range(m_data + offset, size);
+  detail::decommit_range(m_buffer.data + offset, size);
 }
 
 void
 Reservation::release() PF_NOEXCEPT {
-  if (m_mapping_base != nullptr) {
+  if (!m_mapping.is_null()) {
 #if defined(_WIN32)
-    (void) ::VirtualFree(m_mapping_base, 0, MEM_RELEASE);
+    (void) ::VirtualFree(m_mapping.data, 0, MEM_RELEASE);
 #else
-    (void) ::munmap(m_mapping_base, m_mapping_size);
+    (void) ::munmap(m_mapping.data, m_mapping.size);
 #endif
   }
-  m_data = nullptr;
-  m_mapping_base = nullptr;
-  m_mapping_size = 0;
-  m_size = 0;
-  m_span_size = 0;
+  m_mapping = Buffer::null();
+  m_buffer = Buffer::null();
+  m_page_size = 0;
   m_alignment = 0;
 }
 

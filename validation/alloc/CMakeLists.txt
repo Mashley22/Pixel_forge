@@ -5,6 +5,7 @@ target_link_libraries(PixelForge_alloc_lib
     PixelForge_alloc
     PixelForge_logging
     PixelForge_mem
+    PixelForge_containers
     PixelForge_core
 )
 

@@ -1,5 +1,6 @@
 #include <PixelForgeValidationHelpers/helpers.hpp>
 #include <cstddef>
+#include <limits>
 
 #include <catch2/catch_test_macros.hpp>
 
@@ -46,6 +47,16 @@ PF_TEST_CASE("align", "[core][mem]") {
     test(100, 4, 100);
     test(99, 4, 100);
     test(255, 64, 256);
+  }
+
+  SECTION("align_up_checked") {
+    REQUIRE(align_up_checked(0, 4) == 0);
+    REQUIRE(align_up_checked(1, 4) == 4);
+    REQUIRE(align_up_checked(4, 4) == 4);
+    REQUIRE(align_up_checked(5, 8) == 8);
+    REQUIRE_PF_REQUIRE_FAIL(align_up_checked(1, 3));
+    REQUIRE_PF_REQUIRE_FAIL(align_up_checked(1, 0));
+    REQUIRE_PF_REQUIRE_FAIL(align_up_checked(std::numeric_limits<std::size_t>::max(), 4));
   }
 }
 
