@@ -439,6 +439,17 @@ private:
     }
 
     /**
+     *@brief links a node already constructed in storage the caller owns,
+     *  nothing is allocated and no value is constructed
+     */
+    void
+    link(Node* node) PF_NOEXCEPT {
+      PF_REQUIRE(node != nullptr, "ConcurrentLLQueue: cannot link a null node");
+      node->next().store(nullptr, std::memory_order_relaxed);
+      static_cast<void>(m_back.link(node));
+    }
+
+    /**
      *@brief removes the node at the front of the queue, the value it holds
      *  is owned by the caller from then on
      *

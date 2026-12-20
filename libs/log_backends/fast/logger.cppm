@@ -3,6 +3,7 @@ module;
 #include <algorithm>
 #include <cstddef>
 #include <cstdint>
+#include <memory>
 #include <string_view>
 #include <utility>
 
@@ -154,13 +155,20 @@ public:
   PF_DELETE_COPY_CONSTRUCTOR(Logger);
   PF_DELETE_MOVE_CONSTRUCTOR(Logger);
 
+  Logger(const CreateParams& params)
+    : m_queue(Allocator(params.storage, params.block_count)) {}
+
   // no flush: the current block's records are dropped, the queue is drained
   // by the queue destructor
   // NOLINTNEXTLINE(bugprone-exception-escape)
-  ~Logger() PF_NOEXCEPT = default;
-
-  Logger(const CreateParams& params)
-    : m_queue(Allocator(params.storage, params.block_count)) {}
+  ~Logger() PF_NOEXCEPT {
+    if (m_current != nullptr) {
+      std::destroy_at(m_current);
+      m_queue.resource().deallocate(
+          Buffer::from(pointer_cast<std::byte*>(m_current), sizeof(Block)));
+      m_current = nullptr;
+    }
+  }
 
   /**
    * @brief Appends @p record to the current block, sealing and publishing
@@ -181,14 +189,19 @@ public:
     static constexpr size_type iota = sizeof(Payload);
 
     while (left > 0) {
-      const size_type capacity = m_current.max_remaining_payload_capacity();
-      if (capacity < iota) {
-        try {
-          m_queue.push(std::move(m_current));
-        } catch (const containers::SPSCLLQueue<Block, Allocator>::AllocError&) {
+      if (m_current == nullptr) {
+        const Buffer buffer = m_queue.resource().allocate(sizeof(Block), alignof(Block));
+        if (buffer.is_null()) {
           record_dropped_();
           return;
         }
+        m_current = std::construct_at(pointer_cast<Block*>(buffer.data));
+      }
+
+      const size_type capacity = m_current->max_remaining_payload_capacity();
+      if (capacity < iota) {
+        m_queue.link(m_current);
+        m_current = nullptr;
         continue;
       }
 
@@ -208,7 +221,7 @@ public:
       }
 
       const size_type written =
-          m_current.add_record(fragment, seq, static_cast<Header::Status>(bits));
+          m_current->add_record(fragment, seq, static_cast<Header::Status>(bits));
       // the fragment fits the measured capacity, add_record cannot reject it
       PF_REQUIRE_ASSUME(written == chunk);
 
@@ -224,11 +237,11 @@ public:
    */
   [[nodiscard]] const Block*
   current_block() const PF_NOEXCEPT {
-    if (m_current.first()->size == 0 ||
-        m_current.max_remaining_payload_capacity() < sizeof(Payload)) {
+    if (m_current == nullptr || m_current->first()->size == 0 ||
+        m_current->max_remaining_payload_capacity() < sizeof(Payload)) {
       return nullptr;
     }
-    return &m_current;
+    return m_current;
   }
 
   /**
@@ -263,7 +276,7 @@ private:
     ++m_records_dropped;
   }
 
-  Block m_current{};
+  Block* m_current{nullptr};
   containers::SPSCLLQueue<Block, Allocator> m_queue;
   std::size_t m_records_dropped{0};
 };

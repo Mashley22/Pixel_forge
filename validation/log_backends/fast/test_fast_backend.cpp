@@ -647,8 +647,7 @@ PF_TEST_CASE("Logger log splits records across sealed blocks", "[log][backends][
 PF_TEST_CASE("Logger log drops records once the pools are exhausted",
              "[log][backends][fast]") {
   // one block: the queue's spare consumes it, no collector is behind the
-  // fallback. The logger's own current block still accepts records until it
-  // has to be sealed onto the queue.
+  // fallback, so no current block can be allocated and every record drops
   constexpr std::size_t block_count = 1;
   alignas(Payload) std::array<std::byte, block_count * block_size> storage{};
   Logger logger({.storage = Buffer{.data = storage.data(), .size = storage.size()},
@@ -662,18 +661,18 @@ PF_TEST_CASE("Logger log drops records once the pools are exhausted",
   const std::string filling(capacity, 'd');
   record.msg = filling;
   logger.log(record);
-  REQUIRE(logger.records_dropped() == 0);
+  REQUIRE(logger.records_dropped() == 1);
   REQUIRE(logger.queue().empty());
   REQUIRE(logger.current_block() == nullptr);
 
   record.msg = "dropped";
   logger.log(record);
-  REQUIRE(logger.records_dropped() == 1);
+  REQUIRE(logger.records_dropped() == 2);
   REQUIRE(logger.current_block() == nullptr);
   REQUIRE(logger.queue().empty());
 
   logger.log(record);
-  REQUIRE(logger.records_dropped() == 2);
+  REQUIRE(logger.records_dropped() == 3);
   REQUIRE(logger.queue().empty());
 }
 
