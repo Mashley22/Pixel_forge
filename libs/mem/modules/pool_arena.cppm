@@ -103,11 +103,9 @@ public:
 
   [[nodiscard]] constexpr Buffer
   storage() const PF_NOEXCEPT {
-    return Buffer{
-      .data = m_data,
-      .size = capacity()
-    };
+    return Buffer{.data = m_data, .size = capacity()};
   }
+
 
   [[nodiscard]] constexpr bool
   full(const std::memory_order& order = std::memory_order::acquire) const PF_NOEXCEPT {
@@ -463,6 +461,7 @@ public:
   capacity() const PF_NOEXCEPT {
     return block_capacity() * stride();
   }
+
 
   /**
    * @brief Allocates a slot in the pool, returning the pointer to the allocated
