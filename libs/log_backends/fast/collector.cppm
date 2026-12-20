@@ -204,6 +204,16 @@ public:
   static std::size_t
   try_collect_all() PF_NOEXCEPT;
 
+  /**
+   * @brief Returns a job that requests collection of all available logger
+   *        blocks when run
+   */
+  [[nodiscard]] static Job
+  collect_job() PF_NOEXCEPT {
+    return Job::craft(
+        []() PF_NOEXCEPT { static_cast<void>(Collector::try_collect_all()); });
+  }
+
 private:
   inline static std::byte* g_buf{nullptr};
   inline static dealloc_func g_deallocator{nullptr};
