@@ -424,8 +424,7 @@ PF_TEST_CASE("the popped head can be emplaced again", "[containers][SPSCLLQueue]
   std::destroy_at(node);
 
   // and it can be linked again once the queue is drained
-  queue.emplace(
-      Buffer::from(pointer_cast<std::byte*>(node), sizeof(Node)).as_objects<Node>(1), 20);
+  queue.emplace(Buffer::from_type(node).as_objects<Node>(1), 20);
   REQUIRE_FALSE(queue.empty());
 
   // the pop hands over the head it vacated, which is the other node

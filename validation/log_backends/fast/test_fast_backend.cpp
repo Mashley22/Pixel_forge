@@ -13,6 +13,7 @@
 #include <system_error>
 #include <type_traits>
 #include <utility>
+#include <vector>
 
 #include <PixelForgeValidationHelpers/helpers.hpp>
 #include <catch2/catch_test_macros.hpp>
@@ -834,6 +835,78 @@ PF_TEST_CASE("Collector dumps collected blocks to a file", "[log][backends][fast
 
   file.close();
   std::filesystem::remove(path, error);
+}
+
+PF_TEST_CASE("Collector collects collector-issued blocks with an exhausted pool",
+             "[log][backends][fast]") {
+  Collector collector{collector_storage_alloc, collector_storage_dealloc};
+
+  constexpr std::size_t block_count = 1;
+  alignas(Payload) std::array<std::byte, block_count * block_size> storage{};
+  Logger logger({.storage = Buffer{.data = storage.data(), .size = storage.size()},
+                 .block_count = block_count});
+
+  pf::log::Record record{};
+  const std::string message(2 * block_size, 'k');
+  record.msg = message;
+
+  logger.log(record);
+  REQUIRE(!logger.queue().empty());
+  REQUIRE(Collector::try_collect_one(logger));
+
+  // the spare now comes from the collector's allocator
+  logger.log(record);
+  REQUIRE(!logger.queue().empty());
+  REQUIRE(logger.records_dropped() == 0);
+
+  std::vector<Buffer> held;
+  for (Buffer block = Collector::allocate(); !block.is_null();
+       block = Collector::allocate()) {
+    held.push_back(block);
+  }
+  REQUIRE_FALSE(held.empty());
+
+  // the spare is collector-issued; collecting must not strand its storage
+  REQUIRE(Collector::try_collect_one(logger));
+
+  for (const Buffer& block : held) {
+    Collector::deallocate(block);
+  }
+}
+
+PF_TEST_CASE("Collector drops a local block when its pool is exhausted",
+             "[log][backends][fast]") {
+  Collector collector{collector_storage_alloc, collector_storage_dealloc};
+
+  constexpr std::size_t block_count = 1;
+  alignas(Payload) std::array<std::byte, block_count * block_size> storage{};
+  Logger logger({.storage = Buffer{.data = storage.data(), .size = storage.size()},
+                 .block_count = block_count});
+
+  pf::log::Record record{};
+  const std::string message(2 * block_size, 'k');
+  const std::string reuse_message(block_size / 2, 'z');
+  record.msg = message;
+  logger.log(record);
+  REQUIRE(!logger.queue().empty());
+
+  std::vector<Buffer> held;
+  for (Buffer block = Collector::allocate(); !block.is_null();
+       block = Collector::allocate()) {
+    held.push_back(block);
+  }
+
+  // the spare came from the logger's pool, so collecting needs a collector node
+  REQUIRE_FALSE(Collector::try_collect_one(logger));
+
+  // the dropped node went back to the logger's pool, so logging can reuse it
+  record.msg = reuse_message;
+  logger.log(record);
+  REQUIRE(logger.records_dropped() == 0);
+
+  for (const Buffer& block : held) {
+    Collector::deallocate(block);
+  }
 }
 
 }

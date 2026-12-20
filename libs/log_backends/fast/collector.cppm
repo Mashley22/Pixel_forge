@@ -188,8 +188,8 @@ public:
   unregister_logger(Logger* logger) PF_NOEXCEPT;
 
   /**
-   * @brief Pops a single block from @p logger's queue and pushes it into the
-   *        collector queue
+   * @brief Takes a single block from @p logger's queue into the collector
+   *        queue, reusing its node when it came from the collector's allocator
    *
    * @returns true when a block was transferred, false when the logger queue was
    *          empty or the collector queue could not accept it

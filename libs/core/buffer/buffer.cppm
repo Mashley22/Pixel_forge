@@ -86,6 +86,13 @@ struct PF_GSL_POINTER BasicBuffer {
     return BasicBuffer{.data = pointer_cast<pointer>(buf.data()), .size = buf.size()};
   }
 
+  template <typename T>
+    requires std::is_object_v<T> && (std::is_const_v<value_type> || !std::is_const_v<T>)
+  static constexpr BasicBuffer
+  from_type(T* ptr) PF_NOEXCEPT {
+    return BasicBuffer{.data = pointer_cast<pointer>(ptr), .size = sizeof(T)};
+  }
+
   template <typename Other>
     requires std::convertible_to<value_type*, Other*>
   // the implicit conversion to a read-only BasicBuffer view is the point of
