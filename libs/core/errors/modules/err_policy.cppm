@@ -2,6 +2,7 @@ module;
 
 #include <optional>
 #include <string_view>
+#include <type_traits>
 #include <utility>
 
 #include <PixelForge/core/macros.hpp>
@@ -149,12 +150,14 @@ struct ErrPolicyOptional {
   using return_type = std::optional<ResultType>;
 
   [[nodiscard]] static constexpr return_type
-  success(ResultType&& successful_result) PF_NOEXCEPT {
+  success(ResultType&& successful_result)
+      PF_NOEXCEPT_COND(std::is_nothrow_constructible_v<ResultType, ResultType&&>) {
     return std::make_optional(std::forward<ResultType>(successful_result));
   }
 
   [[nodiscard]] static constexpr return_type
-  success(const ResultType& successful_result) PF_NOEXCEPT {
+  success(const ResultType& successful_result)
+      PF_NOEXCEPT_COND(std::is_nothrow_constructible_v<ResultType, const ResultType&>) {
     return std::make_optional(successful_result);
   }
 
@@ -204,12 +207,14 @@ struct ErrPolicyThrows {
   using return_type = ResultType;
 
   [[nodiscard]] static constexpr return_type
-  success(ResultType&& successful_result) PF_NOEXCEPT {
+  success(ResultType&& successful_result)
+      PF_NOEXCEPT_COND(std::is_nothrow_constructible_v<ResultType, ResultType&&>) {
     return std::forward<ResultType>(successful_result);
   }
 
   [[nodiscard]] static constexpr return_type
-  success(const ResultType& successful_result) PF_NOEXCEPT {
+  success(const ResultType& successful_result)
+      PF_NOEXCEPT_COND(std::is_nothrow_constructible_v<ResultType, const ResultType&>) {
     return successful_result;
   }
 
@@ -260,6 +265,45 @@ static_assert(VoidErrPolicy_c<ErrPolicyOptional<void>>);
 static_assert(ErrPolicy_c<ErrPolicyThrows<int, int>, int>);
 static_assert(!ErrPolicy_c<ErrPolicyThrows<void, int>, void>);
 static_assert(VoidErrPolicy_c<ErrPolicyThrows<void, int>>);
+
+#ifndef PIXELFORGE_REQUIRE_THROWS_ON_FAILURE
+struct ThrowingMoveNoexceptCopy {
+  ThrowingMoveNoexceptCopy() = default;
+  ThrowingMoveNoexceptCopy(const ThrowingMoveNoexceptCopy&) noexcept {}
+  ThrowingMoveNoexceptCopy(ThrowingMoveNoexceptCopy&&) {}
+};
+
+struct NothrowMoveThrowingCopy {
+  NothrowMoveThrowingCopy() = default;
+  NothrowMoveThrowingCopy(const NothrowMoveThrowingCopy&) {}
+  NothrowMoveThrowingCopy(NothrowMoveThrowingCopy&&) noexcept {}
+};
+
+static_assert(noexcept(ErrPolicyOptional<int>::success(0)));
+static_assert(noexcept(ErrPolicyOptional<int>::success(std::declval<const int&>())));
+static_assert(!noexcept(ErrPolicyOptional<ThrowingMoveNoexceptCopy>::success(
+    std::declval<ThrowingMoveNoexceptCopy>())));
+static_assert(noexcept(ErrPolicyOptional<ThrowingMoveNoexceptCopy>::success(
+    std::declval<const ThrowingMoveNoexceptCopy&>())));
+static_assert(noexcept(ErrPolicyOptional<NothrowMoveThrowingCopy>::success(
+    std::declval<NothrowMoveThrowingCopy>())));
+static_assert(!noexcept(ErrPolicyOptional<NothrowMoveThrowingCopy>::success(
+    std::declval<const NothrowMoveThrowingCopy&>())));
+
+static_assert(noexcept(ErrPolicyThrows<int, int>::success(0)));
+static_assert(noexcept(ErrPolicyThrows<int, int>::success(std::declval<const int&>())));
+static_assert(!noexcept(ErrPolicyThrows<ThrowingMoveNoexceptCopy, int>::success(
+    std::declval<ThrowingMoveNoexceptCopy>())));
+static_assert(noexcept(ErrPolicyThrows<ThrowingMoveNoexceptCopy, int>::success(
+    std::declval<const ThrowingMoveNoexceptCopy&>())));
+static_assert(noexcept(ErrPolicyThrows<NothrowMoveThrowingCopy, int>::success(
+    std::declval<NothrowMoveThrowingCopy>())));
+static_assert(!noexcept(ErrPolicyThrows<NothrowMoveThrowingCopy, int>::success(
+    std::declval<const NothrowMoveThrowingCopy&>())));
+
+static_assert(noexcept(ErrPolicyOptional<void>::success()));
+static_assert(noexcept(ErrPolicyThrows<void, int>::success()));
+#endif
 
 }
 
