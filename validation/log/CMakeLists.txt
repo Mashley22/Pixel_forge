@@ -22,3 +22,4 @@ function(add_log_unit_test TEST_NAME)
 endfunction()
 
 add_subdirectory(backends)
+

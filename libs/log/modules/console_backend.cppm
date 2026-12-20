@@ -40,6 +40,12 @@ public:
   static constexpr std::size_t line_buf_size = 512;
 
   /**
+   *@brief Minimum level this backend will emit; records below it are
+   * dropped before formatting
+   */
+  Level min_level{Level::TRACE};
+
+  /**
    *@brief Renders a record into a single console line following
    * default_format
    *
@@ -67,6 +73,8 @@ public:
    */
   void
   log(const Record& record) PF_NOEXCEPT {
+    if (record.level < min_level) return;
+
     std::array<char, line_buf_size> buf{};
 
     const std::size_t size = format_line(record, buf);

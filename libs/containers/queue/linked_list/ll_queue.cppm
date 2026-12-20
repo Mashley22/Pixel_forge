@@ -730,8 +730,8 @@ public:
   link(Node* node) PF_NOEXCEPT_COND(Traits::is_nothrow_allocate_v) {
     PF_REQUIRE(valid_(), "LLQueue: the queue has no memory resource");
     PF_REQUIRE(node != nullptr, "LLQueue: cannot link a null node");
-    if constexpr (mem::WasAllocatedFrom_c<Resource>) {
-      PF_REQUIRE(m_resource.was_allocated_from(node_buffer_(node)),
+    if constexpr (mem::IsKnownTo_c<Resource>) {
+      PF_REQUIRE(m_resource.is_known_to(node_buffer_(node)),
                  "LLQueue: the node was not allocated by this queue's resource");
     }
     m_queue.link(node);

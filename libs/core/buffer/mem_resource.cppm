@@ -36,9 +36,9 @@ concept NullableResource_c = requires(Resource& resource) {
  *        from it
  */
 template <typename Resource>
-concept WasAllocatedFrom_c =
+concept IsKnownTo_c =
     Resource_c<Resource> && requires(const Resource& resource, const Buffer& buffer) {
-      { resource.was_allocated_from(buffer) } -> std::convertible_to<bool>;
+      { resource.is_known_to(buffer) } -> std::convertible_to<bool>;
     };
 
 /**
@@ -84,10 +84,10 @@ public:
    *        present only when the referenced resource can answer that
    */
   [[nodiscard]] bool
-  was_allocated_from(const Buffer& buffer) const
-    requires WasAllocatedFrom_c<Resource>
+  is_known_to(const Buffer& buffer) const
+    requires IsKnownTo_c<Resource>
   {
-    return m_resource->was_allocated_from(buffer);
+    return m_resource->is_known_to(buffer);
   }
 
   /**
@@ -244,7 +244,7 @@ struct is_owning_resource {
 
 template <Resource_c T>
 struct is_owning_resource<T> {
-  static constexpr bool value = WasAllocatedFrom_c<T>;
+  static constexpr bool value = IsKnownTo_c<T>;
 };
 
 template <typename T>
@@ -273,13 +273,13 @@ is_interoperable_resource(const A& lhs, const B& rhs) {
 
 /**
  * @brief whether @p resource can report that @p buffer was allocated from it,
- *        forwarding to @ref WasAllocatedFrom_c resources and false otherwise
+ *        forwarding to @ref IsKnownTo_c resources and false otherwise
  */
 template <Resource_c R>
 [[nodiscard]] bool
-was_allocated_from(const R& resource, const Buffer& buffer) {
-  if constexpr (WasAllocatedFrom_c<R>) {
-    return resource.was_allocated_from(buffer);
+is_known_to(const R& resource, const Buffer& buffer) {
+  if constexpr (IsKnownTo_c<R>) {
+    return resource.is_known_to(buffer);
   }
   return false;
 }
