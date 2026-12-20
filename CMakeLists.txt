@@ -45,6 +45,7 @@ include(options/gpu.cmake)
 if(PIXELFORGE_GPU_TEST)
   # volk.c is C, everything else in the tree is C++
   enable_language(C)
+  add_library(PixelForge_gpu OBJECT)
   add_subdirectory(extern/volk)
 endif()
 
