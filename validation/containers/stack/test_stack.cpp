@@ -1,6 +1,7 @@
 #include <cstdint>
 #include <memory>
 #include <optional>
+#include <stdexcept>
 #include <vector>
 
 #include <PixelForgeValidationHelpers/helpers.hpp>
@@ -25,6 +26,32 @@ auto M_buf_storage = Buffer::from(M_buf).as_objects<pf_vh::LifeTimeTracker>(BUF_
 alignas(pf_vh::LifeTimeTracker)
     std::array<std::byte, BUF_SIZE * sizeof(pf_vh::LifeTimeTracker)> M_buf2;
 auto M_buf2_storage = Buffer::from(M_buf2).as_objects<pf_vh::LifeTimeTracker>(BUF_SIZE);
+
+struct ThrowingMove {
+  static inline int live_count = 0;
+
+  bool throw_on_move = false;
+
+  ThrowingMove() { ++live_count; }
+
+  explicit ThrowingMove(bool shouldThrow) : throw_on_move(shouldThrow) { ++live_count; }
+
+  ThrowingMove(const ThrowingMove& other) : throw_on_move(other.throw_on_move) {
+    ++live_count;
+  }
+
+  ThrowingMove(ThrowingMove&& other) : throw_on_move(other.throw_on_move) {
+    if (other.throw_on_move) throw std::runtime_error("move failed");
+    ++live_count;
+  }
+
+  ThrowingMove&
+  operator=(const ThrowingMove&) = default;
+  ThrowingMove&
+  operator=(ThrowingMove&&) = default;
+
+  ~ThrowingMove() { --live_count; }
+};
 
 }
 
@@ -156,6 +183,34 @@ PF_TEST_CASE("lifetimes", "[containers][Stack]") {
       }
     }
   }
+}
+
+PF_TEST_CASE("pop is exception safe when move throws", "[containers][Stack]") {
+  alignas(ThrowingMove) std::array<std::byte, 4 * sizeof(ThrowingMove)> buf{};
+  auto storage = Buffer::from(buf).as_objects<ThrowingMove>(4);
+  Stack<ThrowingMove> stack(storage);
+
+  {
+    REQUIRE(stack.try_emplace(false).has_value());
+    REQUIRE(stack.try_emplace(true).has_value());
+    REQUIRE(stack.size() == 2);
+    REQUIRE(ThrowingMove::live_count == 2);
+
+    REQUIRE_THROWS_AS(stack.pop(), std::runtime_error);
+    REQUIRE(stack.size() == 2);
+    REQUIRE(ThrowingMove::live_count == 2);
+    REQUIRE(stack.top().throw_on_move);
+
+    stack.top().throw_on_move = false;
+    REQUIRE_NOTHROW(stack.pop());
+    REQUIRE_NOTHROW(stack.pop());
+    REQUIRE(stack.empty());
+    REQUIRE(ThrowingMove::live_count == 0);
+
+    REQUIRE_THROWS_AS(stack.pop(), Stack<ThrowingMove>::EmptyError);
+  }
+
+  REQUIRE(ThrowingMove::live_count == 0);
 }
 
 PF_TEST_CASE("top", "[containers][Stack]") {

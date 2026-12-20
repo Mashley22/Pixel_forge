@@ -215,7 +215,7 @@ public:
     return push<ErrPolicyOptional<void>>(std::forward<T>(value));
   }
 
-  template <class ErrPolicy = ErrPolicyThrows<T, FullError>>
+  template <class ErrPolicy = ErrPolicyThrows<T, EmptyError>>
     requires ErrPolicy_c<ErrPolicy, T> && requires {
       { ErrPolicy::fail() } -> std::same_as<typename ErrPolicy::return_type>;
     }
@@ -223,9 +223,9 @@ public:
   pop() PF_NOEXCEPT_COND(Traits::is_nothrow_move_construct_v&& ErrPolicy::is_noexcept) {
     PF_CHECK_ERR_POLICY(ErrPolicy, empty());
 
+    T temp = std::move(*(m_top - 1));
+    std::destroy_at(m_top - 1);
     m_top--;
-    T temp = std::move(*m_top);
-    std::destroy_at(m_top);
 
     return ErrPolicy::success(std::move(temp));
   }
