@@ -75,6 +75,23 @@ private:
 
 }
 
+constexpr bool
+resource_ref_is_constexpr() {
+  Dummy dummy{};
+  ResourceRef<Dummy> ref{dummy};
+  const ResourceRef<Dummy>& cref = ref;
+  return &ref.get() == &dummy && &cref.get() == &dummy &&
+         !is_known_to(dummy, Buffer::null()) && !is_interoperable_resource(dummy, dummy);
+}
+
+static_assert(resource_ref_is_constexpr());
+
+PF_TEST_CASE("constexpr resource wrappers", "[core][mem][resource]") {
+  constexpr std::pmr::memory_resource* null_resource = nullptr;
+  constexpr std_memory_resource_adapter<std::pmr::memory_resource> adapter{null_resource};
+  static_assert(adapter.is_null());
+}
+
 PF_TEST_CASE("non-PMR resources are not interoperable by default",
              "[core][mem][resource]") {
   STATIC_REQUIRE(Resource_c<std_memory_resource_adapter<std::pmr::memory_resource>>);

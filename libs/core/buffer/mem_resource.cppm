@@ -54,7 +54,7 @@ concept IsKnownTo_c =
 template <Resource_c Resource>
 class PF_GSL_POINTER ResourceRef {
 public:
-  explicit ResourceRef(Resource& resource) PF_NOEXCEPT : m_resource(&resource) {
+  constexpr explicit ResourceRef(Resource& resource) PF_NOEXCEPT : m_resource(&resource) {
     if constexpr (NullableResource_c<Resource>) {
       PF_REQUIRE(!resource.is_null(),
                  "ResourceRef: cannot reference a null memory resource");
@@ -83,7 +83,7 @@ public:
    * @brief whether @p buffer was allocated from the referenced resource,
    *        present only when the referenced resource can answer that
    */
-  [[nodiscard]] bool
+  [[nodiscard]] constexpr bool
   is_known_to(const Buffer& buffer) const
     requires IsKnownTo_c<Resource>
   {
@@ -94,7 +94,7 @@ public:
    * @brief whether the referenced resource can be called at all, present only
    * when the referenced resource reports its own nullness
    */
-  [[nodiscard]] bool
+  [[nodiscard]] constexpr bool
   is_null() const PF_NOEXCEPT
     requires NullableResource_c<Resource>
   {
@@ -105,7 +105,7 @@ public:
     requires requires(const Resource& resource, const Other& other_resource) {
       { resource.is_interoperable(other_resource) } -> std::convertible_to<bool>;
     }
-  [[nodiscard]] bool
+  [[nodiscard]] constexpr bool
   is_interoperable(const ResourceRef<Other>& other) const {
     return m_resource->is_interoperable(other.get());
   }
@@ -121,12 +121,12 @@ public:
   }();
 
   /** the referenced resource itself */
-  [[nodiscard]] Resource&
+  [[nodiscard]] constexpr Resource&
   get() PF_NOEXCEPT {
     return *m_resource;
   }
 
-  [[nodiscard]] const Resource&
+  [[nodiscard]] constexpr const Resource&
   get() const PF_NOEXCEPT {
     return *m_resource;
   }
@@ -142,9 +142,9 @@ template <typename T>
 class std_memory_resource_adapter {
 public:
   std_memory_resource_adapter() PF_NOEXCEPT = default;
-  explicit std_memory_resource_adapter(T* ptr) PF_NOEXCEPT : m_resource(ptr) {}
+  constexpr explicit std_memory_resource_adapter(T* ptr) PF_NOEXCEPT : m_resource(ptr) {}
 
-  [[nodiscard]] bool
+  [[nodiscard]] constexpr bool
   is_null() const PF_NOEXCEPT {
     return m_resource == nullptr;
   }
@@ -261,7 +261,7 @@ inline constexpr bool is_owning_resource_v = is_owning_resource<T>::value;
  * @param rhs
  */
 template <Resource_c A, Resource_c B>
-[[nodiscard]] bool
+[[nodiscard]] constexpr bool
 is_interoperable_resource(const A& lhs, const B& rhs) {
   if constexpr (requires {
                   { lhs.is_interoperable(rhs) } -> std::convertible_to<bool>;
@@ -276,7 +276,7 @@ is_interoperable_resource(const A& lhs, const B& rhs) {
  *        forwarding to @ref IsKnownTo_c resources and false otherwise
  */
 template <Resource_c R>
-[[nodiscard]] bool
+[[nodiscard]] constexpr bool
 is_known_to(const R& resource, const Buffer& buffer) {
   if constexpr (IsKnownTo_c<R>) {
     return resource.is_known_to(buffer);

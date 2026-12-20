@@ -413,6 +413,10 @@ PF_TEST_CASE("a default constructed arena is null and empty", "[mem][poolArena]"
   REQUIRE(arena.allocate().is_null());
 }
 
+PF_TEST_CASE("storage is exposed at compile time", "[mem][poolArena]") {
+  static_assert(PoolArena{}.data() == nullptr);
+}
+
 PF_TEST_CASE("deallocating a null buffer is a no-op", "[mem][poolArena]") {
   // allocate hands out Buffer::null() on exhaustion, so returning it must be
   // safe even for a default constructed arena whose stride is zero

@@ -12,6 +12,14 @@ import PixelForge.core;
 
 namespace pf {
 
+PF_TEST_CASE("constexpr buffer conversion", "[core][Buffer]") {
+  constexpr Buffer buffer{nullptr, 4};
+  constexpr BufferView view = buffer;
+
+  static_assert(view.data == nullptr);
+  static_assert(view.size == buffer.size);
+}
+
 PF_TEST_CASE("Construction", "[core][Buffer]") {
   Buffer buf{};
   REQUIRE(buf.data == nullptr);

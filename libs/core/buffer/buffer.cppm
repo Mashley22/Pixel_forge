@@ -111,6 +111,7 @@ struct PF_GSL_POINTER BasicBuffer {
     requires std::convertible_to<value_type*, Other*>
   // the implicit conversion to a read-only BasicBuffer view is the point of
   // this operator, mirroring span<T> -> span<const T>
+  constexpr
   // NOLINTNEXTLINE(cppcoreguidelines-explicit-constructor,misc-explicit-constructor)
   operator BasicBuffer<Other>() const noexcept {
     return BasicBuffer<Other>{.data = data, .size = size};
