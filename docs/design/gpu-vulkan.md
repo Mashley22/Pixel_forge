@@ -64,8 +64,11 @@ CMake wiring:
 - `find_package(Vulkan REQUIRED)` for headers; `volk` built from source as
   part of the tree; SDL3 via `add_subdirectory(extern/SDL)` with
   static-by-default options and its test programs disabled.
-- GPU tests are gated behind a new `PIXELFORGE_GPU_TEST` option so plain
-  validation builds stay buildable on machines without a Vulkan loader.
+- GPU tests are gated behind the `PIXELFORGE_GPU_TEST` option, **on by
+  default**: configure with `-DPIXELFORGE_GPU_TEST=OFF` on machines
+  without the Vulkan SDK. Tests `SKIP()` when no Vulkan loader or device
+  is present, and CI installs the SDK plus Mesa lavapipe so the suite runs
+  on software Vulkan.
 
 ## Module layout
 
