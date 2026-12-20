@@ -23,6 +23,14 @@ alignment_padding(std::uintptr_t ptr, std::size_t alignment) PF_NOEXCEPT {
   return (alignment - (ptr & (alignment - 1))) & (alignment - 1);
 }
 
+[[nodiscard]]
+constexpr std::uintptr_t
+align(std::uintptr_t ptr, std::size_t alignment) PF_NOEXCEPT {
+  PF_REQUIRE(std::has_single_bit(alignment));
+
+  return ptr + alignment_padding(ptr, alignment);
+}
+
 /**@brief Invalid if alignment is not a power of 2 or ptr is nullptr
  */
 template <PointerLike_c PtrT>
@@ -33,15 +41,7 @@ align(PtrT ptr, std::size_t alignment) PF_NOEXCEPT {
   PF_REQUIRE_ASSUME(ptr != nullptr, "nullptr is not valid here!");
   PF_REQUIRE(std::has_single_bit(alignment));
 
-  return ptr + alignment_padding(pointer_cast<std::uintptr_t>(ptr), alignment);
-}
-
-[[nodiscard]]
-constexpr std::uintptr_t
-align(std::uintptr_t ptr, std::size_t alignment) PF_NOEXCEPT {
-  PF_REQUIRE(std::has_single_bit(alignment));
-
-  return ptr + alignment_padding(pointer_cast<std::uintptr_t>(ptr), alignment);
+  return pointer_cast<PtrT>(align(pointer_cast<std::uintptr_t>(ptr), alignment));
 }
 
 [[nodiscard]]
