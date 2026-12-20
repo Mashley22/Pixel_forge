@@ -26,6 +26,7 @@ endif()
 set(PixelForge_logging_sources
   modules/record.cppm
   modules/console_backend.cppm
+  modules/combined_backend.cppm
   logging.cppm
 )
 
