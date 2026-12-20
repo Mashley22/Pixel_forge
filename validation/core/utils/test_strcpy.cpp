@@ -146,6 +146,20 @@ PF_TEST_CASE("Empty source", "[core][utils][strcpy]") {
   }
 }
 
+PF_TEST_CASE("Empty destination", "[core][utils][strcpy]") {
+  SECTION("Non-empty source into empty buffer fails the requirement") {
+    char storage[1] = {'X'};
+
+    REQUIRE_PF_REQUIRE_FAIL(
+        strcpy(std::span<char>{storage, 0}, std::string_view{"hello"}));
+    REQUIRE(storage[0] == 'X');
+  }
+
+  SECTION("Default-constructed empty span fails the requirement") {
+    REQUIRE_PF_REQUIRE_FAIL(strcpy(std::span<char>{}, std::string_view{"hello"}));
+  }
+}
+
 PF_TEST_CASE("maxNullTerminators parameter", "[core][utils][strcpy]") {
   SECTION("Default (0) with no embedded nulls behaves like standard copy") {
     std::string_view src = "hello";

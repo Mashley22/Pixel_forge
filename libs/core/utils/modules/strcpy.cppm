@@ -64,7 +64,11 @@ copy_until(std::span<T> dest,
  * the end of @p src buffer or a null terminator in @p src, while guaranteeing
  * that @p dest is null terminated
  *
- *@param dest destination buffer, always null terminated on return
+ *        @p dest must not be empty: at least one byte is needed to hold the
+ *        guaranteed null terminator.
+ *
+ *@param dest destination buffer, must not be empty, always null terminated on
+ * return
  *@param src source string
  *@param maxNullTerminators stop early after this many terminators in
  * @p src; 0 disables the limit
@@ -75,6 +79,8 @@ export constexpr std::size_t
 strcpy(std::span<char> dest,
        const std::string_view src,
        const std::size_t max_null_terminators = 0) PF_NOEXCEPT {
+  PF_REQUIRE(!dest.empty(), "strcpy: destination buffer must not be empty");
+
   const std::size_t copy_count = copy_until(
       {dest.data(), dest.size() - 1},
       std::span<const char>{src.data(), src.size()},
