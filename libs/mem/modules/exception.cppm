@@ -22,7 +22,8 @@ public:
   constexpr explicit AlignmentError(std::string_view caller,
                                     std::size_t requested_alignment,
                                     std::size_t min_alignment) PF_NOEXCEPT
-    : Exception(fmt<FmtBufSize>(what_arg, caller, requested_alignment, min_alignment)),
+    : Exception(fmt<FmtBufSize>(what_arg, caller, requested_alignment, min_alignment)
+                    .to_str_view()),
       m_requested_alignment(requested_alignment),
       m_min_alignment(min_alignment) {}
 
