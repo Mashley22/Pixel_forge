@@ -14,6 +14,7 @@ endif()
 
 target_cxx_modules_public(PixelForge_gpu
   loader/loader.cppm
+  device/queues.cppm
   device/device.cppm
   gpu.cppm
 )
