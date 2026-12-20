@@ -41,6 +41,13 @@ add_library(PixelForge_alloc OBJECT)
 
 include(options/build.cmake)
 include(options/log.cmake)
+include(options/gpu.cmake)
+
+if(PIXELFORGE_GPU_TEST)
+  # volk.c is C, everything else in the tree is C++
+  enable_language(C)
+  add_subdirectory(extern/volk)
+endif()
 
 add_subdirectory(libs)
 

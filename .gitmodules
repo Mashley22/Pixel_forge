@@ -4,3 +4,6 @@
 [submodule "extern/benchpp"]
 	path = extern/benchpp
 	url = https://github.com/Mashley22/Benchpp.git
+[submodule "extern/volk"]
+	path = extern/volk
+	url = https://github.com/zeux/volk.git
