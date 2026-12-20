@@ -13,8 +13,8 @@ if(PIXELFORGE_TEST)
 endif()
 
 target_cxx_modules_public(PixelForge_gpu
-  loader/loader.cppm
-  device/queues.cppm
-  device/device.cppm
+  modules/instance.cppm
+  modules/queue.cppm
+  modules/device.cppm
   gpu.cppm
 )

@@ -3,15 +3,113 @@ module;
 #include <cstdint>
 #include <span>
 
-#include <PixelForge/core/macros.hpp>
 #include <volk.h>
 
-export module PixelForge.gpu:device;
+#include <PixelForge/core/macros.hpp>
+
+export module PixelForge.gpu:instance;
 
 import PixelForge.core;
-import :loader;
+
+namespace pf::gpu {
+inline bool g_loader_initialized = false;
+}
 
 export namespace pf::gpu {
+
+/**
+ *@brief Vulkan API failure carrying the native VkResult
+ */
+class VulkanError : public Exception {
+public:
+  VulkanError(VkResult result, const char* what) PF_NOEXCEPT : Exception(what),
+                                                               m_result(result) {}
+
+  [[nodiscard]] VkResult
+  result() const PF_NOEXCEPT {
+    return m_result;
+  }
+
+private:
+  VkResult m_result;
+};
+
+/**
+ *@brief Throw VulkanError unless @p result is VK_SUCCESS
+ */
+constexpr void
+throw_on_failure(VkResult result) {
+  if (result != VK_SUCCESS) {
+    throw VulkanError(result, "Vulkan operation failed");
+  }
+}
+
+/**
+ *@brief Whether the Vulkan entry points are currently loaded
+ *
+ * The GPU layer is single-threaded by contract: this and the loader lifetime
+ * functions must not be called concurrently.
+ */
+[[nodiscard]] constexpr bool
+is_initialized() PF_NOEXCEPT {
+  return g_loader_initialized;
+}
+
+
+/**
+ *@brief Load the Vulkan entry points
+ *
+ * Requires the loader to not already be initialized and throws VulkanError
+ * with VK_ERROR_INITIALIZATION_FAILED when no Vulkan loader is present.
+ * Prefer LoaderGuard for scope-based lifetime management. Not synchronized:
+ * the GPU layer is initialized from a single thread.
+ */
+void
+initialize();
+
+/**
+ *@brief Unload the Vulkan entry points
+ *
+ * Requires the loader to be initialized; pairs with initialize() and is
+ * normally driven by LoaderGuard. Not synchronized: the GPU layer is torn
+ * down from a single thread.
+ */
+void
+finalize();
+
+/**
+ *@brief Scope guard owning the Vulkan loader lifetime
+ *
+ * Calls initialize() on construction and finalize() on destruction.
+ * Non-copyable and non-movable so a single guard owns the loader state;
+ * guards must not be nested.
+ */
+class LoaderGuard final {
+public:
+  LoaderGuard() { initialize(); }
+  ~LoaderGuard() PF_NOEXCEPT { finalize(); }
+
+  LoaderGuard(const LoaderGuard&) = delete;
+  LoaderGuard&
+  operator=(const LoaderGuard&) = delete;
+  LoaderGuard(LoaderGuard&&) = delete;
+  LoaderGuard&
+  operator=(LoaderGuard&&) = delete;
+};
+
+void
+initialize() {
+  PF_REQUIRE(!is_initialized(), "Vulkan loader already initialized");
+  throw_on_failure(volkInitialize());
+  g_loader_initialized = true;
+}
+
+void
+finalize() {
+  PF_REQUIRE(is_initialized(), "Vulkan loader not initialized");
+  volkFinalize();
+  g_loader_initialized = false;
+}
 
 /**
  *@brief Owning handle to a Vulkan instance
@@ -127,95 +225,5 @@ private:
   VkInstance m_instance{VK_NULL_HANDLE};
 };
 
-/**
- *@brief Owning handle to a Vulkan logical device
- *
- * Creates a device with no features or extensions enabled and one queue from
- * the given family. The owner is singular and the handle may be moved;
- * destruction releases the device. Creation loads process-global volk device
- * entry points (volkLoadDevice), so only one device may be active at a time
- * and creation and destruction must not overlap other GPU activity.
- */
-class LogicalDevice {
-public:
-  /**
-   *@brief Create a logical device with one queue from the given family
-   *
-   *@pre the Vulkan loader is initialized (see LoaderGuard)
-   *@param physical physical device to create the logical device on
-   *@param queue_family queue family to enable a single queue from
-   */
-  explicit LogicalDevice(VkPhysicalDevice physical, std::uint32_t queue_family) {
-    PF_REQUIRE(physical != VK_NULL_HANDLE, "physical device handle is null");
 
-    const float queue_priority = 1.0f;
-    VkDeviceQueueCreateInfo queue_info{};
-    queue_info.sType = VK_STRUCTURE_TYPE_DEVICE_QUEUE_CREATE_INFO;
-    queue_info.queueFamilyIndex = queue_family;
-    queue_info.queueCount = 1;
-    queue_info.pQueuePriorities = &queue_priority;
-
-    VkDeviceCreateInfo create_info{};
-    create_info.sType = VK_STRUCTURE_TYPE_DEVICE_CREATE_INFO;
-    create_info.queueCreateInfoCount = 1;
-    create_info.pQueueCreateInfos = &queue_info;
-
-    throw_on_failure(vkCreateDevice(physical, &create_info, nullptr, &m_device));
-    volkLoadDevice(m_device);
-  }
-
-  /**
-   *@brief Release the Vulkan device on destruction
-   */
-  ~LogicalDevice() {
-    if (m_device != VK_NULL_HANDLE) {
-      vkDestroyDevice(m_device, nullptr);
-    }
-  }
-
-  /**
-   *@brief Non-copyable: a Vulkan device has a single owner
-   */
-  LogicalDevice(const LogicalDevice&) PF_NOEXCEPT = delete;
-
-  /**
-   *@brief Non-copyable: a Vulkan device has a single owner
-   */
-  LogicalDevice&
-  operator=(const LogicalDevice&) PF_NOEXCEPT = delete;
-
-  /**
-   *@brief Move-construct from another device, leaving it empty
-   */
-  LogicalDevice(LogicalDevice&& other) PF_NOEXCEPT : m_device(other.m_device) {
-    other.m_device = VK_NULL_HANDLE;
-  }
-
-  /**
-   *@brief Move-assign from another device, releasing any device already held
-   */
-  LogicalDevice&
-  operator=(LogicalDevice&& other) PF_NOEXCEPT {
-    if (this != &other) {
-      if (m_device != VK_NULL_HANDLE) {
-        vkDestroyDevice(m_device, nullptr);
-      }
-      m_device = other.m_device;
-      other.m_device = VK_NULL_HANDLE;
-    }
-    return *this;
-  }
-
-  /**
-   *@brief Raw Vulkan device handle
-   */
-  [[nodiscard]] VkDevice
-  handle() const PF_NOEXCEPT {
-    return m_device;
-  }
-
-private:
-  VkDevice m_device{VK_NULL_HANDLE};
-};
-
-}
+} // namespace pf::gpu
