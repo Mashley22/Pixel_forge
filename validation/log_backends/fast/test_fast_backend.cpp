@@ -446,6 +446,7 @@ in_buffer(const Buffer& storage, const Buffer& block) {
 PF_TEST_CASE("Logger allocator serves its pool then falls back to the collector",
              "[log][backends][fast]") {
   static_assert(pf::mem::Resource_c<Logger::Allocator>);
+  static_assert(pf::mem::IsKnownTo_c<Logger::Allocator>);
   static_assert(!std::is_copy_constructible_v<Logger::Allocator>);
   static_assert(std::is_move_constructible_v<Logger::Allocator>);
   static_assert(std::is_move_assignable_v<Logger::Allocator>);
@@ -483,6 +484,14 @@ PF_TEST_CASE("Logger allocator serves its pool then falls back to the collector"
   REQUIRE(!fallback.is_null());
   REQUIRE(!in_pool(fallback));
   REQUIRE(fallback.size == block_size);
+  REQUIRE(alloc.is_known_to(pool_blocks[0]));
+  REQUIRE(alloc.is_known_to(fallback));
+  REQUIRE(Collector::is_known_block(fallback));
+  REQUIRE_FALSE(Collector::is_known_block(Buffer::null()));
+  REQUIRE_FALSE(alloc.is_known_to(Buffer::null()));
+  alignas(Payload) std::array<std::byte, block_size> foreign_storage{};
+  const Buffer foreign{.data = foreign_storage.data(), .size = foreign_storage.size()};
+  REQUIRE_FALSE(alloc.is_known_to(foreign));
 
   for (const Buffer& block : pool_blocks) {
     alloc.deallocate(block);
@@ -520,6 +529,7 @@ PF_TEST_CASE("Logger allocator validates its storage and requests",
   REQUIRE_PF_REQUIRE_FAIL(alloc.allocate(sizeof(Block) + 1));
   REQUIRE_PF_REQUIRE_FAIL(alloc.allocate(sizeof(Block), alignof(Block) * 2));
   REQUIRE_PF_REQUIRE_FAIL(alloc.deallocate(Buffer::null()));
+  REQUIRE_PF_REQUIRE_FAIL(Collector::deallocate(Buffer::null()));
 
   const Buffer local = alloc.allocate(sizeof(Block));
   REQUIRE(!local.is_null());

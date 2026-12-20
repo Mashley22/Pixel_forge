@@ -106,8 +106,8 @@ public:
     }
 
     [[nodiscard]] bool
-    was_allocated_from(const Buffer& block) const PF_NOEXCEPT {
-      if (m_pool.was_allocated_from(block)) return true;
+    is_known_to(const Buffer& block) const PF_NOEXCEPT {
+      if (m_pool.is_known_to(block)) return true;
       return Collector::is_known_block(block);
     }
 

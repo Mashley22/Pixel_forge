@@ -71,7 +71,9 @@ struct CollectorQueueResource {
   deallocate(const Buffer& buffer) PF_NOEXCEPT;
 
   [[nodiscard]] bool
-  was_allocated_from(const Buffer& buffer) const PF_NOEXCEPT;
+  is_known_to(const Buffer& buffer) const PF_NOEXCEPT {
+    return pool.is_known_to(buffer);
+  }
 };
 
 export class Collector {
@@ -126,7 +128,6 @@ public:
 
     try {
       m_queue.resource().pool = mem::ConcurrentPoolArena(params);
-      g_collector_pool = &m_queue.resource().pool;
     } catch (...) {
       deallocate(Buffer{.data = g_buf, .size = storage_size});
       g_buf = nullptr;
@@ -141,7 +142,6 @@ public:
   // NOLINTNEXTLINE(bugprone-exception-escape)
   ~Collector() PF_NOEXCEPT {
     m_queue.clear();
-    g_collector_pool = nullptr;
     if (g_buf == nullptr) return;
 
     {
@@ -249,7 +249,6 @@ public:
   }
 
 private:
-  inline static mem::ConcurrentPoolArena* g_collector_pool{nullptr};
   inline static std::byte* g_buf{nullptr};
   inline static dealloc_func g_deallocator{nullptr};
   inline static containers::LLQueue<Block, CollectorQueueResource> m_queue{};
@@ -257,24 +256,21 @@ private:
 
 bool
 Collector::is_known_block(const Buffer& buffer) PF_NOEXCEPT {
-  return g_collector_pool != nullptr && g_collector_pool->was_allocated_from(buffer);
+  PF_REQUIRE(!m_queue.resource().is_null(), "Collector: no active collector");
+  return m_queue.resource().is_known_to(buffer);
 }
 
 void
 Collector::route_deallocate(const Buffer& buffer) PF_NOEXCEPT {
-  if (g_collector_pool != nullptr && g_collector_pool->was_allocated_from(buffer)) {
-    g_collector_pool->deallocate(buffer);
-  }
+  PF_REQUIRE(!m_queue.resource().is_null(), "Collector: no active collector");
+  PF_REQUIRE(m_queue.resource().is_known_to(buffer),
+             "Collector: buffer was not allocated from the collector pool");
+  m_queue.resource().pool.deallocate(buffer);
 }
 
 void
 CollectorQueueResource::deallocate(const Buffer& buffer) PF_NOEXCEPT {
   Collector::route_deallocate(buffer);
-}
-
-bool
-CollectorQueueResource::was_allocated_from(const Buffer& buffer) const PF_NOEXCEPT {
-  return Collector::is_known_block(buffer);
 }
 
 }
