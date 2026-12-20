@@ -62,7 +62,7 @@ set(PEDANTIC_COMPILE_OPTIONS
 # once libstdc++ guards those macros.
 # Also strict overflow std::chrono formatter is broken on gcc
 if(CMAKE_CXX_COMPILER_ID STREQUAL "GNU")
-  list(REMOVE PEDANTIC_COMPILE_OPTIONS -Wstrict-overflow=5)
+  list(REMOVE_ITEM PEDANTIC_COMPILE_OPTIONS -Wstrict-overflow=5)
   if (CMAKE_VERSION VERSION_GREATER_EQUAL 4.5)
     list(APPEND PEDANTIC_COMPILE_OPTIONS -Wno-undef)
   endif()
