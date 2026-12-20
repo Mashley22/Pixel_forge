@@ -122,7 +122,9 @@ PF_TEST_CASE("LoggerRef formatting helpers log through the erased reference",
   const std::string long_message(600, 'x');
   logger.info("{}", long_message);
   REQUIRE(backend.calls == 8);
-  REQUIRE(backend.last.msg == long_message);
+  REQUIRE(backend.last.msg.size() == pf::log::LoggerRef::message_buf_size);
+  REQUIRE(backend.last.msg ==
+          std::string_view(long_message).substr(0, pf::log::LoggerRef::message_buf_size));
 }
 
 PF_TEST_CASE("LoggerRef skips records below the referenced min_level",

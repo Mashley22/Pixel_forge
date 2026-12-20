@@ -6,7 +6,7 @@ module;
 #include <concepts>
 #include <cstddef>
 #include <format>
-#include <string>
+#include <span>
 #include <string_view>
 #include <type_traits>
 #include <utility>
@@ -15,6 +15,7 @@ module;
 
 export module PixelForge.logging:logger_ref;
 
+import PixelForge.core;
 import :record;
 
 export namespace pf::log {
@@ -30,7 +31,9 @@ export namespace pf::log {
  * are skipped before reaching the backend, and the formatting helpers skip
  * formatting when the requested level is below it. Backends without a
  * threshold always pass level filtering (equivalent to `Level::TRACE`).
- * Empty formatted messages are not dispatched.
+ * Formatting helpers use a fixed stack buffer and never allocate; messages
+ * are truncated to @ref message_buf_size. Empty formatted messages are not
+ * dispatched.
  */
 class LoggerRef {
 public:
@@ -75,24 +78,16 @@ public:
     if (!should_log(level)) return;
 
     std::array<char, message_buf_size> buffer{};
-    const auto result = std::format_to_n(
-        buffer.data(), message_buf_size, format, std::forward<Args>(args)...);
-    const auto written = static_cast<std::size_t>(result.out - buffer.data());
-    const auto required = static_cast<std::size_t>(result.size);
-    if (required == 0) return;
-
-    std::string overflow;
-    std::string_view message{buffer.data(), written};
-    if (required > written) {
-      overflow = std::format(format, std::forward<Args>(args)...);
-      message = overflow;
-    }
+    const std::size_t written = pf::fmt(std::span<char>{buffer.data(), buffer.size()},
+                                        format,
+                                        std::forward<Args>(args)...);
+    if (written == 0) return;
 
     m_log(m_object,
           Record{.time = std::chrono::system_clock::now(),
                  .level = level,
                  .id = current_thread_id_(),
-                 .msg = message});
+                 .msg = std::string_view{buffer.data(), written}});
   }
 
   template <class... Args>
