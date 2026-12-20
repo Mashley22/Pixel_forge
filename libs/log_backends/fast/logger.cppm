@@ -105,6 +105,12 @@ public:
       Collector::deallocate(block);
     }
 
+    [[nodiscard]] bool
+    was_allocated_from(const Buffer& block) const PF_NOEXCEPT {
+      if (m_pool.was_allocated_from(block)) return true;
+      return Collector::is_known_block(block);
+    }
+
     Allocator(const Buffer& storage, size_type block_count)
       : m_pool(pool_params_(storage, block_count)) {}
 
