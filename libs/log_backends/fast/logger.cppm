@@ -167,7 +167,7 @@ public:
    *        blocks onto the logger's own queue as they fill; a record that
    *        cannot fit the remaining capacity is split across blocks
    *
-   * An empty message is a no-op and consumes no sequence number.
+   * An empty message is a precondition failure (PF_REQUIRE).
    */
   void
   log(const Record& record) PF_NOEXCEPT {
