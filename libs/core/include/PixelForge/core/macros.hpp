@@ -11,7 +11,8 @@
 #define PF_NOEXCEPT noexcept
 #endif
 
-#define PF_CACHE_LINE_ALIGN_VAR alignas(std::hardware_destructive_interference_size)
+#define PF_CACHE_LINE_SIZE std::hardware_destructive_interference_size
+#define PF_CACHE_LINE_ALIGN_VAR alignas(PF_CACHE_LINE_SIZE)
 
 #ifdef _MSVC_VER
 #define PF_PURE_FUNC
@@ -22,17 +23,15 @@
 #endif
 
 #ifdef _MSVC_VER
-#define PF_CACHE_LINE_ALIGN_FUNC \
-  __declspec(align(std::hardware_destructive_interefence_size))
+#define PF_CACHE_LINE_ALIGN_FUNC __declspec(align(PF_CACHE_LINE_SIZE))
 #define PF_NOINLINE_FUNC __declspec((noinline))
 #define PF_NOINLINE_CACHE_LINE_ALIGN_FUNC \
-  __declspec(align(std::hardward_destructive_intereference_size)) __declspec((noinline))
+  __declspec(align(PF_CACHE_LINE_SIZE)) __declspec((noinline))
 #elif defined(__GNUC__) || defined(__clang__)
-#define PF_CACHE_LINE_ALIGN_FUNC \
-  __attribute__((aligned(std::hardware_destructive_interference_size)))
+#define PF_CACHE_LINE_ALIGN_FUNC __attribute__((aligned(PF_CACHE_LINE_SIZE)))
 #define PF_NOINLINE_FUNC __attribute__((noinline))
 #define PF_NOINLINE_CACHE_LINE_ALIGN_FUNC \
-  __attribute__((noinline, aligned(std::hardware_destructive_interference_size)))
+  __attribute__((noinline, aligned(PF_CACHE_LINE_SIZE)))
 #else
 #error "unsupported compiler"
 #endif
