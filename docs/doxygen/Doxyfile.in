@@ -3,8 +3,7 @@ PROJECT_BRIEF_DESCRIPTION = "High-performance C++26 library"
 PROJECT_LOGO           = ""
 
 # Input source directories
-INPUT                  = @CMAKE_CURRENT_SOURCE_DIR@/libs/core/include \
-                         @CMAKE_CURRENT_SOURCE_DIR@/libs/containers/include
+INPUT                  = @CMAKE_CURRENT_SOURCE_DIR@/libs
 
 # File patterns
 FILE_PATTERNS        = *.hpp *.h *.cpp *.cppm *.cc *.cxx
@@ -21,8 +20,11 @@ EXTRACT_STATIC        = YES
 EXTRACT_PURE_CPP      = YES
 USE_MD_FILES          = YES
 RECURSIVE             = YES
-RECURSION_DEPTH       = 1
-EXCLUDE               = extern/**
+# 0 means unlimited depth below INPUT (libs/ nests module partitions several levels deep).
+RECURSION_DEPTH       = 0
+EXCLUDE               = @CMAKE_CURRENT_SOURCE_DIR@/extern \
+                        @CMAKE_CURRENT_BINARY_DIR@ \
+                        @CMAKE_CURRENT_SOURCE_DIR@/.cache
 
 # Diagram options
 CLASS_DIAGRAMS        = YES
