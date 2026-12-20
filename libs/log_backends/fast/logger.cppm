@@ -162,12 +162,15 @@ public:
   PF_DELETE_MOVE_CONSTRUCTOR(Logger);
 
   Logger(const CreateParams& params)
-    : m_queue(Allocator(params.storage, params.block_count)) {}
+    : m_queue(Allocator(params.storage, params.block_count)) {
+    Collector::register_source(*this);
+  }
 
   // no flush: the current block's records are dropped, the queue is drained
   // by the queue destructor
   // NOLINTNEXTLINE(bugprone-exception-escape)
   ~Logger() PF_NOEXCEPT {
+    Collector::unregister_source(this);
     if (m_current != nullptr) {
       std::destroy_at(m_current);
       m_queue.resource().deallocate(

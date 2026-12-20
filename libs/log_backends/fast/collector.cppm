@@ -4,8 +4,10 @@ module;
 #include <cstddef>
 #include <cstdint>
 #include <memory>
+#include <mutex>
 #include <string_view>
 #include <utility>
+#include <vector>
 
 #include <PixelForge/core/macros.hpp>
 
@@ -142,6 +144,10 @@ public:
   // NOLINTNEXTLINE(bugprone-exception-escape)
   ~Collector() PF_NOEXCEPT {
     m_queue.clear();
+    {
+      const std::lock_guard<std::mutex> lock(m_sources_mutex);
+      m_sources.clear();
+    }
     if (g_buf == nullptr) return;
 
     {
@@ -170,6 +176,32 @@ public:
 
   static void
   route_deallocate(const Buffer& buffer) PF_NOEXCEPT;
+
+  template <typename Source>
+  static void
+  register_source(Source& source) PF_NOEXCEPT {
+    register_source_(
+        &source, +[](void* ptr) PF_NOEXCEPT -> std::size_t {
+          return try_transfer(*static_cast<Source*>(ptr));
+        });
+  }
+
+  static void
+  unregister_source(const void* source) PF_NOEXCEPT;
+
+  /**
+   * @brief Transfers every available block from all registered sources into
+   *        the collector queue
+   *
+   * @returns the number of blocks transferred
+   */
+  static std::size_t
+  try_collect_all() PF_NOEXCEPT;
+
+  static void
+  collect_all() PF_NOEXCEPT {
+    static_cast<void>(try_collect_all());
+  }
 
   template <typename Source>
   static auto&
@@ -249,9 +281,21 @@ public:
   }
 
 private:
+  using source_collect_func = std::size_t (*)(void*) PF_NOEXCEPT;
+
+  struct SourceEntry {
+    void* source;
+    source_collect_func collect;
+  };
+
+  static void
+  register_source_(void* source, source_collect_func collect) PF_NOEXCEPT;
+
   inline static std::byte* g_buf{nullptr};
   inline static dealloc_func g_deallocator{nullptr};
   inline static containers::LLQueue<Block, CollectorQueueResource> m_queue{};
+  inline static std::mutex m_sources_mutex{};
+  inline static std::vector<SourceEntry> m_sources{};
 };
 
 bool
@@ -271,6 +315,34 @@ Collector::route_deallocate(const Buffer& buffer) PF_NOEXCEPT {
 void
 CollectorQueueResource::deallocate(const Buffer& buffer) PF_NOEXCEPT {
   Collector::route_deallocate(buffer);
+}
+
+void
+Collector::register_source_(void* source, source_collect_func collect) PF_NOEXCEPT {
+  const std::lock_guard<std::mutex> lock(m_sources_mutex);
+  m_sources.push_back(SourceEntry{.source = source, .collect = collect});
+}
+
+void
+Collector::unregister_source(const void* source) PF_NOEXCEPT {
+  const std::lock_guard<std::mutex> lock(m_sources_mutex);
+  for (std::size_t i = 0; i < m_sources.size(); ++i) {
+    if (m_sources[i].source == source) {
+      m_sources[i] = m_sources.back();
+      m_sources.pop_back();
+      return;
+    }
+  }
+}
+
+std::size_t
+Collector::try_collect_all() PF_NOEXCEPT {
+  const std::lock_guard<std::mutex> lock(m_sources_mutex);
+  std::size_t count = 0;
+  for (const SourceEntry& entry : m_sources) {
+    count += entry.collect(entry.source);
+  }
+  return count;
 }
 
 }
