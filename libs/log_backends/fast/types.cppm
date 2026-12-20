@@ -6,6 +6,7 @@ module;
 #include <cstdint>
 #include <cstring>
 #include <limits>
+#include <span>
 
 #include <PixelForge/core/macros.hpp>
 
@@ -263,6 +264,18 @@ public:
   constexpr const Payload*
   first() const PF_NOEXCEPT {
     return &m_impl.impl.first;
+  }
+
+  /**
+   * @brief View of the block's payload region, excluding queue link and
+   *        runtime payload-chain bookkeeping
+   */
+  PF_PURE_FUNC [[nodiscard]]
+  constexpr std::span<const std::byte>
+  payload_bytes() const PF_NOEXCEPT {
+    const auto* begin = pointer_cast<const std::byte*>(first());
+    const auto* block_begin = pointer_cast<const std::byte*>(this);
+    return {begin, block_size - static_cast<size_type>(begin - block_begin)};
   }
 
 private:

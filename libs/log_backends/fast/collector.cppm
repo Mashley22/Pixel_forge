@@ -3,8 +3,10 @@ module;
 #include <bit>
 #include <cstddef>
 #include <cstdint>
+#include <fstream>
 #include <memory>
 #include <mutex>
+#include <string>
 #include <string_view>
 #include <utility>
 #include <vector>
@@ -214,6 +216,18 @@ public:
         []() PF_NOEXCEPT { static_cast<void>(Collector::try_collect_all()); });
   }
 
+  /**
+   * @brief Drains the collector queue and writes each block's payload region to
+   *        a binary file
+   *
+   * @param path destination file path
+   * @param truncate when true replace existing file contents, otherwise append
+   *
+   * @returns the number of blocks written
+   */
+  static std::size_t
+  dump_to_file(std::string_view path, bool truncate = false);
+
 private:
   inline static std::byte* g_buf{nullptr};
   inline static dealloc_func g_deallocator{nullptr};
@@ -267,6 +281,25 @@ Collector::try_collect_all() PF_NOEXCEPT {
   for (Logger* logger : m_loggers) {
     while (try_collect_one(*logger))
       ++count;
+  }
+  return count;
+}
+
+std::size_t
+Collector::dump_to_file(std::string_view path, bool truncate) {
+  std::ofstream file(std::string{path},
+                     std::ios::binary | (truncate ? std::ios::trunc : std::ios::app));
+  PF_REQUIRE(file.is_open(), "Collector: failed to open log dump file");
+  PF_REQUIRE(!m_queue.resource().is_null(), "Collector: no active collector");
+
+  const std::lock_guard<std::mutex> lock(m_loggers_mutex);
+  std::size_t count = 0;
+  while (auto block = m_queue.try_pop()) {
+    const std::span<const std::byte> bytes = block->payload_bytes();
+    file.write(pointer_cast<const char*>(bytes.data()),
+               static_cast<std::streamsize>(bytes.size()));
+    PF_REQUIRE(file.good(), "Collector: failed to write log dump file");
+    ++count;
   }
   return count;
 }
