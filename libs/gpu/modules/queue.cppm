@@ -10,6 +10,7 @@ module;
 export module PixelForge.gpu:queue;
 
 import PixelForge.core;
+import :instance;
 
 export namespace pf::gpu {
 
@@ -23,7 +24,7 @@ export namespace pf::gpu {
  *@pre @p physical is not VK_NULL_HANDLE
  */
 [[nodiscard]] std::uint32_t
-count_queue_families(VkPhysicalDevice physical) PF_NOEXCEPT;
+count_queue_families(PhysicalDevice physical) PF_NOEXCEPT;
 
 /**
  *@brief Vulkan two-call enumeration into caller-provided storage: fill the
@@ -36,7 +37,7 @@ count_queue_families(VkPhysicalDevice physical) PF_NOEXCEPT;
  *@pre @p physical is not VK_NULL_HANDLE and @p out is non-empty
  */
 [[nodiscard]] std::uint32_t
-queue_families(VkPhysicalDevice physical,
+queue_families(PhysicalDevice physical,
                std::span<VkQueueFamilyProperties> out) PF_NOEXCEPT;
 
 /**
@@ -66,20 +67,20 @@ device_queue(VkDevice device, std::uint32_t family) PF_NOEXCEPT;
 namespace pf::gpu {
 
 [[nodiscard]] std::uint32_t
-count_queue_families(VkPhysicalDevice physical) PF_NOEXCEPT {
-  PF_REQUIRE(physical != VK_NULL_HANDLE, "physical device handle is null");
+count_queue_families(PhysicalDevice physical) PF_NOEXCEPT {
+  PF_REQUIRE(physical.handle() != VK_NULL_HANDLE, "physical device handle is null");
   std::uint32_t count = 0;
-  vkGetPhysicalDeviceQueueFamilyProperties(physical, &count, nullptr);
+  vkGetPhysicalDeviceQueueFamilyProperties(physical.handle(), &count, nullptr);
   return count;
 }
 
 [[nodiscard]] std::uint32_t
-queue_families(VkPhysicalDevice physical,
+queue_families(PhysicalDevice physical,
                std::span<VkQueueFamilyProperties> out) PF_NOEXCEPT {
-  PF_REQUIRE(physical != VK_NULL_HANDLE, "physical device handle is null");
+  PF_REQUIRE(physical.handle() != VK_NULL_HANDLE, "physical device handle is null");
   PF_REQUIRE(!out.empty(), "queue family storage span is empty");
   std::uint32_t count = static_cast<std::uint32_t>(out.size());
-  vkGetPhysicalDeviceQueueFamilyProperties(physical, &count, out.data());
+  vkGetPhysicalDeviceQueueFamilyProperties(physical.handle(), &count, out.data());
   return count;
 }
 

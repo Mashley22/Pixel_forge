@@ -11,11 +11,37 @@ export module PixelForge.gpu:instance;
 
 import PixelForge.core;
 
+#ifndef PF_GPU_MAX_PHYSICAL_DEVICES
+#define PF_GPU_MAX_PHYSICAL_DEVICES 16
+#endif
+
 namespace pf::gpu {
 inline bool g_loader_initialized = false;
 }
 
 export namespace pf::gpu {
+
+class PhysicalDevice {
+public:
+
+  static constexpr std::size_t max_count = PF_GPU_MAX_PHYSICAL_DEVICES;
+
+  constexpr PhysicalDevice() PF_NOEXCEPT = default;
+  constexpr PhysicalDevice(VkPhysicalDevice device) : m_handle(device) {}
+
+  [[nodiscard]] constexpr VkPhysicalDevice
+  handle() const {
+    return m_handle;
+  }
+
+  [[nodiscard]] constexpr VkPhysicalDevice
+  handle() {
+    return m_handle;
+  }
+
+private:
+  VkPhysicalDevice m_handle{VK_NULL_HANDLE};
+};
 
 /**
  *@brief Vulkan API failure carrying the native VkResult
@@ -206,10 +232,14 @@ public:
    * device list
    */
   [[nodiscard]] std::uint32_t
-  physical_devices(std::span<VkPhysicalDevice> out) const {
+  physical_devices(std::span<PhysicalDevice> out) const {
     PF_REQUIRE(!out.empty());
-    std::uint32_t count = static_cast<std::uint32_t>(out.size());
-    throw_on_failure(vkEnumeratePhysicalDevices(m_instance, &count, out.data()));
+    std::array<VkPhysicalDevice, PhysicalDevice::max_count> native_phys_devices{VK_NULL_HANDLE};
+    auto count = static_cast<uint32_t>(native_phys_devices.size());
+    throw_on_failure(vkEnumeratePhysicalDevices(m_instance, &count, native_phys_devices.data()));
+    for (std::size_t i = 0; i < std::min(static_cast<uint64_t>(count), out.size()); i++) {
+      out[i] = native_phys_devices[i];
+    }
     return count;
   }
 

@@ -1,7 +1,6 @@
 module;
 
 #include <cstdint>
-#include <span>
 
 #include <PixelForge/core/macros.hpp>
 #include <volk.h>
@@ -31,8 +30,8 @@ public:
    *@param physical physical device to create the logical device on
    *@param queue_family queue family to enable a single queue from
    */
-  explicit LogicalDevice(VkPhysicalDevice physical, std::uint32_t queue_family) {
-    PF_REQUIRE(physical != VK_NULL_HANDLE, "physical device handle is null");
+  explicit LogicalDevice(PhysicalDevice physical, std::uint32_t queue_family) {
+    PF_REQUIRE(physical.handle() != VK_NULL_HANDLE, "physical device handle is null");
 
     const float queue_priority = 1.0f;
     VkDeviceQueueCreateInfo queue_info{};
@@ -46,7 +45,7 @@ public:
     create_info.queueCreateInfoCount = 1;
     create_info.pQueueCreateInfos = &queue_info;
 
-    throw_on_failure(vkCreateDevice(physical, &create_info, nullptr, &m_device));
+    throw_on_failure(vkCreateDevice(physical.handle(), &create_info, nullptr, &m_device));
     volkLoadDevice(m_device);
   }
 

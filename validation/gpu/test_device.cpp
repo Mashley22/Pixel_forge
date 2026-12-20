@@ -79,11 +79,11 @@ PF_TEST_CASE("physical device enumeration", "[gpu]") {
     SKIP("no vulkan device present");
   }
 
-  std::vector<VkPhysicalDevice> handles(count);
+  std::vector<pf::gpu::PhysicalDevice> handles(count);
   const auto n = instance->physical_devices(handles);
   CHECK(n <= handles.size());
   for (std::uint32_t i = 0; i < n; ++i) {
-    CHECK(handles[i] != VK_NULL_HANDLE);
+    CHECK(handles[i].handle() != VK_NULL_HANDLE);
   }
 }
 
@@ -101,10 +101,10 @@ PF_TEST_CASE("logical device creation and move", "[gpu]") {
     SKIP("no vulkan device present");
   }
 
-  std::vector<VkPhysicalDevice> devices(count);
+  std::vector<pf::gpu::PhysicalDevice> devices(count);
   const auto n = instance->physical_devices(devices);
   REQUIRE(n > 0);
-  const VkPhysicalDevice device = devices.front();
+  const VkPhysicalDevice device = devices.front().handle();
 
   const std::uint32_t family_count = pf::gpu::count_queue_families(device);
   std::vector<VkQueueFamilyProperties> families(family_count);
