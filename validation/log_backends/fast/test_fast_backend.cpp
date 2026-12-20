@@ -4,9 +4,13 @@
 #include <cstddef>
 #include <cstdint>
 #include <cstring>
+#include <filesystem>
+#include <fstream>
+#include <iterator>
 #include <new>
 #include <string>
 #include <string_view>
+#include <system_error>
 #include <type_traits>
 #include <utility>
 
@@ -767,6 +771,48 @@ PF_TEST_CASE("Collector drains registered logger queues into its own queue",
   }
 
   REQUIRE(Collector::try_collect_all() == 0);
+}
+
+PF_TEST_CASE("Collector dumps collected blocks to a file", "[log][backends][fast]") {
+  Collector collector{collector_storage_alloc, collector_storage_dealloc};
+
+  constexpr std::size_t block_count = 8;
+  alignas(Payload) std::array<std::byte, block_count * block_size> storage{};
+  Logger logger({.storage = Buffer{.data = storage.data(), .size = storage.size()},
+                 .block_count = block_count});
+
+  pf::log::Record record{};
+  const std::string message(2 * block_size, 'd');
+  record.msg = message;
+  logger.log(record);
+
+  const std::size_t collected = Collector::try_collect_all();
+  REQUIRE(collected >= 2);
+
+  const std::filesystem::path path =
+      std::filesystem::temp_directory_path() /
+      ("pf_fast_collector_dump_" +
+       std::to_string(std::chrono::steady_clock::now().time_since_epoch().count()) +
+       ".bin");
+  std::error_code error;
+  std::filesystem::remove(path, error);
+
+  const std::size_t dumped = Collector::dump_to_file(path.string(), true);
+  REQUIRE(dumped == collected);
+  REQUIRE(Collector::dump_to_file(path.string()) == 0);
+
+  Block probe;
+  const std::size_t expected_bytes = dumped * probe.payload_bytes().size();
+  REQUIRE(std::filesystem::file_size(path) == expected_bytes);
+
+  std::ifstream file(path, std::ios::binary);
+  REQUIRE(file.is_open());
+  const std::string contents((std::istreambuf_iterator<char>(file)),
+                             std::istreambuf_iterator<char>());
+  REQUIRE(contents.find(std::string(64, 'd')) != std::string::npos);
+
+  file.close();
+  std::filesystem::remove(path, error);
 }
 
 }
