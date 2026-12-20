@@ -3,11 +3,9 @@ module;
 #include <tuple>
 #include <utility>
 
-export module PixelForge.logging:backend.combined;
+export module PixelForge.core:log.backend.combined;
 
-import :record;
-
-import PixelForge.core;
+import :log.record;
 
 export namespace pf::log {
 

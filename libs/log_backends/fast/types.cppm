@@ -15,7 +15,6 @@ export module PixelForge.logging.backends.fast:types;
 import PixelForge.core;
 import PixelForge.containers;
 import PixelForge.mem;
-import PixelForge.logging;
 
 namespace pf::log::fast_backend {
 

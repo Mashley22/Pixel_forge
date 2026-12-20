@@ -15,7 +15,6 @@ export module PixelForge.logging.backends.fast:logger;
 import PixelForge.core;
 import PixelForge.mem;
 import PixelForge.containers;
-import PixelForge.logging;
 import :types;
 import :collector;
 

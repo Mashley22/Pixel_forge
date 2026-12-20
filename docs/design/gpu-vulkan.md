@@ -58,7 +58,7 @@ CMake wiring:
 
 - New target `PixelForge_gpu` (object library), registered like the other
   subsystems via `target_cxx_modules_public`, linked against
-  `PixelForge_core`, `PixelForge_mem`, `PixelForge_logging`,
+  `PixelForge_core` (including logging), `PixelForge_mem`,
   `PixelForge_containers`, and `PixelForge_alloc` (page-backed staging;
   unused by the early phases).
 - `find_package(Vulkan REQUIRED)` for headers; `volk` built from source as

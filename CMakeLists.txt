@@ -34,7 +34,6 @@ include(cmake/utils.cmake)
 
 add_library(PixelForge_core OBJECT)
 add_library(PixelForge_containers OBJECT)
-add_library(PixelForge_logging OBJECT)
 add_library(PixelForge_mem OBJECT)
 add_library(PixelForge_log_backends OBJECT)
 add_library(PixelForge_alloc OBJECT)

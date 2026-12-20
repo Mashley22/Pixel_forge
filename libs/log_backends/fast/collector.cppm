@@ -212,8 +212,9 @@ public:
    */
   [[nodiscard]] static Job
   collect_job() PF_NOEXCEPT {
-    return Job::craft(
-        []() PF_NOEXCEPT { static_cast<void>(Collector::try_collect_all()); });
+    return Job::craft([](const log::LoggerRef&) PF_NOEXCEPT {
+      static_cast<void>(Collector::try_collect_all());
+    });
   }
 
   /**

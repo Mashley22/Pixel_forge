@@ -1,6 +1,5 @@
 target_link_libraries(PixelForge_alloc
   PRIVATE
-    PixelForge_logging
     PixelForge_mem
     PixelForge_core
 )

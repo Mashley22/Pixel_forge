@@ -8,7 +8,7 @@ module;
 
 #include <PixelForge/core/macros.hpp>
 
-export module PixelForge.logging:record;
+export module PixelForge.core:log.record;
 
 export namespace pf::log {
 

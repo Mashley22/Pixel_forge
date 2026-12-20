@@ -9,11 +9,10 @@ module;
 
 #include <PixelForge/core/macros.hpp>
 
-export module PixelForge.logging:backend.console;
+export module PixelForge.core:log.backend.console;
 
-import :record;
-
-import PixelForge.core;
+import :log.record;
+import :utils;
 
 export namespace pf::log {
 

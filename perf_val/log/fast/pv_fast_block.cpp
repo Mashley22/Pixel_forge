@@ -1,6 +1,5 @@
 import Benchpp;
 import PixelForge.core;
-import PixelForge.logging;
 import PixelForge.logging.backends.fast;
 
 #include <array>

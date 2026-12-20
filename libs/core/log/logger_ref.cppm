@@ -13,10 +13,10 @@ module;
 
 #include <PixelForge/core/macros.hpp>
 
-export module PixelForge.logging:logger_ref;
+export module PixelForge.core:log.logger_ref;
 
-import PixelForge.core;
-import :record;
+import :log.record;
+import :utils;
 
 export namespace pf::log {
 
