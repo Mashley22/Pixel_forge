@@ -60,6 +60,10 @@ set(PEDANTIC_COMPILE_OPTIONS
 # clang builds keep -Wundef as an error, so undefined macro regressions
 # are still caught by the clang side of the validation matrix. Remove this
 # once libstdc++ guards those macros.
-if(CMAKE_CXX_COMPILER_ID STREQUAL "GNU" AND CMAKE_VERSION VERSION_GREATER_EQUAL 4.5)
-  list(APPEND PEDANTIC_COMPILE_OPTIONS -Wno-undef)
+# Also strict overflow std::chrono formatter is broken on gcc
+if(CMAKE_CXX_COMPILER_ID STREQUAL "GNU")
+  list(REMOVE PEDANTIC_COMPILE_OPTIONS -Wstrict-overflow=5)
+  if (CMAKE_VERSION VERSION_GREATER_EQUAL 4.5)
+    list(APPEND PEDANTIC_COMPILE_OPTIONS -Wno-undef)
+  endif()
 endif()
