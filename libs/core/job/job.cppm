@@ -10,6 +10,7 @@ module;
 
 export module PixelForge.core:job;
 
+import :buffer;
 import :require;
 
 export namespace pf {
@@ -24,13 +25,13 @@ export namespace pf {
  * payload_bytes may be placement-new'ed and driven by a hand-written
  * invoke.
  */
-struct Job {
+struct PF_CACHE_LINE_ALIGN_VAR Job {
   using invoke_fn = void (*)(Job&) PF_NOEXCEPT;
 
-  static constexpr std::size_t payload_bytes = 64;
+  static constexpr std::size_t payload_bytes = PF_CACHE_LINE_SIZE - sizeof(invoke_fn);
 
   invoke_fn invoke;
-  std::array<std::byte, payload_bytes> payload;
+  std::array<std::byte, payload_bytes> payload_storage;
 
   Job() PF_NOEXCEPT = default;
 
@@ -43,7 +44,23 @@ struct Job {
   [[nodiscard]] T&
   payload_as() PF_NOEXCEPT {
     // NOLINTNEXTLINE(bugprone-casting-through-void) — keeps -Wcast-align quiet
-    return *std::launder(static_cast<T*>(static_cast<void*>(payload.data())));
+    return *std::launder(static_cast<T*>(static_cast<void*>(payload_storage.data())));
+  }
+
+  /**
+   *@brief Non-owning mutable view over the payload region
+   */
+  [[nodiscard]] Buffer
+  payload() PF_NOEXCEPT {
+    return Buffer::from(payload_storage.data(), payload_storage.size());
+  }
+
+  /**
+   *@brief Non-owning read-only view over the payload region
+   */
+  [[nodiscard]] BufferView
+  payload() const PF_NOEXCEPT {
+    return BufferView::from(payload_storage.data(), payload_storage.size());
   }
 
   /**
@@ -73,7 +90,8 @@ struct Job {
                   "craft'ed callables must be trivially destructible");
 
     Job job{};
-    ::new (static_cast<void*>(job.payload.data())) fn_t(std::forward<CallableT>(fn));
+    ::new (static_cast<void*>(job.payload_storage.data()))
+        fn_t(std::forward<CallableT>(fn));
     job.invoke = [](Job& self) PF_NOEXCEPT {
       fn_t& callable = self.payload_as<fn_t>();
       callable();
@@ -85,6 +103,7 @@ struct Job {
 
 static_assert(std::is_trivially_default_constructible_v<Job>);
 static_assert(std::is_trivially_copyable_v<Job>);
-static_assert(sizeof(Job) == sizeof(Job::invoke_fn) + Job::payload_bytes);
+static_assert(sizeof(Job) == PF_CACHE_LINE_SIZE);
+static_assert(alignof(Job) == PF_CACHE_LINE_SIZE);
 
 }
