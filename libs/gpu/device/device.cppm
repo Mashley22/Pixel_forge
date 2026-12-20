@@ -19,19 +19,23 @@ export namespace pf::gpu {
  * Creates an instance with no layers or extensions enabled. The owner is
  * singular and the handle may be moved; destruction releases the instance.
  * Creation and destruction update process-global volk entry points, so
- * they must not overlap other GPU activity.
+ * they must not overlap other GPU activity and require the Vulkan loader to
+ * already be initialized (hold a LoaderGuard).
  */
 class Instance {
 public:
   /**
    *@brief Create a Vulkan instance for the named application
    *
+   *@pre the Vulkan loader is initialized (see LoaderGuard)
    *@param app_name application name reported to the driver
    *@param api_version Vulkan API version to request
    */
   explicit Instance(const char* app_name,
                     std::uint32_t api_version = VK_API_VERSION_1_3) {
-    initialize();
+    PF_REQUIRE(is_initialized(),
+               "Vulkan loader not initialized: hold a LoaderGuard while using the GPU "
+               "layer");
 
     VkApplicationInfo app_info{};
     app_info.sType = VK_STRUCTURE_TYPE_APPLICATION_INFO;
