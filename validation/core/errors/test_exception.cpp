@@ -4,10 +4,13 @@
 #include <stdexcept>
 #include <string>
 #include <string_view>
+#include <type_traits>
 
 import PixelForge.core;
 
 namespace pf {
+
+static_assert(std::has_virtual_destructor_v<Exception>);
 
 PF_TEST_CASE("string view message", "[core][errors]") {
   const Exception e{std::string_view{"hello world"}};
