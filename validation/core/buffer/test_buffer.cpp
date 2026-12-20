@@ -33,6 +33,25 @@ PF_TEST_CASE("from_type", "[core][Buffer]") {
   const BufferView view = BufferView::from_type(&const_value);
   REQUIRE(view.data == reinterpret_cast<const std::byte*>(&const_value));
   REQUIRE(view.size == sizeof(int));
+
+  std::array<int, 4> values{1, 2, 3, 4};
+  const Buffer sized = Buffer::from_type(values.data(), 2);
+  REQUIRE(sized.data == reinterpret_cast<std::byte*>(values.data()));
+  REQUIRE(sized.size == 2 * sizeof(int));
+
+  const std::span<int> values_span{values};
+  const Buffer from_span = Buffer::from_type(values_span);
+  REQUIRE(from_span.data == reinterpret_cast<std::byte*>(values.data()));
+  REQUIRE(from_span.size == values_span.size_bytes());
+
+  const Buffer sized_span = Buffer::from_type(values_span, 2);
+  REQUIRE(sized_span.data == reinterpret_cast<std::byte*>(values.data()));
+  REQUIRE(sized_span.size == 2 * sizeof(int));
+
+  const std::span<const int> const_span{values};
+  const BufferView const_view = BufferView::from_type(const_span);
+  REQUIRE(const_view.data == reinterpret_cast<const std::byte*>(values.data()));
+  REQUIRE(const_view.size == const_span.size_bytes());
 }
 
 PF_TEST_CASE("as_objects", "[core][Buffer][ObjectStorage]") {

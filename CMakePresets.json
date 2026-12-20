@@ -57,17 +57,6 @@
         }
       },
       {
-        "name": "gcc_release_validation",
-        "displayName": "gcc release validation",
-        "description": "release gcc build for the unit tests",
-        "inherits": "release_base",
-        "cacheVariables": {
-          "PIXELFORGE_TEST": "ON",
-          "CMAKE_C_COMPILER": "gcc",
-          "CMAKE_CXX_COMPILER": "g++"
-        }
-      },
-      {
         "name": "perf_val",
         "displayName": "perf val",
         "description": "clang build for the performance validation",
@@ -145,10 +134,6 @@
     {
       "name": "gcc_debug_validation",
       "configurePreset": "gcc_debug_validation"
-    },
-    {
-      "name": "gcc_release_validation",
-      "configurePreset": "gcc_release_validation"
     },
     {
       "name": "perf_val",

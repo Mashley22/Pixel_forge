@@ -3,6 +3,7 @@ module;
 #include <array>
 #include <cstddef>
 #include <new>
+#include <span>
 #include <type_traits>
 #include <utility>
 
@@ -52,7 +53,7 @@ struct PF_CACHE_LINE_ALIGN_VAR Job {
    */
   [[nodiscard]] Buffer
   payload() PF_NOEXCEPT {
-    return Buffer::from(payload_storage.data(), payload_storage.size());
+    return Buffer::from_type(std::span{payload_storage});
   }
 
   /**
@@ -60,7 +61,7 @@ struct PF_CACHE_LINE_ALIGN_VAR Job {
    */
   [[nodiscard]] BufferView
   payload() const PF_NOEXCEPT {
-    return BufferView::from(payload_storage.data(), payload_storage.size());
+    return BufferView::from_type(std::span{payload_storage});
   }
 
   /**
