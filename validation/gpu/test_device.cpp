@@ -86,3 +86,54 @@ PF_TEST_CASE("physical device enumeration", "[gpu]") {
     CHECK(handles[i] != VK_NULL_HANDLE);
   }
 }
+
+PF_TEST_CASE("logical device creation and move", "[gpu]") {
+  if (!loader_available()) {
+    SKIP("no vulkan loader present");
+  }
+  pf::gpu::LoaderGuard guard;
+
+  auto instance = make_instance();
+  REQUIRE(instance.has_value());
+
+  const std::uint32_t count = instance->count_physical_devices();
+  if (count == 0) {
+    SKIP("no vulkan device present");
+  }
+
+  std::vector<VkPhysicalDevice> devices(count);
+  const auto n = instance->physical_devices(devices);
+  REQUIRE(n > 0);
+  const VkPhysicalDevice device = devices.front();
+
+  const std::uint32_t family_count = pf::gpu::count_queue_families(device);
+  std::vector<VkQueueFamilyProperties> families(family_count);
+  REQUIRE(pf::gpu::queue_families(device, families) == family_count);
+
+  auto family = pf::gpu::compute_queue_family(families);
+  if (!family.has_value()) {
+    SKIP("no compute-capable queue family");
+  }
+
+  pf::gpu::LogicalDevice logical{device, *family};
+  REQUIRE(logical.handle() != VK_NULL_HANDLE);
+  REQUIRE(pf::gpu::device_queue(logical.handle(), *family) != VK_NULL_HANDLE);
+
+  pf::gpu::LogicalDevice moved{std::move(logical)};
+  REQUIRE(moved.handle() != VK_NULL_HANDLE);
+  REQUIRE(pf::gpu::device_queue(moved.handle(), *family) != VK_NULL_HANDLE);
+  REQUIRE(logical.handle() == VK_NULL_HANDLE);
+
+  logical = std::move(moved);
+  REQUIRE(logical.handle() != VK_NULL_HANDLE);
+  REQUIRE(pf::gpu::device_queue(logical.handle(), *family) != VK_NULL_HANDLE);
+  REQUIRE(moved.handle() == VK_NULL_HANDLE);
+}
+
+#ifdef PIXELFORGE_REQUIRE_THROWS_ON_FAILURE
+
+PF_TEST_CASE("logical device requires a physical device", "[gpu]") {
+  REQUIRE_PF_REQUIRE_FAIL((pf::gpu::LogicalDevice{VK_NULL_HANDLE, 0}));
+}
+
+#endif
