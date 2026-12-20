@@ -2,6 +2,7 @@ module;
 
 #include <concepts>
 #include <string_view>
+#include <type_traits>
 
 #include <PixelForge/core/macros.hpp>
 

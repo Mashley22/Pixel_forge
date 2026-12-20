@@ -1,7 +1,10 @@
 module;
 
+#include <algorithm>
+#include <array>
 #include <concepts>
 #include <string_view>
+#include <type_traits>
 
 export module PixelForge.core:meta.intToStr;
 
