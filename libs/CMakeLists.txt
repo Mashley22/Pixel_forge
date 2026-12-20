@@ -5,3 +5,4 @@ add_subdirectory(log)
 add_subdirectory(log_backends)
 
 # always at the end!
+add_subdirectory(alloc)
