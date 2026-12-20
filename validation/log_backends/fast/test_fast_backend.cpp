@@ -726,6 +726,30 @@ PF_TEST_CASE("Logger pool exhaustion recycles queued blocks back through pop",
                            logger.current_block()->first()->data().size()) == record.msg);
 }
 
+PF_TEST_CASE("Logger min_level filters records before allocation",
+             "[log][backends][fast]") {
+  Collector collector{collector_storage_alloc, collector_storage_dealloc};
+
+  constexpr std::size_t block_count = 8;
+  alignas(Payload) std::array<std::byte, block_count * block_size> storage{};
+  Logger logger({.storage = Buffer{.data = storage.data(), .size = storage.size()},
+                 .block_count = block_count});
+  logger.min_level = pf::log::Level::WARNING;
+
+  pf::log::Record record{};
+  record.level = pf::log::Level::INFO;
+  record.msg = "skip";
+  logger.log(record);
+  REQUIRE(logger.current_block() == nullptr);
+  REQUIRE(logger.queue().empty());
+
+  record.level = pf::log::Level::WARNING;
+  record.msg = "keep";
+  logger.log(record);
+  REQUIRE(logger.current_block() != nullptr);
+  REQUIRE(logger.current_block()->first()->size == record.msg.size());
+}
+
 PF_TEST_CASE("Collector drains registered logger queues into its own queue",
              "[log][backends][fast]") {
   Collector collector{collector_storage_alloc, collector_storage_dealloc};

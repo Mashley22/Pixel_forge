@@ -166,6 +166,13 @@ public:
     Collector::register_logger(this);
   }
 
+  /**
+   * @brief Minimum level this logger accepts; records below it are dropped
+   */
+  // public configuration member, mirrors ConsoleBackend::min_level
+  // NOLINTNEXTLINE(cppcoreguidelines-non-private-member-variables-in-classes)
+  Level min_level{Level::TRACE};
+
   // no flush: the current block's records are dropped, the queue is drained
   // by the queue destructor
   // NOLINTNEXTLINE(bugprone-exception-escape)
@@ -189,6 +196,7 @@ public:
   void
   log(const Record& record) PF_NOEXCEPT {
     PF_REQUIRE(!record.msg.empty());
+    if (record.level < min_level) return;
 
     const std::uint64_t seq = next_sequence();
 
