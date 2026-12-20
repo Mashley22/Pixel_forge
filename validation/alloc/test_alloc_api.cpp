@@ -13,6 +13,7 @@ import PixelForge.core;
 
 PF_TEST_CASE("Alloc commit API surface", "[alloc][api]") {
   using pf::Flag;
+  using pf::alloc::PageSize;
   using pf::alloc::Protection;
   using pf::alloc::ProtectionFlags;
   using pf::alloc::Reservation;
@@ -28,6 +29,8 @@ PF_TEST_CASE("Alloc commit API surface", "[alloc][api]") {
   STATIC_REQUIRE(std::is_default_constructible_v<Reservation>);
   STATIC_REQUIRE(std::is_constructible_v<Reservation, std::size_t>);
   STATIC_REQUIRE(std::is_constructible_v<Reservation, std::size_t, std::size_t>);
+  STATIC_REQUIRE(
+      std::is_constructible_v<Reservation, std::size_t, std::size_t, PageSize>);
   STATIC_REQUIRE(
       !std::is_constructible_v<Reservation, std::size_t, std::size_t, std::size_t>);
   STATIC_REQUIRE(!std::is_copy_constructible_v<Reservation>);
@@ -61,6 +64,9 @@ PF_TEST_CASE("Alloc commit API surface", "[alloc][api]") {
   STATIC_REQUIRE(std::is_same_v<decltype(std::declval<const Reservation&>().data()),
                                 const std::byte*>);
   STATIC_REQUIRE(std::is_same_v<decltype(pf::alloc::native_page_size()), std::size_t>);
+  STATIC_REQUIRE(std::is_same_v<decltype(pf::alloc::large_page_size()), std::size_t>);
+  STATIC_REQUIRE(std::is_same_v<decltype(std::declval<const Reservation&>().page_size()),
+                                std::size_t>);
 
   STATIC_REQUIRE(read_write == Protection::read_write);
   STATIC_REQUIRE(read_execute.val() ==

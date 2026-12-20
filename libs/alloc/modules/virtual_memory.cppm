@@ -5,6 +5,8 @@ module;
 #include <cerrno>
 #include <cstddef>
 #include <cstdint>
+#include <cstdio>
+#include <cstring>
 #include <limits>
 #include <new>
 #include <utility>
@@ -30,6 +32,17 @@ import PixelForge.mem;
 export namespace pf::alloc {
 
 using size_type = std::size_t;
+
+/**
+ *@brief Page granularity requested for a reservation
+ *
+ * `large` requests the operating system's large-page granularity as a
+ * best-effort hint; it falls back to the native page size where unsupported.
+ */
+enum class PageSize : std::uint8_t {
+  normal,
+  large,
+};
 
 /**
  *@brief Page access permissions for a reserved or committed range
@@ -70,9 +83,12 @@ public:
    * commit() or commit_lazy().
    *
    *@param size byte length to reserve
-   *@param alignment required base alignment, 0 selects native page alignment
+   *@param alignment required base alignment, 0 selects page-size alignment
+   *@param page_size page granularity to request (large may fall back)
    */
-  explicit Reservation(size_type size, size_type alignment = 0);
+  explicit Reservation(size_type size,
+                       size_type alignment = 0,
+                       PageSize page_size = PageSize::normal);
 
   Reservation(const Reservation&) = delete;
   Reservation&
@@ -90,6 +106,10 @@ public:
 
   [[nodiscard]] size_type
   alignment() const PF_NOEXCEPT;
+
+  /** Effective page granularity used for alignment and commit ranges */
+  [[nodiscard]] size_type
+  page_size() const PF_NOEXCEPT;
 
   /** Base address of the reserved virtual range, null when is_null() */
   [[nodiscard]] std::byte*
@@ -182,6 +202,12 @@ private:
 [[nodiscard]] size_type
 native_page_size() PF_NOEXCEPT;
 
+/**
+ *@brief Operating system large-page size, or 0 if large pages are unavailable
+ */
+[[nodiscard]] size_type
+large_page_size() PF_NOEXCEPT;
+
 } // namespace pf::alloc
 
 namespace pf::alloc::detail {
@@ -270,7 +296,8 @@ touch_range_writable(void* addr, size_type size) {
 }
 
 static void
-apply_commit(void* addr, size_type size, ProtectionFlags flags, bool lazy) {
+apply_commit(
+    void* addr, size_type size, size_type touch_size, ProtectionFlags flags, bool lazy) {
 #if defined(_WIN32)
   const size_type page_size = pf::alloc::native_page_size();
   const DWORD target_protection = to_native_protection(flags);
@@ -301,7 +328,7 @@ apply_commit(void* addr, size_type size, ProtectionFlags flags, bool lazy) {
 
   if (needs_touch) {
     set_protection(addr, size, ProtectionFlags(Protection::read_write));
-    touch_range_writable(addr, size);
+    touch_range_writable(addr, touch_size);
     set_protection(addr, size, flags);
   }
 #else
@@ -311,7 +338,7 @@ apply_commit(void* addr, size_type size, ProtectionFlags flags, bool lazy) {
   }
 
   set_protection(addr, size, ProtectionFlags(Protection::read_write));
-  touch_range_writable(addr, size);
+  touch_range_writable(addr, touch_size);
   set_protection(addr, size, flags);
 #endif
 }
@@ -348,6 +375,39 @@ decommit_range(void* addr, size_type size) {
 #endif
 }
 
+#if defined(__linux__)
+[[nodiscard]] static size_type
+read_decimal_file(const char* path) PF_NOEXCEPT {
+  std::FILE* file = std::fopen(path, "r");
+  if (file == nullptr) {
+    return 0;
+  }
+  unsigned long long value = 0;
+  const int matched = std::fscanf(file, "%llu", &value);
+  (void) std::fclose(file);
+  if (matched != 1 ||
+      value > static_cast<unsigned long long>(std::numeric_limits<size_type>::max())) {
+    return 0;
+  }
+  return static_cast<size_type>(value);
+}
+
+[[nodiscard]] static bool
+transparent_huge_pages_enabled() PF_NOEXCEPT {
+  std::FILE* file = std::fopen("/sys/kernel/mm/transparent_hugepage/enabled", "r");
+  if (file == nullptr) {
+    return false;
+  }
+  char line[256];
+  const char* contents = std::fgets(line, static_cast<int>(sizeof(line)), file);
+  (void) std::fclose(file);
+  if (contents == nullptr) {
+    return false;
+  }
+  return std::strstr(contents, "[never]") == nullptr;
+}
+#endif
+
 } // namespace pf::alloc::detail
 
 namespace pf::alloc {
@@ -365,19 +425,51 @@ native_page_size() PF_NOEXCEPT {
 #endif
 }
 
-Reservation::Reservation(size_type size, size_type alignment) {
+size_type
+large_page_size() PF_NOEXCEPT {
+#if defined(__linux__)
+  static const size_type value = []() PF_NOEXCEPT -> size_type {
+    if (!detail::transparent_huge_pages_enabled()) {
+      return 0;
+    }
+    const size_type candidate =
+        detail::read_decimal_file("/sys/kernel/mm/transparent_hugepage/hpage_pmd_size");
+    const size_type native = native_page_size();
+    if (candidate <= native || !std::has_single_bit(candidate)) {
+      return 0;
+    }
+    return candidate;
+  }();
+  return value;
+#elif defined(_WIN32)
+  // Windows large pages require MEM_LARGE_PAGES with reserved+committed
+  // allocation and SeLockMemoryPrivilege; not wired to the two-phase API yet.
+  return 0;
+#else
+  return 0;
+#endif
+}
+
+Reservation::Reservation(size_type size, size_type alignment, PageSize page_size) {
   PF_REQUIRE(size != 0, "Reservation: size must be non-zero");
-  const size_type page_size = native_page_size();
+  const size_type native_size = native_page_size();
+  size_type granularity = native_size;
+  if (page_size == PageSize::large) {
+    const size_type large_size = large_page_size();
+    if (large_size != 0) {
+      granularity = large_size;
+    }
+  }
   if (alignment == 0) {
-    alignment = page_size;
+    alignment = granularity;
   }
   PF_REQUIRE(std::has_single_bit(alignment),
              "Reservation: alignment must be a power of two");
 
-  const size_type effective_alignment = std::max(alignment, page_size);
-  const size_type span_size = pf::mem::align_up_checked(size, page_size);
+  const size_type effective_alignment = std::max(alignment, granularity);
+  const size_type span_size = pf::mem::align_up_checked(size, granularity);
   const size_type alignment_extra =
-      effective_alignment > page_size ? effective_alignment : 0;
+      effective_alignment > native_size ? effective_alignment : 0;
   PF_REQUIRE(span_size <= std::numeric_limits<size_type>::max() - alignment_extra,
              "Reservation: size overflow");
   const size_type mapping_size = span_size + alignment_extra;
@@ -409,8 +501,14 @@ Reservation::Reservation(size_type size, size_type alignment) {
 
   m_mapping = Buffer::from(static_cast<std::byte*>(mapping), mapping_size);
   m_buffer = Buffer::from(reinterpret_cast<std::byte*>(aligned), size);
-  m_page_size = page_size;
+  m_page_size = granularity;
   m_alignment = effective_alignment;
+
+#if !defined(_WIN32) && defined(MADV_HUGEPAGE)
+  if (granularity > native_size) {
+    (void) ::madvise(m_buffer.data, span_size, MADV_HUGEPAGE);
+  }
+#endif
 }
 
 Reservation::Reservation(Reservation&& other) PF_NOEXCEPT
@@ -448,6 +546,11 @@ Reservation::alignment() const PF_NOEXCEPT {
   return m_alignment;
 }
 
+size_type
+Reservation::page_size() const PF_NOEXCEPT {
+  return m_page_size;
+}
+
 std::byte*
 Reservation::data() PF_NOEXCEPT {
   return m_buffer.data;
@@ -478,7 +581,7 @@ Reservation::validate_subrange_(size_type offset, size_type size) const {
   PF_REQUIRE(!is_null(), "Reservation: operation on a null reservation");
   PF_REQUIRE(size != 0, "Reservation: size must be non-zero");
   PF_REQUIRE(offset % m_page_size == 0 && size % m_page_size == 0,
-             "Reservation: offset and size must be page aligned");
+             "Reservation: offset and size must be aligned to page_size()");
   PF_REQUIRE(offset <= m_buffer.size && size <= m_buffer.size - offset,
              "Reservation: subrange exceeds reservation");
 }
@@ -486,7 +589,10 @@ Reservation::validate_subrange_(size_type offset, size_type size) const {
 Buffer
 Reservation::commit(ProtectionFlags protection) {
   PF_REQUIRE(!is_null(), "Reservation: commit on a null reservation");
-  detail::apply_commit(m_buffer.data, span_size_(), protection, false);
+  const size_type span = span_size_();
+  const size_type touch_span =
+      pf::mem::align_up_checked(m_buffer.size, native_page_size());
+  detail::apply_commit(m_buffer.data, span, touch_span, protection, false);
   return m_buffer;
 }
 
@@ -494,14 +600,14 @@ Buffer
 Reservation::commit(size_type offset, size_type size, ProtectionFlags protection) {
   validate_subrange_(offset, size);
   std::byte* const target = m_buffer.data + offset;
-  detail::apply_commit(target, size, protection, false);
+  detail::apply_commit(target, size, size, protection, false);
   return Buffer{.data = target, .size = size};
 }
 
 Buffer
 Reservation::commit_lazy(ProtectionFlags protection) {
   PF_REQUIRE(!is_null(), "Reservation: commit_lazy on a null reservation");
-  detail::apply_commit(m_buffer.data, span_size_(), protection, true);
+  detail::apply_commit(m_buffer.data, span_size_(), 0, protection, true);
   return m_buffer;
 }
 
@@ -509,7 +615,7 @@ Buffer
 Reservation::commit_lazy(size_type offset, size_type size, ProtectionFlags protection) {
   validate_subrange_(offset, size);
   std::byte* const target = m_buffer.data + offset;
-  detail::apply_commit(target, size, protection, true);
+  detail::apply_commit(target, size, 0, protection, true);
   return Buffer{.data = target, .size = size};
 }
 

@@ -1,3 +1,4 @@
+#include <bit>
 #include <cstddef>
 #include <cstdint>
 #include <utility>
@@ -12,17 +13,64 @@ import PixelForge.core;
 using pf::RequireFail;
 
 PF_TEST_CASE("Reservation commit and access", "[alloc][reservation]") {
+  using pf::alloc::PageSize;
   using pf::alloc::Protection;
   using pf::alloc::ProtectionFlags;
   using pf::alloc::Reservation;
 
   const std::size_t page_size = pf::alloc::native_page_size();
 
+  SECTION("page granularity selection") {
+    Reservation normal(page_size);
+    CHECK(normal.page_size() == page_size);
+
+    const std::size_t large = pf::alloc::large_page_size();
+    Reservation large_reservation(page_size, 0, PageSize::large);
+    const bool large_supported = large > page_size && std::has_single_bit(large);
+    if (large_supported) {
+      CHECK(large_reservation.page_size() == large);
+      CHECK(large_reservation.alignment() == large);
+      CHECK(reinterpret_cast<std::uintptr_t>(large_reservation.data()) % large == 0);
+      pf::Buffer buffer = large_reservation.commit();
+      REQUIRE(buffer.size == page_size);
+      buffer.data[0] = std::byte{31};
+      buffer.data[page_size - 1] = std::byte{32};
+      CHECK(large_reservation.buffer().data[0] == std::byte{31});
+      CHECK(large_reservation.buffer().data[page_size - 1] == std::byte{32});
+      large_reservation.decommit();
+      CHECK(large_reservation.commit().data[0] == std::byte{0});
+    } else {
+      CHECK(large_reservation.page_size() == page_size);
+      CHECK(large_reservation.alignment() == page_size);
+    }
+
+    Reservation large_odd_size(page_size * 2 + 1, 0, PageSize::large);
+    if (large_supported) {
+      CHECK(large_odd_size.page_size() == large);
+      CHECK(large_odd_size.alignment() == large);
+      pf::Buffer buffer = large_odd_size.commit();
+      REQUIRE(buffer.size == page_size * 2 + 1);
+      buffer.data[page_size * 2] = std::byte{41};
+      CHECK(large_odd_size.buffer().data[page_size * 2] == std::byte{41});
+
+      Reservation large_explicit(page_size, page_size, PageSize::large);
+      CHECK(large_explicit.page_size() == large);
+      CHECK(large_explicit.alignment() == large);
+
+      Reservation large_region(large * 2, 0, PageSize::large);
+      REQUIRE_PF_REQUIRE_FAIL(large_region.commit(page_size, page_size));
+      REQUIRE_PF_REQUIRE_FAIL(large_region.commit(0, page_size));
+    } else {
+      CHECK(large_odd_size.page_size() == page_size);
+    }
+  }
+
   SECTION("null reservation defaults") {
     Reservation reservation;
     CHECK(reservation.is_null());
     CHECK(reservation.size() == 0);
     CHECK(reservation.alignment() == 0);
+    CHECK(reservation.page_size() == 0);
     CHECK(reservation.data() == nullptr);
     CHECK(reservation.buffer().is_null());
   }
@@ -148,6 +196,7 @@ PF_TEST_CASE("Reservation commit and access", "[alloc][reservation]") {
     reservation.release();
     CHECK(reservation.is_null());
     CHECK(reservation.data() == nullptr);
+    CHECK(reservation.page_size() == 0);
     reservation.release();
     CHECK(reservation.is_null());
     REQUIRE_PF_REQUIRE_FAIL(reservation.commit());
@@ -159,13 +208,17 @@ PF_TEST_CASE("Reservation commit and access", "[alloc][reservation]") {
     Reservation destination(std::move(source));
     CHECK(source.is_null());
     CHECK(source.size() == 0);
+    CHECK(source.alignment() == 0);
+    CHECK(source.page_size() == 0);
     CHECK(source.data() == nullptr);
     CHECK(destination.data() == data);
     CHECK(destination.size() == page_size);
+    CHECK(destination.page_size() == page_size);
 
     Reservation assigned;
     assigned = std::move(destination);
     CHECK(destination.is_null());
+    CHECK(destination.page_size() == 0);
     CHECK(assigned.data() == data);
 
     Reservation live(page_size);
