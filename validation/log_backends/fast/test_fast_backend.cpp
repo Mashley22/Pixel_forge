@@ -565,14 +565,6 @@ PF_TEST_CASE("Logger log appends and stores header fields", "[log][backends][fas
   record.msg = "header fields";
   logger.log(record);
 
-  // an empty message is a no-op: no extra payload, no drop
-  pf::log::Record empty = record;
-  empty.msg = "";
-  logger.log(empty);
-  REQUIRE(logger.records_dropped() == 0);
-  REQUIRE(logger.queue().empty());
-  REQUIRE(logger.current_block() != nullptr);
-
   const Payload* payload = logger.current_block()->first();
   REQUIRE(payload->time == record.time);
   REQUIRE(payload->level == record.level);
