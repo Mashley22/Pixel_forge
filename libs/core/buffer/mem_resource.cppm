@@ -32,6 +32,16 @@ concept NullableResource_c = requires(Resource& resource) {
 };
 
 /**
+ * @brief a resource that can report whether a given @ref Buffer was allocated
+ *        from it
+ */
+template <typename Resource>
+concept WasAllocatedFrom_c =
+    Resource_c<Resource> && requires(const Resource& resource, const Buffer& buffer) {
+      { resource.was_allocated_from(buffer) } -> std::convertible_to<bool>;
+    };
+
+/**
  * @brief a reference to a memory resource living elsewhere, it forwards the
  * resource interface to the resource it refers to
  *
@@ -67,6 +77,17 @@ public:
   void
   deallocate(const Buffer& buffer) {
     m_resource->deallocate(buffer);
+  }
+
+  /**
+   * @brief whether @p buffer was allocated from the referenced resource,
+   *        present only when the referenced resource can answer that
+   */
+  [[nodiscard]] bool
+  was_allocated_from(const Buffer& buffer) const
+    requires WasAllocatedFrom_c<Resource>
+  {
+    return m_resource->was_allocated_from(buffer);
   }
 
   /**
@@ -176,8 +197,13 @@ private:
 /**
  * @brief No sleeping locks, no syscall
  */
-template <Resource_c T>
+template <typename T>
 struct is_fast_resource {
+  static constexpr bool value = false;
+};
+
+template <Resource_c T>
+struct is_fast_resource<T> {
   static constexpr bool value = []() {
     if constexpr (requires {
                     { T::is_fast } -> std::convertible_to<bool>;
@@ -189,10 +215,15 @@ struct is_fast_resource {
 };
 
 template <typename T>
-using is_fast_resource_v = is_fast_resource<T>::value;
+inline constexpr bool is_fast_resource_v = is_fast_resource<T>::value;
+
+template <typename T>
+struct is_noexcept_resource {
+  static constexpr bool value = false;
+};
 
 template <Resource_c T>
-struct is_noexcept_resource {
+struct is_noexcept_resource<T> {
   static constexpr bool value = []() {
     if constexpr (requires {
                     { T::is_noexcept } -> std::convertible_to<bool>;
@@ -204,7 +235,20 @@ struct is_noexcept_resource {
 };
 
 template <Resource_c T>
-using is_noexcept_resource_v = is_noexcept_resource<T>::value;
+inline constexpr bool is_noexcept_resource_v = is_noexcept_resource<T>::value;
+
+template <typename T>
+struct is_owning_resource {
+  static constexpr bool value = false;
+};
+
+template <Resource_c T>
+struct is_owning_resource<T> {
+  static constexpr bool value = WasAllocatedFrom_c<T>;
+};
+
+template <typename T>
+inline constexpr bool is_owning_resource_v = is_owning_resource<T>::value;
 
 /**
  * @brief checks if @ref rhs is compatible with @ref lhs
@@ -227,4 +271,18 @@ is_interoperable_resource(const A& lhs, const B& rhs) {
   return false;
 }
 
+/**
+ * @brief whether @p resource can report that @p buffer was allocated from it,
+ *        forwarding to @ref WasAllocatedFrom_c resources and false otherwise
+ */
+template <Resource_c R>
+[[nodiscard]] bool
+was_allocated_from(const R& resource, const Buffer& buffer) {
+  if constexpr (WasAllocatedFrom_c<R>) {
+    return resource.was_allocated_from(buffer);
+  }
+  return false;
+}
+
+// convenience aliases
 }

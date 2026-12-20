@@ -24,6 +24,21 @@ struct Dummy {
   deallocate(Buffer) {}
 };
 
+struct OwningDummy {
+  Buffer
+  allocate(std::size_t, std::size_t = 0) {
+    return {};
+  }
+
+  void
+  deallocate(Buffer) {}
+
+  bool
+  was_allocated_from(const Buffer&) const {
+    return true;
+  }
+};
+
 class RecordingResource final : public std::pmr::memory_resource {
 public:
   std::size_t allocated_size{0};
@@ -142,6 +157,35 @@ PF_TEST_CASE("std memory resource adapters compare their underlying resources",
   REQUIRE(is_interoperable_resource(typed, base));
   REQUIRE(is_interoperable_resource(base, typed));
   REQUIRE_FALSE(is_interoperable_resource(base, other));
+}
+
+PF_TEST_CASE("resources report buffer ownership when supported",
+             "[core][mem][resource]") {
+  STATIC_REQUIRE_FALSE(WasAllocatedFrom_c<Dummy>);
+  STATIC_REQUIRE_FALSE(is_owning_resource_v<Dummy>);
+
+  RecordingResource resource;
+  std_memory_resource_adapter<RecordingResource> adapter{&resource};
+  STATIC_REQUIRE_FALSE(WasAllocatedFrom_c<decltype(adapter)>);
+
+  Dummy dummy{};
+  const Buffer buffer{};
+  REQUIRE_FALSE(was_allocated_from(dummy, buffer));
+  REQUIRE_FALSE(was_allocated_from(dummy, buffer));
+}
+
+PF_TEST_CASE("owning resources report buffer ownership", "[core][mem][resource]") {
+  STATIC_REQUIRE(WasAllocatedFrom_c<OwningDummy>);
+  STATIC_REQUIRE(is_owning_resource_v<OwningDummy>);
+
+  OwningDummy owner{};
+  const Buffer buffer{};
+  REQUIRE(was_allocated_from(owner, buffer));
+  REQUIRE(was_allocated_from(owner, buffer));
+
+  ResourceRef<OwningDummy> ref{owner};
+  STATIC_REQUIRE(WasAllocatedFrom_c<ResourceRef<OwningDummy>>);
+  REQUIRE(ref.was_allocated_from(buffer));
 }
 
 }

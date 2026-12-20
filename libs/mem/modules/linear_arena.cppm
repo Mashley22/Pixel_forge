@@ -50,6 +50,15 @@ public:
     return m_stack.remaining();
   }
 
+  [[nodiscard]] constexpr bool
+  was_allocated_from(const Buffer& buffer) const PF_NOEXCEPT {
+    if (buffer.is_null()) return false;
+    const std::uintptr_t first = pointer_cast<std::uintptr_t>(m_stack.data());
+    const std::uintptr_t last = first + capacity();
+    const std::uintptr_t at = pointer_cast<std::uintptr_t>(buffer.data);
+    return at >= first && at < last;
+  }
+
   template <typename ErrPolicy = ErrPolicyThrows<storage_type*, OOMError>>
     requires ErrPolicy_c<ErrPolicy, storage_type*> &&
              requires(std::size_t requested, std::size_t needed, std::size_t remaining) {
