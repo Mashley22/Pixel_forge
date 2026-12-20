@@ -3,7 +3,6 @@ target_link_libraries(PixelForge_log_backends
     PixelForge_containers
     PixelForge_core
     PixelForge_mem
-    PixelForge_logging
 )
 
 if(PIXELFORGE_TEST)

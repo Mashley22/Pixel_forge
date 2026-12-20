@@ -5,11 +5,11 @@
 The library is organized into five layers, each depending only on the layers below:
 
 ```
-Core → Containers/Mem Lower → Log → Mem Upper
+Core (including logging) → Containers/Mem Lower → Mem Upper
 ```
 
 ### Core
-Foundational data structures and algorithms.
+Foundational data structures and algorithms, plus the `pf::log` logging primitives (records, logger refs, backends, and jobs).
 
 ### Containers
 [Data structures **without allocators**](containers.md)
@@ -17,10 +17,10 @@ Foundational data structures and algorithms.
 ### Mem
 Pure memory management logic. Size calculations, alignment, pool metadata, reserve tracking. **No syscalls, no logging.** Depends on Core only.
 
-### Log
-Observability layer. Traces operations, records metrics, and exports state from both Containers and Mem Lower. Depends on Core, Containers, and Mem Lower.
+### Logging
+Observability facilities in Core. Traces operations and records metrics using only Core utilities.
 
 ### Alloc
-Orchestration layer. Handles `commit`/`reserve`/flag management and **makes the actual syscalls** (e.g., `mmap`, `VirtualAlloc`). Depends on Log and Mem Lower.
+Orchestration layer. Handles `commit`/`reserve`/flag management and **makes the actual syscalls** (e.g., `mmap`, `VirtualAlloc`). Depends on Core (including logging) and Mem Lower.
 
 **Each layer depends only on the layers below it — never the reverse.**

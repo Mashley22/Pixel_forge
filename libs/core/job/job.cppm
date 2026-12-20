@@ -1,6 +1,7 @@
 module;
 
 #include <array>
+#include <concepts>
 #include <cstddef>
 #include <new>
 #include <span>
@@ -12,6 +13,7 @@ module;
 export module PixelForge.core:job;
 
 import :buffer;
+import :log.logger_ref;
 import :require;
 
 export namespace pf {
@@ -24,10 +26,11 @@ export namespace pf {
  * caller-provided storage. The payload region is the user's to shape:
  * craft() type-erases a callable into it, or any object up to
  * payload_bytes may be placement-new'ed and driven by a hand-written
- * invoke.
+ * invoke. The invoker supplies the logger reference at run time; it is
+ * never stored in the payload.
  */
 struct PF_CACHE_LINE_ALIGN_VAR Job {
-  using invoke_fn = void (*)(Job&) PF_NOEXCEPT;
+  using invoke_fn = void (*)(Job&, const log::LoggerRef&) PF_NOEXCEPT;
 
   static constexpr std::size_t payload_bytes = PF_CACHE_LINE_SIZE - sizeof(invoke_fn);
 
@@ -65,24 +68,26 @@ struct PF_CACHE_LINE_ALIGN_VAR Job {
   }
 
   /**
-   *@brief Invoke the job once
+   *@brief Invoke the job once with the invoker's logger
    *
    * craft'ed jobs destroy their payload here; the payload region may be
    * re-crafted afterwards.
    */
   void
-  run() PF_NOEXCEPT {
+  run(const log::LoggerRef& logger) PF_NOEXCEPT {
     PF_REQUIRE(invoke != nullptr);
-    invoke(*this);
+    invoke(*this, logger);
   }
 
   /**
-   *@brief Type-erase a callable into the payload region
+   *@brief Type-erase a callable taking a LoggerRef into the payload region
    */
   template <typename CallableT>
   [[nodiscard]] static Job
   craft(CallableT&& fn) PF_NOEXCEPT {
     using fn_t = std::decay_t<CallableT>;
+    static_assert(std::invocable<fn_t&, const log::LoggerRef&>,
+                  "callable must accept the invoker's LoggerRef");
     static_assert(sizeof(fn_t) <= payload_bytes, "callable exceeds payload region");
     static_assert(alignof(fn_t) <= alignof(Job), "callable alignment exceeds Job");
     // craft hands the job back by value, so a byte-copied payload would
@@ -93,9 +98,9 @@ struct PF_CACHE_LINE_ALIGN_VAR Job {
     Job job{};
     ::new (static_cast<void*>(job.payload_storage.data()))
         fn_t(std::forward<CallableT>(fn));
-    job.invoke = [](Job& self) PF_NOEXCEPT {
+    job.invoke = [](Job& self, const log::LoggerRef& logger) PF_NOEXCEPT {
       fn_t& callable = self.payload_as<fn_t>();
-      callable();
+      callable(logger);
       callable.~fn_t();
     };
     return job;

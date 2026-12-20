@@ -20,7 +20,6 @@
 
 import PixelForge.core;
 import PixelForge.containers;
-import PixelForge.logging;
 import PixelForge.logging.backends.fast;
 
 using namespace pf::log::fast_backend;
@@ -827,7 +826,8 @@ PF_TEST_CASE("Collector collect job requests collection when run",
 
   pf::Job job = Collector::collect_job();
   REQUIRE(job.invoke != nullptr);
-  job.run();
+  pf::log::LoggerRef logger_ref = logger;
+  job.run(logger_ref);
   REQUIRE(logger.queue().empty());
 }
 

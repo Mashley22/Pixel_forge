@@ -8,4 +8,8 @@ export import :meta;
 export import :buffer;
 export import :pointers;
 export import :mem_resource;
+export import :log.record;
+export import :log.logger_ref;
+export import :log.backend.console;
+export import :log.backend.combined;
 export import :job;

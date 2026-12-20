@@ -3,7 +3,6 @@ add_library(PixelForge_alloc_lib)
 target_link_libraries(PixelForge_alloc_lib
   PUBLIC
     PixelForge_alloc
-    PixelForge_logging
     PixelForge_mem
     PixelForge_containers
     PixelForge_core

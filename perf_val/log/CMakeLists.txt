@@ -3,7 +3,6 @@ add_library(PixelForge_log_perf_val_lib)
 target_link_libraries(PixelForge_log_perf_val_lib
   PUBLIC
     PixelForge_log_backends
-    PixelForge_logging
     PixelForge_containers
     PixelForge_mem
     PixelForge_core
