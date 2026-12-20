@@ -493,7 +493,7 @@ public:
     }
     Link* old_head = std::exchange(m_free_head, m_free_head->next);
     std::destroy_at(old_head);
-    return Buffer::from_type(old_head, m_user_block_size);
+    return Buffer{.data = pointer_cast<std::byte*>(old_head), .size = m_user_block_size};
   }
 
   [[nodiscard]] Buffer
