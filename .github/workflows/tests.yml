@@ -33,9 +33,10 @@ jobs:
         with:
           submodules: recursive
 
-      - name: Install compilers
+      - name: Install toolchain and Vulkan
         run: |
           sudo apt-get update
+          sudo apt-get install -y libvulkan-dev mesa-vulkan-drivers vulkan-tools
           if [[ "${{ matrix.preset }}" == gcc_* ]]; then
             sudo apt-get install -y g++-16
             # presets invoke bare gcc/g++, point them at the pinned version
