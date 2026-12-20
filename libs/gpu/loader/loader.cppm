@@ -1,11 +1,17 @@
 module;
 
+#include <mutex>
+
 #include <PixelForge/core/macros.hpp>
 #include <volk.h>
 
 export module PixelForge.gpu:loader;
 
 import PixelForge.core;
+
+namespace pf::gpu {
+inline std::once_flag g_loader_once;
+}
 
 export namespace pf::gpu {
 
@@ -35,8 +41,9 @@ throw_on_failure(VkResult result);
 /**
  *@brief Load the Vulkan entry points
  *
- * Throws VulkanError with VK_ERROR_INITIALIZATION_FAILED when no Vulkan
- * loader is present. Call once before any other pf::gpu operation.
+ * Idempotent: the first call loads the Vulkan loader via volk and later
+ * calls are no-ops. Throws VulkanError with VK_ERROR_INITIALIZATION_FAILED
+ * when no Vulkan loader is present.
  */
 void
 initialize();
@@ -50,7 +57,7 @@ throw_on_failure(VkResult result) {
 
 void
 initialize() {
-  throw_on_failure(volkInitialize());
+  std::call_once(g_loader_once, [] { throw_on_failure(volkInitialize()); });
 }
 
 } // namespace pf::gpu
