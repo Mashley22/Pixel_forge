@@ -218,6 +218,32 @@ public:
   }
 
   /**
+   *@brief links an already constructed node at the back of the queue
+   *
+   *@note the node must not already be in a queue, its next pointer must be
+   *  null
+   */
+  void
+  link(Node* node) PF_NOEXCEPT {
+    PF_REQUIRE(node != nullptr, "LLQueue: cannot link a null node");
+    link_(node);
+  }
+
+  /**
+   *@brief unlinks the node at the front of the queue and hands it back, the
+   *  value it holds is left in it for the caller to take or destroy
+   *
+   *@returns the node that was at the front, or nullptr when the queue is empty
+   */
+  [[nodiscard]] Node*
+  unlink() PF_NOEXCEPT {
+    if (empty()) {
+      return nullptr;
+    }
+    return pop_unchecked().get();
+  }
+
+  /**
    *@brief unlinks the node at the front of the queue, the value it holds is
    *  left in it for the caller to take or destroy
    *
@@ -691,6 +717,39 @@ public:
   push_unchecked(const T& val) PF_NOEXCEPT_COND(
       Traits::is_nothrow_copy_construct_v&& Traits::is_nothrow_allocate_v) {
     push<ErrPolicyNothing<void, AllocError::what_arg>>(val);
+  }
+
+  /**
+   *@brief links an already constructed node at the back of the queue, its
+   *  storage must have been allocated by this queue's resource
+   *
+   *@note nothing is allocated and no value is constructed, the node keeps
+   *  the value it already holds
+   */
+  void
+  link(Node* node) PF_NOEXCEPT_COND(Traits::is_nothrow_allocate_v) {
+    PF_REQUIRE(valid_(), "LLQueue: the queue has no memory resource");
+    PF_REQUIRE(node != nullptr, "LLQueue: cannot link a null node");
+    if constexpr (mem::WasAllocatedFrom_c<Resource>) {
+      PF_REQUIRE(m_resource.was_allocated_from(node_buffer_(node)),
+                 "LLQueue: the node was not allocated by this queue's resource");
+    }
+    m_queue.link(node);
+  }
+
+  /**
+   *@brief unlinks the node at the front of the queue and hands it back, its
+   *  value is left in it and it is not destroyed or returned to the resource
+   *
+   *@returns the node that was at the front, or nullptr when the queue is empty
+   */
+  [[nodiscard]] Node*
+  unlink() PF_NOEXCEPT {
+    if (empty()) {
+      return nullptr;
+    }
+    PF_REQUIRE(valid_(), "LLQueue: the queue has no memory resource");
+    return m_queue.unlink();
   }
 
   /**

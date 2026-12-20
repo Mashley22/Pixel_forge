@@ -178,6 +178,26 @@ PF_TEST_CASE("the adapter has no size and no dummy node", "[containers][LLQueue]
   REQUIRE(queue.pop_unchecked() == storage[0].data());
 }
 
+PF_TEST_CASE("the adapter links and unlinks nodes by hand", "[containers][LLQueue]") {
+  using Queue = LLQueue<std::uint32_t>;
+
+  std::vector<NodeStorage> storage(1);
+  Queue queue;
+
+  auto* const node = storage[0].data();
+  node->next() = nullptr;
+  node->val = 7;
+
+  queue.link(node);
+  REQUIRE_FALSE(queue.empty());
+  REQUIRE(queue.front() == 7);
+
+  REQUIRE(queue.unlink() == node);
+  REQUIRE(queue.empty());
+
+  std::destroy_at(&node->val);
+}
+
 } // namespace pf::adapters
 
 namespace pf::containers {
@@ -1203,6 +1223,30 @@ PF_TEST_CASE("empty error handling", "[containers][LLQueue]") {
   REQUIRE_THROWS_AS(queue.back(), RequireFail);
 #endif
   REQUIRE(!queue.try_pop().has_value());
+}
+
+PF_TEST_CASE("owning queues link and unlink nodes allocated by their resource",
+             "[containers][LLQueue]") {
+  using Queue = LLQueue<std::uint32_t, CountingResource>;
+
+  AllocStats stats;
+  CountingResource resource(stats);
+  Queue queue(resource);
+
+  Buffer buffer = queue.resource().allocate(sizeof(Queue::Node), alignof(Queue::Node));
+  REQUIRE_FALSE(buffer.is_null());
+
+  auto* const node = std::construct_at(
+      pointer_cast<Queue::Node*>(buffer.data), nullptr, std::uint32_t{9});
+  queue.link(node);
+  REQUIRE_FALSE(queue.empty());
+  REQUIRE(queue.front() == 9);
+
+  REQUIRE(queue.unlink() == node);
+  REQUIRE(queue.empty());
+
+  std::destroy_at(&node->val);
+  queue.resource().deallocate(buffer);
 }
 
 } // namespace pf::containers
