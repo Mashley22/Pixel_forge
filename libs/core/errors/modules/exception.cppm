@@ -57,6 +57,8 @@ private:
 public:
   Exception() PF_NOEXCEPT = delete;
 
+  virtual constexpr ~Exception() PF_NOEXCEPT = default;
+
   /**
    *@brief Stores @p str truncated to the buffer size as the message
    */
