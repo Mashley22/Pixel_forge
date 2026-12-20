@@ -72,6 +72,18 @@ PF_TEST_CASE("queue family enumeration", "[gpu]") {
   CHECK(pf::gpu::queue_families(device, larger) == count);
 }
 
+constexpr bool
+compute_family_is_constexpr() {
+  VkQueueFamilyProperties graphics{};
+  graphics.queueFlags = VK_QUEUE_GRAPHICS_BIT;
+  VkQueueFamilyProperties compute{};
+  compute.queueFlags = VK_QUEUE_COMPUTE_BIT;
+  const VkQueueFamilyProperties families[] = {graphics, compute};
+  return pf::gpu::compute_queue_family(families) == 1u;
+}
+
+static_assert(compute_family_is_constexpr());
+
 PF_TEST_CASE("compute queue family selection", "[gpu]") {
   CHECK(!pf::gpu::compute_queue_family({}).has_value());
 

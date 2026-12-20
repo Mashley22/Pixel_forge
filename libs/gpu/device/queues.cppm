@@ -48,7 +48,7 @@ queue_families(VkPhysicalDevice physical,
  *
  *@param families queue family properties to search
  */
-[[nodiscard]] std::optional<std::uint32_t>
+[[nodiscard]] constexpr std::optional<std::uint32_t>
 compute_queue_family(std::span<const VkQueueFamilyProperties> families) PF_NOEXCEPT;
 
 /**
@@ -83,7 +83,7 @@ queue_families(VkPhysicalDevice physical,
   return count;
 }
 
-[[nodiscard]] std::optional<std::uint32_t>
+[[nodiscard]] constexpr std::optional<std::uint32_t>
 compute_queue_family(std::span<const VkQueueFamilyProperties> families) PF_NOEXCEPT {
   for (std::uint32_t i = 0; i < families.size(); ++i) {
     if ((families[i].queueFlags & VK_QUEUE_COMPUTE_BIT) != 0) {
