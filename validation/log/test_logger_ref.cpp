@@ -1,10 +1,7 @@
 #include <chrono>
 #include <concepts>
 #include <cstddef>
-#include <format>
 #include <string>
-#include <string_view>
-#include <utility>
 
 #include <PixelForgeValidationHelpers/helpers.hpp>
 #include <catch2/catch_test_macros.hpp>
@@ -73,7 +70,9 @@ emit_through_ref(pf::log::LoggerRef logger) {
 
 PF_TEST_CASE("LoggerRef accepts Backend_c implementations", "[log][logger_ref]") {
   STATIC_REQUIRE(pf::log::Backend_c<CaptureBackend>);
+  STATIC_REQUIRE(pf::log::Backend_c<pf::log::LoggerRef>);
   STATIC_REQUIRE(!std::constructible_from<pf::log::LoggerRef, int>);
+  STATIC_REQUIRE(!std::constructible_from<pf::log::LoggerRef, const CaptureBackend&>);
 
   CaptureBackend backend;
   pf::log::LoggerRef logger = backend;
@@ -116,6 +115,14 @@ PF_TEST_CASE("LoggerRef formatting helpers log through the erased reference",
   REQUIRE(backend.calls == 7);
   REQUIRE(backend.last.level == pf::log::Level::ERROR);
   REQUIRE(backend.last.msg == "error");
+
+  logger.info("{}", std::string_view{});
+  REQUIRE(backend.calls == 7);
+
+  const std::string long_message(600, 'x');
+  logger.info("{}", long_message);
+  REQUIRE(backend.calls == 8);
+  REQUIRE(backend.last.msg == long_message);
 }
 
 PF_TEST_CASE("LoggerRef skips records below the referenced min_level",
@@ -138,6 +145,12 @@ PF_TEST_CASE("LoggerRef skips records below the referenced min_level",
   backend.min_level = pf::log::Level::ERROR;
   REQUIRE(logger.min_level() == pf::log::Level::ERROR);
   logger.warning("filtered again");
+  logger.log(pf::log::Record{
+      .time = std::chrono::system_clock::now(),
+      .level = pf::log::Level::WARNING,
+      .id = 7,
+      .msg = "filtered record",
+  });
   REQUIRE(backend.calls == 1);
 }
 
@@ -164,4 +177,39 @@ PF_TEST_CASE("LoggerRef supports static and method min_level forms",
   REQUIRE(no_threshold_logger.min_level() == pf::log::Level::TRACE);
   no_threshold_logger.trace("keep");
   REQUIRE(no_threshold.calls == 1);
+
+  no_threshold_logger.log(pf::log::Record{
+      .time = std::chrono::system_clock::now(),
+      .level = pf::log::Level::WARNING,
+      .id = 7,
+      .msg = "direct",
+  });
+  REQUIRE(no_threshold.calls == 2);
+  REQUIRE(no_threshold.last.msg == "direct");
+}
+
+PF_TEST_CASE("LoggerRef over CombinedBackend folds min_level", "[log][logger_ref]") {
+  CaptureBackend a;
+  CaptureBackend b;
+  a.min_level = pf::log::Level::WARNING;
+  b.min_level = pf::log::Level::ERROR;
+  pf::log::CombinedBackend combined(a, b);
+  REQUIRE(combined.min_level() == pf::log::Level::WARNING);
+
+  pf::log::LoggerRef logger = combined;
+  REQUIRE(logger.min_level() == pf::log::Level::WARNING);
+  logger.info("filtered");
+  REQUIRE(a.calls == 0);
+  REQUIRE(b.calls == 0);
+
+  logger.warning("only a");
+  REQUIRE(a.calls == 1);
+  REQUIRE(b.calls == 0);
+
+  a.min_level = pf::log::Level::ERROR;
+  b.min_level = pf::log::Level::WARNING;
+  REQUIRE(combined.min_level() == pf::log::Level::WARNING);
+  logger.warning("only b");
+  REQUIRE(a.calls == 1);
+  REQUIRE(b.calls == 1);
 }

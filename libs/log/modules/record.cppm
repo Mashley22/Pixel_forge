@@ -73,4 +73,31 @@ concept Backend_c = requires(LoggerBackend& logger, const Record& record) {
   { logger.log(record) } -> std::same_as<void>;
 };
 
+namespace detail {
+
+template <class Backend>
+inline constexpr bool has_min_level_v =
+    requires(Backend& backend) { static_cast<Level>(backend.min_level); } ||
+    requires { static_cast<Level>(Backend::min_level); } ||
+    requires(Backend& backend) { static_cast<Level>(backend.min_level()); } ||
+    requires { static_cast<Level>(Backend::min_level()); };
+
+template <class Backend>
+[[nodiscard]] constexpr Level
+min_level_of(Backend& backend) PF_NOEXCEPT {
+  if constexpr (requires { static_cast<Level>(backend.min_level); }) {
+    return static_cast<Level>(backend.min_level);
+  } else if constexpr (requires { static_cast<Level>(Backend::min_level); }) {
+    return static_cast<Level>(Backend::min_level);
+  } else if constexpr (requires { static_cast<Level>(backend.min_level()); }) {
+    return static_cast<Level>(backend.min_level());
+  } else if constexpr (requires { static_cast<Level>(Backend::min_level()); }) {
+    return static_cast<Level>(Backend::min_level());
+  } else {
+    return Level::TRACE;
+  }
+}
+
+}
+
 }

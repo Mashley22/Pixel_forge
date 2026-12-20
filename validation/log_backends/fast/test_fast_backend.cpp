@@ -742,12 +742,24 @@ PF_TEST_CASE("Logger min_level filters records before allocation",
   logger.log(record);
   REQUIRE(logger.current_block() == nullptr);
   REQUIRE(logger.queue().empty());
+  REQUIRE(logger.records_dropped() == 0);
 
   record.level = pf::log::Level::WARNING;
   record.msg = "keep";
   logger.log(record);
   REQUIRE(logger.current_block() != nullptr);
   REQUIRE(logger.current_block()->first()->size == record.msg.size());
+  REQUIRE(logger.records_dropped() == 0);
+
+  pf::log::LoggerRef logger_ref = logger;
+  pf::log::Record low = record;
+  low.level = pf::log::Level::INFO;
+  low.msg = "skip";
+  logger_ref.log(low);
+  logger_ref.info("skip {}", 1);
+  logger_ref.warning("{}", std::string_view{});
+  REQUIRE(logger.current_block()->first()->size == record.msg.size());
+  REQUIRE(logger.records_dropped() == 0);
 }
 
 PF_TEST_CASE("Collector drains registered logger queues into its own queue",

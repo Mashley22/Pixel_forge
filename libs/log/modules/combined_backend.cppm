@@ -42,18 +42,33 @@ struct CombinedBackend {
     std::apply([&record](Backends&... bs) { (log_one_(bs, record), ...); }, backends);
   }
 
+  /**
+   * @brief Minimum level any stored backend accepts
+   *
+   * Folds the per-backend thresholds; a backend without a threshold makes
+   * the combined minimum @ref Level::TRACE.
+   */
+  [[nodiscard]] Level
+  min_level() {
+    Level result = Level::TRACE;
+    bool initialized = false;
+    const auto fold = [&result, &initialized](auto& backend) {
+      const Level backend_level = detail::min_level_of(backend);
+      if (!initialized || backend_level < result) {
+        result = backend_level;
+        initialized = true;
+      }
+    };
+    std::apply([&fold](Backends&... bs) { (fold(bs), ...); }, backends);
+    return result;
+  }
+
 private:
   template <class Backend>
   static void
   log_one_(Backend& backend, const Record& record) {
-    if constexpr (requires { record.level < backend.min_level; }) {
-      if (record.level < backend.min_level) return;
-    } else if constexpr (requires { record.level < Backend::min_level; }) {
-      if (record.level < Backend::min_level) return;
-    } else if constexpr (requires { record.level < backend.min_level(); }) {
-      if (record.level < backend.min_level()) return;
-    } else if constexpr (requires { record.level < Backend::min_level(); }) {
-      if (record.level < Backend::min_level()) return;
+    if constexpr (detail::has_min_level_v<Backend>) {
+      if (record.level < detail::min_level_of(backend)) return;
     }
     backend.log(record);
   }
