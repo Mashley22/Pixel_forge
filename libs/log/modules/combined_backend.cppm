@@ -26,7 +26,9 @@ template <class... Backends>
 struct CombinedBackend {
   std::tuple<Backends&...> backends;
 
-  CombinedBackend(Backends&... bs) : backends(bs...) {}
+  explicit CombinedBackend(Backends&... bs) : backends(bs...) {}
+
+  ~CombinedBackend() = default;
 
   CombinedBackend(const CombinedBackend&) = delete;
   CombinedBackend(CombinedBackend&&) = delete;
@@ -37,13 +39,13 @@ struct CombinedBackend {
 
   void
   log(const Record& record) {
-    std::apply([&record](Backends&... bs) { (log_one(bs, record), ...); }, backends);
+    std::apply([&record](Backends&... bs) { (log_one_(bs, record), ...); }, backends);
   }
 
 private:
   template <class Backend>
   static void
-  log_one(Backend& backend, const Record& record) {
+  log_one_(Backend& backend, const Record& record) {
     if constexpr (requires { record.level < backend.min_level; }) {
       if (record.level < backend.min_level) return;
     } else if constexpr (requires { record.level < Backend::min_level; }) {
