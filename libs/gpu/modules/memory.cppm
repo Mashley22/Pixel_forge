@@ -378,12 +378,14 @@ find_class(const DeviceMemoryProperties& properties,
            std::uint32_t allowed_classes = all_classes) PF_NOEXCEPT;
 
 /**
- *@brief Memory a resource needs: allocation size and permitted memory
- * classes, mirroring the usable parts of VkMemoryRequirements
+ *@brief Memory a resource needs: allocation size, permitted memory classes,
+ * and binding offset alignment, mirroring the usable parts of
+ * VkMemoryRequirements
  */
 struct MemoryRequirements {
   std::uint64_t size_bytes{0};
   std::uint32_t class_index_bits{0};
+  std::uint64_t alignment_bytes{1};
 };
 
 /**
@@ -601,8 +603,9 @@ public:
 
     VkMemoryRequirements native_requirements{};
     vkGetBufferMemoryRequirements(m_device, m_buffer, &native_requirements);
-    m_requirements =
-        MemoryRequirements{native_requirements.size, native_requirements.memoryTypeBits};
+    m_requirements = MemoryRequirements{native_requirements.size,
+                                        native_requirements.memoryTypeBits,
+                                        native_requirements.alignment};
   }
 
   /**
@@ -632,14 +635,14 @@ public:
                                        m_buffer(other.m_buffer),
                                        m_memory(other.m_memory),
                                        m_mapped(other.m_mapped),
-                                       m_allocation_size(other.m_allocation_size),
+                                       m_offset(other.m_offset),
                                        m_memory_class(other.m_memory_class),
                                        m_size_bytes(other.m_size_bytes),
                                        m_requirements(other.m_requirements) {
     other.m_buffer = VK_NULL_HANDLE;
     other.m_memory = VK_NULL_HANDLE;
     other.m_mapped = nullptr;
-    other.m_allocation_size = 0;
+    other.m_offset = 0;
     other.m_memory_class = MemoryClass{};
     other.m_size_bytes = 0;
     other.m_requirements = MemoryRequirements{};
@@ -658,14 +661,14 @@ public:
       m_buffer = other.m_buffer;
       m_memory = other.m_memory;
       m_mapped = other.m_mapped;
-      m_allocation_size = other.m_allocation_size;
+      m_offset = other.m_offset;
       m_memory_class = other.m_memory_class;
       m_size_bytes = other.m_size_bytes;
       m_requirements = other.m_requirements;
       other.m_buffer = VK_NULL_HANDLE;
       other.m_memory = VK_NULL_HANDLE;
       other.m_mapped = nullptr;
-      other.m_allocation_size = 0;
+      other.m_offset = 0;
       other.m_memory_class = MemoryClass{};
       other.m_size_bytes = 0;
       other.m_requirements = MemoryRequirements{};
@@ -674,30 +677,36 @@ public:
   }
 
   /**
-   *@brief Bind a reservation as this buffer's backing memory at offset zero
+   *@brief Bind a region of a reservation as this buffer's backing memory
    *
    * A Vulkan buffer can be bound only once; is_bound() reports whether this
-   * buffer has already been bound.
+   * buffer has already been bound. map() covers this region only.
    *
    *@pre the buffer is not already bound, the buffer and reservation are not
-   * null, the reservation is at least as large as the buffer requires, and
-   * its memory class is permitted for this buffer
+   * null, @p offset_bytes is aligned to the buffer's memory requirements,
+   * the region fits in the reservation, and the reservation's memory class
+   * is permitted for this buffer
    *@param reservation reservation to bind
+   *@param offset_bytes offset into the reservation where the buffer starts
    */
   void
-  bind(const Reservation& reservation) {
+  bind(const Reservation& reservation, std::uint64_t offset_bytes = 0) {
     PF_REQUIRE(!is_bound(), "buffer is already bound to memory");
     PF_REQUIRE(!is_null(), "buffer handle is null");
     PF_REQUIRE(!reservation.is_null(), "reservation handle is null");
-    PF_REQUIRE(reservation.allocation_size() >= m_requirements.size_bytes,
-               "reservation is smaller than the buffer requires");
+    PF_REQUIRE(offset_bytes <= reservation.allocation_size(),
+               "buffer offset exceeds the reservation");
+    PF_REQUIRE(m_requirements.size_bytes <= reservation.allocation_size() - offset_bytes,
+               "buffer does not fit in the reservation at this offset");
+    PF_REQUIRE(offset_bytes % m_requirements.alignment_bytes == 0,
+               "buffer offset is not aligned to its memory requirements");
     const MemoryClass memory_class = reservation.memory_class();
     PF_REQUIRE((m_requirements.class_index_bits & (1u << memory_class.index())) != 0,
                "reservation memory class is not permitted for this buffer");
-    throw_on_failure(
-        vkBindBufferMemory(m_device, m_buffer, reservation.native_memory(), 0));
+    throw_on_failure(vkBindBufferMemory(
+        m_device, m_buffer, reservation.native_memory(), offset_bytes));
     m_memory = reservation.native_memory();
-    m_allocation_size = reservation.allocation_size();
+    m_offset = offset_bytes;
     m_memory_class = memory_class;
   }
 
@@ -713,16 +722,16 @@ public:
   }
 
   /**
-   *@brief Map the bound memory for host access
+   *@brief Map the buffer's region of the bound memory for host access
    *
-   * Maps the whole allocation and returns a span over its bytes. For memory
-   * without HostCoherent, make writes device-visible with flush() and
-   * host-visible device writes with invalidate().
+   * Returns a view over just the buffer's bytes, excluding any padding in the
+   * reservation. For memory without HostCoherent, make writes device-visible
+   * with flush() and host-visible device writes with invalidate().
    *
    *@pre the buffer is bound, its memory is host visible, and it is not
    * already mapped
    */
-  [[nodiscard]] std::span<std::byte>
+  [[nodiscard]] pf::Buffer
   map() {
     PF_REQUIRE(is_bound(), "buffer is not bound to memory");
     PF_REQUIRE((m_memory_class.flags() &
@@ -732,9 +741,10 @@ public:
     PF_REQUIRE(m_mapped == nullptr, "buffer memory is already mapped");
 
     void* address = nullptr;
-    throw_on_failure(vkMapMemory(m_device, m_memory, 0, VK_WHOLE_SIZE, 0, &address));
+    throw_on_failure(
+        vkMapMemory(m_device, m_memory, m_offset, m_size_bytes, 0, &address));
     m_mapped = static_cast<std::byte*>(address);
-    return std::span<std::byte>{m_mapped, static_cast<std::size_t>(m_allocation_size)};
+    return pf::Buffer{.data = m_mapped, .size = static_cast<std::size_t>(m_size_bytes)};
   }
 
   /**
@@ -761,7 +771,7 @@ public:
   flush() {
     PF_REQUIRE(m_mapped != nullptr, "buffer memory is not mapped");
     const VkMappedMemoryRange range{
-        VK_STRUCTURE_TYPE_MAPPED_MEMORY_RANGE, nullptr, m_memory, 0, m_allocation_size};
+        VK_STRUCTURE_TYPE_MAPPED_MEMORY_RANGE, nullptr, m_memory, m_offset, m_size_bytes};
     throw_on_failure(vkFlushMappedMemoryRanges(m_device, 1, &range));
   }
 
@@ -776,7 +786,7 @@ public:
   invalidate() {
     PF_REQUIRE(m_mapped != nullptr, "buffer memory is not mapped");
     const VkMappedMemoryRange range{
-        VK_STRUCTURE_TYPE_MAPPED_MEMORY_RANGE, nullptr, m_memory, 0, m_allocation_size};
+        VK_STRUCTURE_TYPE_MAPPED_MEMORY_RANGE, nullptr, m_memory, m_offset, m_size_bytes};
     throw_on_failure(vkInvalidateMappedMemoryRanges(m_device, 1, &range));
   }
 
@@ -817,7 +827,7 @@ private:
   VkBuffer m_buffer{VK_NULL_HANDLE};
   VkDeviceMemory m_memory{VK_NULL_HANDLE};
   std::byte* m_mapped{nullptr};
-  std::uint64_t m_allocation_size{0};
+  std::uint64_t m_offset{0};
   MemoryClass m_memory_class{};
   std::uint64_t m_size_bytes{0};
   MemoryRequirements m_requirements{};
