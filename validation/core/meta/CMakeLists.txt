@@ -15,3 +15,9 @@ add_executable(test_rebind
 )
 
 add_core_unit_test(test_rebind)
+
+add_executable(test_enum
+  test_enum.cpp
+)
+
+add_core_unit_test(test_enum)

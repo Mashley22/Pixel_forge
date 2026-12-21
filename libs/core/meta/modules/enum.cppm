@@ -74,9 +74,8 @@ public:
   /**
    *@brief In-place intersection with another flag set
    */
-  [[nodiscard]]
-  constexpr Flag
-  operator&=(const Flag& other) const {
+  constexpr Flag&
+  operator&=(const Flag& other) PF_NOEXCEPT {
     m_val &= other.m_val;
     return *this;
   }
@@ -95,30 +94,31 @@ public:
   /**
    *@brief In-place union with another flag set
    */
-  [[nodiscard]]
-  constexpr Flag
-  operator|=(const Flag& other) const {
+  constexpr Flag&
+  operator|=(const Flag& other) PF_NOEXCEPT {
     m_val |= other.m_val;
     return *this;
   }
 
   /**
-   *@brief Union of two enumerators as a flag set
+   *@brief Intersection of two enumerators as a flag set
    */
   [[nodiscard]]
   friend constexpr // no implied self
-  BitEnumT
+  Flag
   operator&(BitEnumT lhs, BitEnumT rhs) PF_NOEXCEPT {
-    return static_cast<BitEnumT>(cast(lhs) | cast(rhs));
+    Flag retval(lhs);
+    retval.m_val &= cast(rhs);
+    return retval;
   }
 
   /**
-   *@brief In-place intersection with a bare enumerator
+   *@brief Intersection with a bare enumerator
    */
   [[nodiscard]]
   constexpr Flag
-  operator&(BitEnumT rhs) PF_NOEXCEPT {
-    Flag retval(rhs);
+  operator&(BitEnumT rhs) const PF_NOEXCEPT {
+    Flag retval = *this;
     retval.m_val &= cast(rhs);
     return retval;
   }
