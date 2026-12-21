@@ -32,6 +32,10 @@ endif()
 
 include(cmake/utils.cmake)
 
+# These declare the options guarding the target creation below.
+include(options/gpu.cmake)
+include(options/audio.cmake)
+
 add_library(PixelForge_core OBJECT)
 add_library(PixelForge_containers OBJECT)
 add_library(PixelForge_mem OBJECT)
@@ -58,15 +62,13 @@ if(PIXELFORGE_AUDIO_TEST)
   if(UNIX AND NOT APPLE)
     list(APPEND MINIAUDIO_LIBS m)
   endif()
-  target_link_libraries(miniaudio PUBLIC ${PIXELFORGE_MINIAUDIO_LIBS})
+  target_link_libraries(miniaudio PUBLIC ${MINIAUDIO_LIBS})
 endif()
 
 
 
 include(options/build.cmake)
 include(options/log.cmake)
-include(options/gpu.cmake)
-include(options/audio.cmake)
 
 add_subdirectory(libs)
 
