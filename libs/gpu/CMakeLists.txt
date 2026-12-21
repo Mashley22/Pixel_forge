@@ -17,5 +17,6 @@ target_cxx_modules_public(PixelForge_gpu
   modules/instance.cppm
   modules/queue.cppm
   modules/device.cppm
+  modules/memory.cppm
   gpu.cppm
 )
