@@ -444,6 +444,7 @@ PF_TEST_CASE("buffer creation and move", "[gpu]") {
   CHECK(buffer.size_bytes() == 4096);
   CHECK(buffer.native_buffer() != VK_NULL_HANDLE);
   CHECK_FALSE(buffer.is_null());
+  CHECK_FALSE(buffer.is_bound());
   const auto requirements = buffer.memory_requirements();
   CHECK(requirements.size_bytes >= 4096);
   CHECK(requirements.class_index_bits != 0);
@@ -452,13 +453,17 @@ PF_TEST_CASE("buffer creation and move", "[gpu]") {
   CHECK(moved.size_bytes() == 4096);
   CHECK(moved.memory_requirements().size_bytes >= 4096);
   CHECK_FALSE(moved.is_null());
+  CHECK_FALSE(moved.is_bound());
   CHECK(buffer.is_null());
+  CHECK_FALSE(buffer.is_bound());
   CHECK(buffer.size_bytes() == 0);
   CHECK(buffer.memory_requirements().size_bytes == 0);
 
   buffer = std::move(moved);
   CHECK_FALSE(buffer.is_null());
+  CHECK_FALSE(buffer.is_bound());
   CHECK(moved.is_null());
+  CHECK_FALSE(moved.is_bound());
 }
 
 PF_TEST_CASE("memory reservation creation and move", "[gpu]") {
@@ -537,7 +542,46 @@ PF_TEST_CASE("memory reservation from an explicit memory class", "[gpu]") {
   CHECK(memory.allocation_size() == requirements.size_bytes);
   CHECK(memory.memory_class().index() == host_visible->index());
   CHECK(memory.memory_class().heap_index() == host_visible->heap_index());
+  CHECK_FALSE(buffer.is_bound());
   buffer.bind(memory);
+  CHECK(buffer.is_bound());
+}
+
+PF_TEST_CASE("buffer binding state moves with the buffer", "[gpu]") {
+  if (!loader_available()) {
+    SKIP("no vulkan loader present");
+  }
+  pf::gpu::LoaderGuard guard;
+
+  auto instance = make_instance();
+  REQUIRE(instance.has_value());
+
+  const auto result = make_logical_device(*instance);
+  if (!result.has_value()) {
+    SKIP("no compute-capable vulkan device present");
+  }
+
+  const Buffer::Desc desc{.size_bytes = 256,
+                          .use = BufferUsageFlags(BufferUsageFlagBits::StorageBuffer)};
+  Buffer buffer{result->device, desc};
+  CHECK_FALSE(buffer.is_bound());
+
+  const auto requirements = buffer.memory_requirements();
+  const Reservation::Desc memory_desc{
+      .size_bytes = requirements.size_bytes,
+      .memory = MemoryPropertyFlags(MemoryPropertyFlagBits::DeviceLocal),
+      .class_index_bits = requirements.class_index_bits};
+  Reservation memory{result->device, memory_desc};
+  buffer.bind(memory);
+  CHECK(buffer.is_bound());
+
+  Buffer moved{std::move(buffer)};
+  CHECK(moved.is_bound());
+  CHECK_FALSE(buffer.is_bound());
+
+  buffer = std::move(moved);
+  CHECK(buffer.is_bound());
+  CHECK_FALSE(moved.is_bound());
 }
 
 PF_TEST_CASE("host-visible buffer binding and mapping round trip", "[gpu]") {
@@ -573,27 +617,32 @@ PF_TEST_CASE("host-visible buffer binding and mapping round trip", "[gpu]") {
   CHECK((memory.memory_class().flags() &
          MemoryPropertyFlags(MemoryPropertyFlagBits::HostVisible))
             .val() != 0);
+  CHECK_FALSE(buffer.is_bound());
   buffer.bind(memory);
+  CHECK(buffer.is_bound());
 
   {
-    const std::span<std::byte> bytes = memory.map();
+    const std::span<std::byte> bytes = buffer.map();
+#ifdef PIXELFORGE_REQUIRE_THROWS_ON_FAILURE
+    REQUIRE_PF_REQUIRE_FAIL(buffer.map());
+#endif
     REQUIRE(bytes.size() >= 100);
     for (std::size_t i = 0; i < buffer.size_bytes(); ++i) {
       bytes[i] = static_cast<std::byte>(i);
     }
-    memory.flush();
+    buffer.flush();
   }
-  memory.unmap();
+  buffer.unmap();
 
   {
-    const std::span<std::byte> bytes = memory.map();
+    const std::span<std::byte> bytes = buffer.map();
     REQUIRE(bytes.size() >= 100);
-    memory.invalidate();
+    buffer.invalidate();
     for (std::size_t i = 0; i < buffer.size_bytes(); ++i) {
       CHECK(bytes[i] == static_cast<std::byte>(i));
     }
   }
-  memory.unmap();
+  buffer.unmap();
 }
 
 PF_TEST_CASE("memory reservation rejects unsatisfiable properties", "[gpu]") {
@@ -670,48 +719,46 @@ PF_TEST_CASE("buffers and reservations require valid construction and binding", 
   REQUIRE_PF_REQUIRE_FAIL((Reservation{result->device, moved_from.memory_class(), 256}));
   REQUIRE_PF_REQUIRE_FAIL((Reservation{owner, moved_from.memory_class(), 0}));
   REQUIRE_PF_REQUIRE_FAIL(buffer.bind(good));
+  CHECK_FALSE(buffer.is_bound());
   REQUIRE_PF_REQUIRE_FAIL(good.memory_class());
 
   Buffer moved_buffer{std::move(buffer)};
   REQUIRE_PF_REQUIRE_FAIL(buffer.bind(moved_from));
+  CHECK_FALSE(buffer.is_bound());
 
   const Buffer::Desc big_buffer{
       .size_bytes = 8192, .use = BufferUsageFlags(BufferUsageFlagBits::StorageBuffer)};
   Buffer big{owner, big_buffer};
   Reservation small{owner, valid_memory};
   REQUIRE_PF_REQUIRE_FAIL(big.bind(small));
+  CHECK_FALSE(big.is_bound());
+
+  Buffer unbound_buffer{owner, valid_buffer};
+  REQUIRE_PF_REQUIRE_FAIL(unbound_buffer.map());
+  REQUIRE_PF_REQUIRE_FAIL(unbound_buffer.unmap());
 
   const Reservation::Desc device_local_desc{
-      .size_bytes = 256,
-      .memory = MemoryPropertyFlags(MemoryPropertyFlagBits::DeviceLocal)};
+      .size_bytes = requirements.size_bytes,
+      .memory = MemoryPropertyFlags(MemoryPropertyFlagBits::DeviceLocal),
+      .class_index_bits = requirements.class_index_bits};
   Reservation device_local{owner, device_local_desc};
+  Buffer bound_buffer{owner, valid_buffer};
+  bound_buffer.bind(device_local);
   const auto device_local_flags = device_local.memory_class().flags();
   if ((device_local_flags &
        MemoryPropertyFlags(MemoryPropertyFlagBits::HostVisible))
           .val() == 0) {
-    REQUIRE_PF_REQUIRE_FAIL(device_local.map());
+    REQUIRE_PF_REQUIRE_FAIL(bound_buffer.map());
   } else {
-    (void) device_local.map();
-    device_local.unmap();
+    (void) bound_buffer.map();
+    bound_buffer.unmap();
   }
-
-  const Reservation::Desc host_visible_desc{
-      .size_bytes = 256,
-      .memory = MemoryPropertyFlags(MemoryPropertyFlagBits::HostVisible) |
-                MemoryPropertyFlags(MemoryPropertyFlagBits::HostCoherent)};
-  Reservation host_visible{owner, host_visible_desc};
-  REQUIRE_PF_REQUIRE_FAIL(host_visible.flush());
-  (void) host_visible.map();
-  REQUIRE_PF_REQUIRE_FAIL(host_visible.map());
-  host_visible.unmap();
-  REQUIRE_PF_REQUIRE_FAIL(host_visible.unmap());
-  REQUIRE_PF_REQUIRE_FAIL(host_visible.flush());
-  REQUIRE_PF_REQUIRE_FAIL(host_visible.invalidate());
+  REQUIRE_PF_REQUIRE_FAIL(bound_buffer.unmap());
+  REQUIRE_PF_REQUIRE_FAIL(bound_buffer.flush());
+  REQUIRE_PF_REQUIRE_FAIL(bound_buffer.invalidate());
 }
 
-#endif
-
-PF_TEST_CASE("reservation move carries a live mapping", "[gpu]") {
+PF_TEST_CASE("buffers reject binding more than once", "[gpu]") {
   if (!loader_available()) {
     SKIP("no vulkan loader present");
   }
@@ -725,26 +772,67 @@ PF_TEST_CASE("reservation move carries a live mapping", "[gpu]") {
     SKIP("no compute-capable vulkan device present");
   }
 
-  const Reservation::Desc desc{
-      .size_bytes = 256,
+  const Buffer::Desc desc{.size_bytes = 256,
+                          .use = BufferUsageFlags(BufferUsageFlagBits::StorageBuffer)};
+  Buffer buffer{result->device, desc};
+  const auto requirements = buffer.memory_requirements();
+  const Reservation::Desc memory_desc{
+      .size_bytes = requirements.size_bytes,
+      .memory = MemoryPropertyFlags(MemoryPropertyFlagBits::DeviceLocal),
+      .class_index_bits = requirements.class_index_bits};
+
+  Reservation first{result->device, memory_desc};
+  buffer.bind(first);
+  REQUIRE(buffer.is_bound());
+
+  Reservation second{result->device, memory_desc};
+  REQUIRE_PF_REQUIRE_FAIL(buffer.bind(second));
+  CHECK(buffer.is_bound());
+}
+
+#endif
+
+PF_TEST_CASE("buffer move carries a live mapping", "[gpu]") {
+  if (!loader_available()) {
+    SKIP("no vulkan loader present");
+  }
+  pf::gpu::LoaderGuard guard;
+
+  auto instance = make_instance();
+  REQUIRE(instance.has_value());
+
+  const auto result = make_logical_device(*instance);
+  if (!result.has_value()) {
+    SKIP("no compute-capable vulkan device present");
+  }
+
+  const Buffer::Desc desc{.size_bytes = 256,
+                          .use = BufferUsageFlags(BufferUsageFlagBits::StorageBuffer)};
+  Buffer buffer{result->device, desc};
+  const auto requirements = buffer.memory_requirements();
+  const Reservation::Desc memory_desc{
+      .size_bytes = requirements.size_bytes,
       .memory = MemoryPropertyFlags(MemoryPropertyFlagBits::HostVisible) |
-                MemoryPropertyFlags(MemoryPropertyFlagBits::HostCoherent)};
-  Reservation reservation{result->device, desc};
-  const std::span<std::byte> bytes = reservation.map();
+                MemoryPropertyFlags(MemoryPropertyFlagBits::HostCoherent),
+      .class_index_bits = requirements.class_index_bits};
+  Reservation memory{result->device, memory_desc};
+  buffer.bind(memory);
+  const std::span<std::byte> bytes = buffer.map();
   for (std::size_t i = 0; i < bytes.size(); ++i) {
     bytes[i] = static_cast<std::byte>(255 - i);
   }
 
-  Reservation moved{std::move(reservation)};
-  CHECK(reservation.is_null());
-  CHECK(reservation.allocation_size() == 0);
+  Buffer moved{std::move(buffer)};
+  CHECK(moved.is_bound());
+  CHECK(buffer.is_null());
+  CHECK_FALSE(buffer.is_bound());
   moved.unmap();
 
   const std::span<std::byte> reread = moved.map();
   for (std::size_t i = 0; i < reread.size(); ++i) {
     CHECK(reread[i] == static_cast<std::byte>(255 - i));
   }
-  // Leaves the mapping live: destruction implicitly releases it.
+  // Leaves the mapping live: the Reservation frees the memory on destruction.
 }
 
 PF_TEST_CASE("buffer flush on non-coherent memory", "[gpu]") {
@@ -790,17 +878,19 @@ PF_TEST_CASE("buffer flush on non-coherent memory", "[gpu]") {
       .memory = MemoryPropertyFlags(MemoryPropertyFlagBits::HostVisible),
       .class_index_bits = requirements.class_index_bits};
   Reservation memory{result->device, memory_desc};
+  CHECK_FALSE(buffer.is_bound());
   buffer.bind(memory);
+  CHECK(buffer.is_bound());
 
-  const std::span<std::byte> bytes = memory.map();
+  const std::span<std::byte> bytes = buffer.map();
   REQUIRE(bytes.size() >= 100);
   for (std::size_t i = 0; i < buffer.size_bytes(); ++i) {
     bytes[i] = static_cast<std::byte>(i);
   }
-  memory.flush();
-  memory.invalidate();
+  buffer.flush();
+  buffer.invalidate();
   for (std::size_t i = 0; i < buffer.size_bytes(); ++i) {
     CHECK(bytes[i] == static_cast<std::byte>(i));
   }
-  memory.unmap();
+  buffer.unmap();
 }
