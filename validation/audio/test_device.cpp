@@ -1,0 +1,85 @@
+#include <atomic>
+#include <chrono>
+#include <cmath>
+#include <thread>
+#include <type_traits>
+
+#include <catch2/catch_test_macros.hpp>
+#include <miniaudio.h>
+
+#include <PixelForgeValidationHelpers/helpers.hpp>
+
+import PixelForge.audio;
+
+static_assert(!std::is_copy_constructible_v<pf::audio::Device>);
+static_assert(!std::is_move_constructible_v<pf::audio::Device>);
+static_assert(!std::is_copy_assignable_v<pf::audio::Device>);
+static_assert(!std::is_move_assignable_v<pf::audio::Device>);
+
+namespace {
+
+void
+count_callback(ma_device* device, void*, const void*, ma_uint32) {
+  auto* counter = static_cast<std::atomic<unsigned>*>(device->pUserData);
+  counter->fetch_add(1U, std::memory_order_relaxed);
+}
+
+bool
+wait_for_callback(const std::atomic<unsigned>& counter) {
+  const auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(1);
+  while (counter.load(std::memory_order_relaxed) == 0U &&
+         std::chrono::steady_clock::now() < deadline) {
+    std::this_thread::sleep_for(std::chrono::milliseconds(1));
+  }
+  return counter.load(std::memory_order_relaxed) > 0U;
+}
+
+} // namespace
+
+PF_TEST_CASE("device starts, fires its callback and stops on the null backend",
+             "[audio][device]") {
+  std::atomic<unsigned> callback_count{0};
+  pf::audio::Device device({.null_backend = true,
+                            .user_data = &callback_count,
+                            .data_callback = count_callback});
+
+  CHECK_FALSE(device.is_started());
+  device.start();
+  CHECK(device.is_started());
+  CHECK(wait_for_callback(callback_count));
+
+  device.stop();
+  CHECK_FALSE(device.is_started());
+  CHECK(callback_count.load(std::memory_order_relaxed) > 0U);
+}
+
+PF_TEST_CASE("device exposes its configured rate and channel count", "[audio][device]") {
+  pf::audio::Device device({.sample_rate = 44100,
+                            .channels = 1,
+                            .format = ma_format_s16,
+                            .null_backend = true});
+
+  CHECK(device.sample_rate() == 44100U);
+  CHECK(device.channels() == 1U);
+  CHECK(device.native_handle() != nullptr);
+  CHECK(static_cast<const pf::audio::Device&>(device).native_handle() != nullptr);
+}
+
+PF_TEST_CASE("device master volume round trips or reports unsupported",
+             "[audio][device]") {
+  pf::audio::Device device({.null_backend = true});
+
+  device.set_master_volume(0.5f);
+  const float volume = device.master_volume();
+  CHECK((std::abs(volume - 0.5f) < 1e-3f || std::abs(volume - 1.0f) < 1e-3f));
+}
+
+PF_TEST_CASE("device without a data callback can be started", "[audio][device]") {
+  pf::audio::Device device({.null_backend = true});
+
+  CHECK(device.native_handle()->onData != nullptr);
+  device.start();
+  CHECK(device.is_started());
+  device.stop();
+  CHECK_FALSE(device.is_started());
+}
