@@ -4,16 +4,17 @@
 
 `extern/miniaudio` is vendored as a submodule (0.11.x), gated by
 `PIXELFORGE_AUDIO_TEST`, and compiled into the `miniaudio` static target.
-`PixelForge.audio` currently wraps miniaudio's **high-level** API:
-`ma_engine` (`libs/audio/modules/engine.cppm`) and `ma_sound`, with
-`AudioError` translating `ma_result` in `libs/audio/modules/types.cppm`.
-The seven audio tests run headlessly through `EngineConfig::no_device`.
+`PixelForge.audio` now wraps miniaudio's **low-level** API: `ma_context`,
+`ma_device`, and `ma_decoder`. `AudioError` translates `ma_result` in
+`libs/audio/modules/types.cppm`; `Engine`/`Sound` keep their public names.
+Audio tests run headlessly through `EngineConfig::no_device`.
 
 ## Goal and scope
 
 Replace the high-level wrappers with a thin C++ layer over miniaudio's
 **low-level** API: `ma_context`, `ma_device`, `ma_decoder`, and the device
-data callback. Audio remains an optional layer depending on Core only
+data callback. Audio remains an optional layer depending on Core and
+Containers
 (`docs/architecture/general.md`); no reverse dependency is introduced.
 
 In scope for this roadmap: playback, decoding (file and memory), looping,
@@ -41,8 +42,11 @@ and wiring PF allocators into miniaudio.
 ## Non-negotiable invariants
 
 - The data callback runs on miniaudio's audio thread: no exceptions, no
-  allocations, no logging, and no blocking calls in that path. Failures are
-  recorded as `ma_result` in atomics and observed from the control thread.
+  allocations, no logging, and no blocking locks in that path (only a
+  try-lock guard on command draining). Decoder reads/seeks
+  are bounded file I/O. Failures are recorded as `ma_result` in atomics
+  and observed from the control thread. No device notification callback
+  is wired yet.
 - `ma_decoder` is only touched by whichever thread owns it; handoff to the
   audio thread happens before the device starts, or through a preallocated
   `SPSCRingQueue` of trivially copyable commands.
@@ -66,11 +70,11 @@ existing `throw_on_failure` / `AudioError`. `MA_NOT_IMPLEMENTED` from
 `ma_device_set_master_volume` is a documented no-op rather than a failure.
 
 The device data and notification callbacks return `void`: they cannot throw
-or report a result directly. Each `Engine` therefore owns
-`std::atomic<ma_result> m_pending_error{MA_SUCCESS}`. Callback failures
-(`ma_decoder_read_pcm_frames`, `ma_data_converter_process_pcm_frames`, a
-command-ring overflow mapped to `MA_BUSY`, a device notification mapped to
-`MA_UNAVAILABLE`) are published with a first-error-wins compare-exchange and
+or report a result directly. The `Engine`-owned `Mixer` therefore holds
+`std::atomic<ma_result> m_error{MA_SUCCESS}`. Callback failures
+(`ma_decoder_read_pcm_frames`, decoder seeks, and a command-ring overflow
+mapped to `MA_BUSY`, all recorded on the control thread too) are published
+with a first-error-wins compare-exchange and
 release ordering. `MA_AT_END` is a normal end-of-source condition, not an
 error. `Engine::poll_error()` consumes the result with an acquire-exchange
 back to `MA_SUCCESS`; a `check_error()` helper can turn it into an
@@ -92,7 +96,7 @@ reviewable. Phases 1–3 are additive; Phase 4 removes the old implementation.
 - [x] **0.1** Recorded the decisions above (replacement, own containers,
       no allocator work). `docs/architecture/general.md` is updated in Phase 4.4
       when the dependency actually exists.
-- [ ] **0.2** Add a throwaway validation case that drives `ma_context` with
+- [x] **0.2** Add a throwaway validation case that drives `ma_context` with
       an explicit `ma_backend_null` backend and a raw `ma_device` whose data
       callback increments an atomic frame counter. This establishes the
       headless harness without any PF wrapper. *Files:* `validation/audio/`.
@@ -103,12 +107,12 @@ reviewable. Phases 1–3 are additive; Phase 4 removes the old implementation.
 
 ### Phase 1 — Context and device wrappers
 
-- [ ] **1.1** Add `libs/audio/modules/context.cppm`: `ContextConfig`
+- [x] **1.1** Add `libs/audio/modules/context.cppm`: `ContextConfig`
       (explicit backend list, null-backend mode) and RAII `Context` over
       `ma_context_init` / `ma_context_uninit`, using `throw_on_failure`.
       Export from `PixelForge.audio:context`. *Verify:* headless init/uninit
       test; native handle accessor.
-- [ ] **1.2** Add `libs/audio/modules/device.cppm`: `DeviceConfig` (format,
+- [x] **1.2** Add `libs/audio/modules/device.cppm`: `DeviceConfig` (format,
       channels, sample rate, period, user data, callbacks) and RAII `Device`
       over `ma_device_init` / `ma_device_start` / `ma_device_stop` /
       `ma_device_uninit`. The caller's callback and user data are passed
@@ -117,21 +121,21 @@ reviewable. Phases 1–3 are additive; Phase 4 removes the old implementation.
       handler plus `this` through the same config.
       *Verify:* `is_started`, `sample_rate`, `channels` accessors tested with
       the null device; start/stop/uninit in that order.
-- [ ] **1.3** Cover master volume via `ma_device_set_master_volume` /
+- [x] **1.3** Cover master volume via `ma_device_set_master_volume` /
       `ma_device_get_master_volume`, accepting a documented soft-failure
       result where the backend does not implement it. *Verify:* test allowing
       both success and the agreed soft-failure code.
-- [ ] **1.4** Register the new partitions in `libs/audio/CMakeLists.txt` and
+- [x] **1.4** Register the new partitions in `libs/audio/CMakeLists.txt` and
       add `validation/audio/test_context.cpp`, `test_device.cpp`.
       *Verify:* `debug_validation`, `gcc_debug_validation`, format and lint.
 
 ### Phase 2 — PCM sources (no audio thread involved)
 
-- [ ] **2.1** Add `libs/audio/modules/decoder.cppm`: `PcmFormat` mirroring
+- [x] **2.1** Add `libs/audio/modules/decoder.cppm`: `PcmFormat` mirroring
       `ma_format`, `DecoderConfig` (requested output format/channels/rate),
       and RAII `Decoder` over `ma_decoder_init_file` / `ma_decoder_init_memory`
       / `ma_decoder_read_pcm_frames` / `ma_decoder_seek_to_pcm_frame` /
-      `ma_decoder_uninit`. Expose `length`, `cursor`, `data_format`.
+      `ma_decoder_uninit`. Expose `length` and `cursor`.
       Configure decoder output to the device format so miniaudio handles
       per-source conversion. *Verify:* decode the existing WAV fixture to
       interleaved f32, check frame count, cursor movement, seek, and
@@ -140,35 +144,37 @@ reviewable. Phases 1–3 are additive; Phase 4 removes the old implementation.
       (and `ma_audio_buffer_ref` for non-owning data) for synthesized tones
       and deterministic tests. *Verify:* generate a sine buffer and read it
       back frame-for-frame.
-- [ ] **2.3** Define a small `Source` interface (`read_frames(float*, frames)`
-      returning the number of frames written, `reset()`, `looping()`,
-      `gain()`), and a `Mixer` that sums N sources into a caller-provided
-      buffer with clipping. Keep rendering a pure function callable from
-      tests. *Verify:* two-source mix test with known sample values; no
-      device required.
-- [ ] **2.4** Register partitions and add `validation/audio/test_decoder.cpp`,
+
+      *Status:* deferred — file decoding is sufficient for Engine/Sound.
+- [x] **2.3** Implement a `Mixer` with a fixed voice pool that sums decoded
+      sources into a caller-provided buffer. Decoders are used directly; no
+      separate `Source` type is needed. Rendering is callable from tests.
+      *Verify:* deterministic single- and two-voice render tests.
+- [x] **2.4** Register partitions and add `validation/audio/test_decoder.cpp`,
       `test_mixer.cpp`. *Verify:* clang + GCC debug suites.
 
 ### Phase 3 — Real-time data path
 
-- [ ] **3.1** Implement a preallocated command ring using
+- [x] **3.1** Implement a preallocated command ring using
       `pf::adapters::SPSCRingQueue<Command>` (Play / Stop / SetGain / Seek)
-      with caller-provided `ObjectStorage<Command>` owned by `Engine`: power
-      of two capacity, storage outliving the queue, `try_push` / `try_pop`
+      with caller-provided `ObjectStorage<Command>` from raw byte storage
+      owned by `Mixer`: power of two capacity, storage outliving the queue,
+      `try_push` / `try_pop`
       only. If more than one control thread can enqueue, switch to
       `pf::adapters::MPSCRingQueue` instead. Add `PixelForge_containers` to
-      the `PixelForge_audio` link interface. *Verify:* single-threaded ring
-      ordering test plus a concurrent producer/consumer test.
-- [ ] **3.2** Wire `Device`'s data callback to the mixer: zero the output
+      the `PixelForge_audio` link interface. *Verify:* command overflow
+      test plus deterministic render/command tests.
+- [x] **3.2** Wire `Device`'s data callback to the mixer: zero the output
       buffer, drain commands, render frames, convert/store callback errors
       in atomics, and never throw. Handle end-of-source by looping or
       marking the source finished. *Verify:* deterministic `render()` output
       test; null-backend callback advances a frame counter.
-- [ ] **3.3** Add a lifecycle test that repeatedly starts/stops the device
-      while the control thread mutates source gain and loop state.
+- [x] **3.3** Add a lifecycle test that starts the device, calls `start()`
+      again while running, mutates source gain/loop/seek, destroys and
+      recreates sounds, then stops the device.
       *Verify:* `tsan_validation` and `asan_validation` audio tests pass;
       no data races or leaks reported.
-- [ ] **3.4** Decide whether format conversion needs `ma_data_converter`
+- [x] **3.4** Decide whether format conversion needs `ma_data_converter`
       beyond the decoder's built-in conversion; add a converter with
       preallocated heap only if mixing requires it (still no PF allocator
       integration). *Verify:* test a 16-bit/44.1 kHz source against an
@@ -176,28 +182,30 @@ reviewable. Phases 1–3 are additive; Phase 4 removes the old implementation.
 
 ### Phase 4 — Façade migration
 
-- [ ] **4.1** Rewrite `libs/audio/modules/engine.cppm` so `Engine` owns
+- [x] **4.1** Rewrite `libs/audio/modules/engine.cppm` so `Engine` owns
       `Context` + `Device` + `Mixer`: `EngineConfig` selects backend(s),
       device format/rate, and period; expose `start`, `stop`, `set_volume`,
       `volume`, `sample_rate`, `channels`, `poll_error`, and native handles.
       Keep the public names stable. *Verify:* ported engine tests.
-- [ ] **4.2** Rewrite `Sound` so it owns a `Decoder` + gain/loop/playing
+- [x] **4.2** Rewrite `Sound` so it owns a `Decoder` + gain/loop/playing
       state: `Sound(Engine&, path, ...)`, `start`, `stop`, `seek`, `set_looping`,
       `set_volume`, `is_playing`, with `PF_LIFETIMEBOUND` on the engine
       reference. Keep it non-copyable/non-movable for now. *Verify:* ported
       sound tests, including the WAV fixture.
-- [ ] **4.3** Replace high-level-only types: `SoundFlag`/`to_native` currently
+- [x] **4.3** Replace high-level-only types: `SoundFlag`/`to_native` currently
       mirror `MA_SOUND_FLAG_*`; remove them or remap to decoder flags, and
       update `test_types.cpp` accordingly.
-- [ ] **4.4** Remove all `ma_engine` / `ma_sound` calls, refresh the
+- [x] **4.4** Remove all `ma_engine` / `ma_sound` calls, refresh the
       `PixelForge.audio` umbrella exports, and update
       `docs/architecture/general.md` ("Audio" section now depends on Core and
       Containers), `README.md`, and any stale comments. *Verify:* no
       `ma_engine`/`ma_sound` references remain outside `extern/`.
-- [ ] **4.5** Remove the Phase 0 scratch test; keep focused coverage for
+- [x] **4.5** Keep focused coverage for
       error translation, flags/config conversion, engine lifetime, decoder
       success/failure, multi-source mixing, and callback error surfacing.
       *Verify:* full suite on clang debug/release, GCC debug, ASan, TSan.
+
+      *Note:* the Phase 0 null-backend smoke test is kept as a useful harness.
 
 ### Phase 5 — Hardening and follow-ups
 

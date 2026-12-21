@@ -1,6 +1,8 @@
 module;
 
+#include <atomic>
 #include <cstdint>
+#include <span>
 
 #include <miniaudio.h>
 
@@ -10,30 +12,14 @@ export module PixelForge.audio:engine;
 
 import PixelForge.core;
 import :types;
+import :context;
+import :device;
+import :decoder;
+import :mixer;
 
 export namespace pf::audio {
 
-/**
- *@brief miniaudio sound loading flags
- */
-// NOLINTNEXTLINE(performance-enum-size) — mirrors the 32-bit ma_sound_flags
-enum class SoundFlag : std::uint32_t {
-  None = 0,
-  Stream = MA_SOUND_FLAG_STREAM,
-  Decode = MA_SOUND_FLAG_DECODE,
-  Async = MA_SOUND_FLAG_ASYNC,
-  NoSpatialization = MA_SOUND_FLAG_NO_SPATIALIZATION,
-};
-
-using SoundFlags = pf::Flag<SoundFlag>; // NOLINT(readability-identifier-naming)
-
-/**
- *@brief Convert SoundFlags into a native miniaudio flag bit pattern
- */
-[[nodiscard]] constexpr ma_uint32
-to_native(SoundFlags flags) PF_NOEXCEPT {
-  return static_cast<ma_uint32>(flags.val());
-}
+class Sound;
 
 /**
  *@brief Engine configuration; zero-valued fields select miniaudio defaults
@@ -45,37 +31,27 @@ struct EngineConfig {
   std::uint32_t sample_rate{0};
   std::uint32_t channels{0};
   bool no_device{false};
+  std::uint32_t period_size_ms{0};
+  std::span<const ma_backend> backends;
 };
 
 /**
- *@brief Owning handle to a miniaudio engine
+ *@brief Owning low-level audio engine
  *
- * Construction creates the engine (and, unless no_device is set, its output
- * device); destruction releases it. The engine contains self-referential
- * state, so owners are singular: neither copying nor moving is supported.
+ * Owns a context, a playback device, and a fixed voice pool. Sound commands
+ * travel through a lock-free ring to the device data callback, which is the
+ * only thread that reads decoders. Engine must outlive its sounds.
  */
 class Engine {
 public:
-  explicit Engine(const EngineConfig& config = {}) {
-    ma_engine_config native_config = ma_engine_config_init();
-    native_config.noDevice = config.no_device ? MA_TRUE : MA_FALSE;
-    native_config.sampleRate = config.sample_rate;
-    native_config.channels = config.channels;
-
-    if (config.no_device) {
-      // Without a device miniaudio cannot derive these from native hardware settings.
-      if (native_config.sampleRate == 0) {
-        native_config.sampleRate = EngineConfig::default_sample_rate;
-      }
-      if (native_config.channels == 0) {
-        native_config.channels = EngineConfig::default_channels;
-      }
-    }
-
-    throw_on_failure(ma_engine_init(&native_config, &m_engine));
+  explicit Engine(const EngineConfig& config = {})
+    : m_mixer(decoder_config_(config), effective_channels_(config)),
+      m_context(context_config_(config)),
+      m_device(device_config_(config), m_context.native_handle()) {
+    m_device.native_handle()->pUserData = this;
   }
 
-  ~Engine() PF_NOEXCEPT { ma_engine_uninit(&m_engine); }
+  ~Engine() = default;
 
   Engine(const Engine&) = delete;
   Engine&
@@ -89,15 +65,15 @@ public:
    */
   void
   set_volume(float volume) {
-    throw_on_failure(ma_engine_set_volume(&m_engine, volume));
+    m_device.set_master_volume(volume);
   }
 
   /**
    *@brief Current master volume
    */
   [[nodiscard]] float
-  volume() PF_NOEXCEPT {
-    return ma_engine_get_volume(&m_engine);
+  volume() {
+    return m_device.master_volume();
   }
 
   /**
@@ -105,7 +81,7 @@ public:
    */
   [[nodiscard]] std::uint32_t
   sample_rate() const PF_NOEXCEPT {
-    return ma_engine_get_sample_rate(&m_engine);
+    return m_device.sample_rate();
   }
 
   /**
@@ -113,62 +89,187 @@ public:
    */
   [[nodiscard]] std::uint32_t
   channels() const PF_NOEXCEPT {
-    return ma_engine_get_channels(&m_engine);
+    return m_device.channels();
   }
 
   /**
-   *@brief Start the engine after a no_device configuration, or after stop()
+   *@brief Start the device and process queued commands
    */
   void
   start() {
-    throw_on_failure(ma_engine_start(&m_engine));
+    if (m_device_started.load(std::memory_order_acquire)) {
+      return;
+    }
+    m_mixer.process_commands();
+    m_device_started.store(true, std::memory_order_release);
+    try {
+      m_device.start();
+    } catch (...) {
+      m_device_started.store(false, std::memory_order_release);
+      throw;
+    }
   }
 
   /**
-   *@brief Stop the engine
+   *@brief Stop the device
    */
   void
   stop() {
-    throw_on_failure(ma_engine_stop(&m_engine));
+    try {
+      m_device.stop();
+    } catch (...) {
+      m_device_started.store(false, std::memory_order_release);
+      throw;
+    }
+    m_device_started.store(false, std::memory_order_release);
   }
 
   /**
-   *@brief Raw miniaudio engine handle
+   *@brief Consume a failure reported from the audio callback
    */
-  [[nodiscard]] ma_engine*
+  [[nodiscard]] ma_result
+  poll_error() PF_NOEXCEPT {
+    return m_mixer.poll_error();
+  }
+
+  /**
+   *@brief Throw an AudioError for any pending callback failure
+   */
+  void
+  check_error() {
+    throw_on_failure(poll_error());
+  }
+
+  /**
+   *@brief Raw miniaudio playback device handle
+   */
+  [[nodiscard]] ma_device*
   native_handle() PF_NOEXCEPT {
-    return &m_engine;
+    return m_device.native_handle();
   }
 
   /**
-   *@brief Raw miniaudio engine handle
+   *@brief Raw miniaudio playback device handle
    */
-  [[nodiscard]] const ma_engine*
+  [[nodiscard]] const ma_device*
   native_handle() const PF_NOEXCEPT {
-    return &m_engine;
+    return m_device.native_handle();
   }
 
 private:
-  ma_engine m_engine{};
+  friend class Sound;
+
+  [[nodiscard]] static std::uint32_t
+  effective_sample_rate_(const EngineConfig& config) PF_NOEXCEPT {
+    return config.sample_rate != 0 ? config.sample_rate
+                                   : EngineConfig::default_sample_rate;
+  }
+
+  [[nodiscard]] static std::uint32_t
+  effective_channels_(const EngineConfig& config) PF_NOEXCEPT {
+    return config.channels != 0 ? config.channels : EngineConfig::default_channels;
+  }
+
+  [[nodiscard]] static DecoderConfig
+  decoder_config_(const EngineConfig& config) PF_NOEXCEPT {
+    return DecoderConfig{.format = ma_format_f32,
+                         .channels = effective_channels_(config),
+                         .sample_rate = effective_sample_rate_(config)};
+  }
+
+  [[nodiscard]] static ContextConfig
+  context_config_(const EngineConfig& config) PF_NOEXCEPT {
+    return ContextConfig{.backends = config.backends, .null_backend = config.no_device};
+  }
+
+  [[nodiscard]] static DeviceConfig
+  device_config_(const EngineConfig& config) PF_NOEXCEPT {
+    return DeviceConfig{.sample_rate = effective_sample_rate_(config),
+                        .channels = effective_channels_(config),
+                        .format = ma_format_f32,
+                        .period_size_ms = config.period_size_ms,
+                        .null_backend = config.no_device,
+                        .user_data = nullptr,
+                        .data_callback = &Engine::data_callback_};
+  }
+
+  static void
+  data_callback_(ma_device* device, void* output, const void*, ma_uint32 frame_count) {
+    auto* engine = static_cast<Engine*>(device->pUserData);
+    engine->m_mixer.render(output, frame_count);
+  }
+
+  [[nodiscard]] std::uint32_t
+  create_voice_(const char* path) {
+    return m_mixer.acquire_voice(path);
+  }
+
+  void
+  play_(std::uint32_t voice) {
+    m_mixer.play(voice);
+    flush_if_stopped_();
+  }
+
+  void
+  stop_(std::uint32_t voice) {
+    m_mixer.stop(voice);
+    flush_if_stopped_();
+  }
+
+  void
+  set_gain_(std::uint32_t voice, float gain) {
+    m_mixer.set_gain(voice, gain);
+    flush_if_stopped_();
+  }
+
+  void
+  set_looping_(std::uint32_t voice, bool looping) {
+    m_mixer.set_looping(voice, looping);
+    flush_if_stopped_();
+  }
+
+  void
+  seek_(std::uint32_t voice, ma_uint64 frame) {
+    m_mixer.seek(voice, frame);
+    flush_if_stopped_();
+  }
+
+  void
+  release_voice_(std::uint32_t voice) {
+    m_mixer.release_voice(voice);
+    flush_if_stopped_();
+  }
+
+  [[nodiscard]] bool
+  voice_playing_(std::uint32_t voice) const PF_NOEXCEPT {
+    return m_mixer.voice_playing(voice);
+  }
+
+  void
+  flush_if_stopped_() PF_NOEXCEPT {
+    if (!m_device_started.load(std::memory_order_acquire)) {
+      m_mixer.process_commands();
+    }
+  }
+
+  // Declared before the device so it is destroyed after the callback is joined.
+  Mixer m_mixer;
+  Context m_context;
+  Device m_device;
+  std::atomic<bool> m_device_started{false};
 };
 
 /**
- *@brief Owning handle to a sound loaded through an Engine
+ *@brief One decoded sound driven by an Engine
  *
- * The engine must outlive every sound created from it. Sounds contain node
- * graph state with self-references and are therefore neither copyable nor
- * movable.
+ * The engine must outlive every sound created from it.
  */
 class Sound {
 public:
-  Sound(Engine& engine PF_LIFETIMEBOUND,
-        const char* path,
-        SoundFlags flags = SoundFlags(SoundFlag::None)) {
-    throw_on_failure(ma_sound_init_from_file(
-        engine.native_handle(), path, to_native(flags), nullptr, nullptr, &m_sound));
-  }
+  Sound(Engine& engine PF_LIFETIMEBOUND, const char* path)
+    : m_engine(&engine), m_voice(engine.create_voice_(path)) {}
 
-  ~Sound() PF_NOEXCEPT { ma_sound_uninit(&m_sound); }
+  ~Sound() { m_engine->release_voice_(m_voice); }
 
   Sound(const Sound&) = delete;
   Sound&
@@ -182,7 +283,7 @@ public:
    */
   void
   start() {
-    throw_on_failure(ma_sound_start(&m_sound));
+    m_engine->play_(m_voice);
   }
 
   /**
@@ -190,7 +291,15 @@ public:
    */
   void
   stop() {
-    throw_on_failure(ma_sound_stop(&m_sound));
+    m_engine->stop_(m_voice);
+  }
+
+  /**
+   *@brief Seek to a PCM frame in the device's sample format
+   */
+  void
+  seek(ma_uint64 frame) {
+    m_engine->seek_(m_voice, frame);
   }
 
   /**
@@ -198,43 +307,28 @@ public:
    */
   [[nodiscard]] bool
   is_playing() const PF_NOEXCEPT {
-    return ma_sound_is_playing(&m_sound) != MA_FALSE;
+    return m_engine->voice_playing_(m_voice);
   }
 
   /**
    *@brief Enable or disable looping
    */
   void
-  set_looping(bool looping) PF_NOEXCEPT {
-    ma_sound_set_looping(&m_sound, looping ? MA_TRUE : MA_FALSE);
+  set_looping(bool looping) {
+    m_engine->set_looping_(m_voice, looping);
   }
 
   /**
    *@brief Per-sound volume in the range [0, 1]
    */
   void
-  set_volume(float volume) PF_NOEXCEPT {
-    ma_sound_set_volume(&m_sound, volume);
-  }
-
-  /**
-   *@brief Raw miniaudio sound handle
-   */
-  [[nodiscard]] ma_sound*
-  native_handle() PF_NOEXCEPT {
-    return &m_sound;
-  }
-
-  /**
-   *@brief Raw miniaudio sound handle
-   */
-  [[nodiscard]] const ma_sound*
-  native_handle() const PF_NOEXCEPT {
-    return &m_sound;
+  set_volume(float volume) {
+    m_engine->set_gain_(m_voice, volume);
   }
 
 private:
-  ma_sound m_sound{};
+  Engine* m_engine;
+  std::uint32_t m_voice;
 };
 
 } // namespace pf::audio
