@@ -10,21 +10,19 @@ export module PixelForge.gpu:types;
 
 import PixelForge.core;
 
-namespace pf::gpu::detail {
-class QueueAccess;
-}
-
 export namespace pf::gpu {
 
 /**
  *@brief Queue capabilities used for family selection
  */
 // NOLINTNEXTLINE(performance-enum-size) — mirrors the 32-bit VkQueueFlags
-enum class QueueFlag : std::uint32_t {
+enum class QueueFlagBits : std::uint32_t {
   None = 0,
   Graphics = VK_QUEUE_GRAPHICS_BIT,
   Compute = VK_QUEUE_COMPUTE_BIT,
 };
+
+using QueueFlags = pf::Flag<QueueFlagBits>; // NOLINT(readability-identifier-naming)
 
 /**
  *@brief Queue family properties, mirroring VkQueueFamilyProperties
@@ -33,14 +31,13 @@ class QueueFamilyProperties {
 public:
   static constexpr std::size_t max_count = 32;
 
-  constexpr QueueFamilyProperties() PF_NOEXCEPT : m_queue_flags(QueueFlag::None) {}
+  constexpr QueueFamilyProperties() PF_NOEXCEPT : m_queue_flags(QueueFlagBits::None) {}
 
-  constexpr QueueFamilyProperties(pf::Flag<QueueFlag> flags,
-                                  std::uint32_t count) PF_NOEXCEPT
+  constexpr QueueFamilyProperties(QueueFlags flags, std::uint32_t count) PF_NOEXCEPT
     : m_queue_flags(flags),
       m_queue_count(count) {}
 
-  [[nodiscard]] constexpr pf::Flag<QueueFlag>
+  [[nodiscard]] constexpr QueueFlags
   queue_flags() const PF_NOEXCEPT {
     return m_queue_flags;
   }
@@ -51,7 +48,7 @@ public:
   }
 
 private:
-  pf::Flag<QueueFlag> m_queue_flags;
+  QueueFlags m_queue_flags;
   std::uint32_t m_queue_count{0};
 };
 
@@ -61,6 +58,7 @@ private:
 class Queue {
 public:
   constexpr Queue() PF_NOEXCEPT = default;
+  explicit(false) constexpr Queue(VkQueue handle) PF_NOEXCEPT : m_handle(handle) {}
 
   [[nodiscard]] constexpr VkQueue
   native_handle() const PF_NOEXCEPT {
@@ -73,10 +71,6 @@ public:
   }
 
 private:
-  friend class detail::QueueAccess;
-
-  explicit constexpr Queue(VkQueue handle) PF_NOEXCEPT : m_handle(handle) {}
-
   VkQueue m_handle{VK_NULL_HANDLE};
 };
 
@@ -84,18 +78,10 @@ private:
 
 namespace pf::gpu::detail {
 
-class QueueAccess {
-public:
-  [[nodiscard]] static constexpr Queue
-  make(VkQueue handle) PF_NOEXCEPT {
-    return Queue{handle};
-  }
-};
-
 [[nodiscard]] constexpr QueueFamilyProperties
 from_native(const VkQueueFamilyProperties& properties) PF_NOEXCEPT {
   return QueueFamilyProperties{
-      pf::Flag<QueueFlag>(static_cast<QueueFlag>(properties.queueFlags)),
+      QueueFlags(static_cast<QueueFlagBits>(properties.queueFlags)),
       properties.queueCount};
 }
 

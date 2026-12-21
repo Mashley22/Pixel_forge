@@ -46,7 +46,7 @@ queue_families(PhysicalDevice physical, std::span<QueueFamilyProperties> out) PF
 /**
  *@brief First compute-capable queue family index, if any
  *
- * Returns the first index whose family has QueueFlag::Compute set; a family
+ * Returns the first index whose family has QueueFlagBits::Compute set; a family
  * that also supports graphics is eligible. Returns std::nullopt when no family
  * supports compute.
  *
@@ -100,8 +100,7 @@ queue_families(PhysicalDevice physical,
 [[nodiscard]] constexpr std::optional<std::uint32_t>
 compute_queue_family(std::span<const QueueFamilyProperties> families) PF_NOEXCEPT {
   for (std::uint32_t i = 0; i < families.size(); ++i) {
-    const auto flags =
-        families[i].queue_flags() & pf::Flag<QueueFlag>(QueueFlag::Compute);
+    const auto flags = families[i].queue_flags() & QueueFlags(QueueFlagBits::Compute);
     if (flags.val() != 0) {
       return i;
     }
@@ -115,7 +114,7 @@ device_queue(const LogicalDevice& device, std::uint32_t family) PF_NOEXCEPT {
   VkQueue queue = VK_NULL_HANDLE;
   vkGetDeviceQueue(device.native_handle(), family, 0, &queue);
   PF_REQUIRE(queue != VK_NULL_HANDLE, "queue handle is null");
-  return detail::QueueAccess::make(queue);
+  return queue;
 }
 
 } // namespace pf::gpu
