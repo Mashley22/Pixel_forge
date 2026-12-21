@@ -87,6 +87,16 @@ throw_on_failure(VkResult result) {
 }
 
 /**
+ *@brief Throw VulkanError unless @p result is VK_SUCCESS
+ */
+constexpr void
+throw_on_failure(VkResult result, const char* msg) {
+  if (result != VK_SUCCESS) {
+    throw VulkanError(result, msg);
+  }
+}
+
+/**
  *@brief Whether the Vulkan entry points are currently loaded
  *
  * The GPU layer is single-threaded by contract: this and the loader lifetime

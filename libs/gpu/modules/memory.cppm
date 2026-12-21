@@ -7,7 +7,6 @@ module;
 #include <cstring>
 #include <optional>
 #include <span>
-#include <utility>
 
 #include <PixelForge/core/macros.hpp>
 #include <volk.h>
@@ -1018,18 +1017,15 @@ copy_buffer_sync(const LogicalDevice& device,
   allocate_info.commandPool = pool.native_handle();
   allocate_info.level = VK_COMMAND_BUFFER_LEVEL_PRIMARY;
   allocate_info.commandBufferCount = 1;
-  VkCommandBuffer command = VK_NULL_HANDLE;
-  throw_on_failure(
-      vkAllocateCommandBuffers(device.native_handle(), &allocate_info, &command));
 
-  VkCommandBufferBeginInfo begin_info{};
-  begin_info.sType = VK_STRUCTURE_TYPE_COMMAND_BUFFER_BEGIN_INFO;
-  begin_info.flags = VK_COMMAND_BUFFER_USAGE_ONE_TIME_SUBMIT_BIT;
-  throw_on_failure(vkBeginCommandBuffer(command, &begin_info));
+  CommandBuffers<1> command(pool);
 
-  const VkBufferCopy region{0, 0, size_bytes};
-  vkCmdCopyBuffer(command, source, destination, 1, &region);
-  throw_on_failure(vkEndCommandBuffer(command));
+  auto submit_copy_cmd = [&](const CommandBuffers<1>& command_buffers) {
+    const VkBufferCopy region{0, 0, size_bytes};
+    vkCmdCopyBuffer(command_buffers.native_handle()[0], source, destination, 1, &region);
+  };
+
+  command.record(submit_copy_cmd);
 
   const std::uint64_t signal_value = signal.issue();
   const Queue queue{device, pool.queue_family()};
@@ -1044,14 +1040,13 @@ copy_buffer_sync(const LogicalDevice& device,
   submit_info.sType = VK_STRUCTURE_TYPE_SUBMIT_INFO;
   submit_info.pNext = &timeline_info;
   submit_info.commandBufferCount = 1;
-  submit_info.pCommandBuffers = &command;
+  submit_info.pCommandBuffers = &command.native_handle()[0];
   submit_info.signalSemaphoreCount = 1;
   submit_info.pSignalSemaphores = &semaphore;
   throw_on_failure(vkQueueSubmit(queue.native_handle(), 1, &submit_info, VK_NULL_HANDLE));
 
   signal.wait(signal_value);
 
-  vkFreeCommandBuffers(device.native_handle(), pool.native_handle(), 1, &command);
   return signal_value;
 }
 
