@@ -17,12 +17,13 @@ import PixelForge.core;
 
 // Compares the two candidate worker designs for log dispatch:
 //   - templated worker holding a CombinedBackend<...> by value (static dispatch)
-//   - worker holding a LoggerRef (type-erased dispatch through function pointers)
+//   - worker holding a LoggerRef (type-erased dispatch through one function pointer,
+//     with min_level captured at construction)
 //
 // Both workers emit identical Records through an identical CountingBackend, so
 // the difference in ns/op is the type-erasure overhead. The formatted case also
-// includes clock + formatting work, which dominates; the record-only and
-// filtered cases isolate the dispatch and min_level indirections respectively.
+// includes clock + formatting work, which dominates; the record-only case
+// isolates dispatch, and the filtered case measures a gate that never emits.
 
 namespace pf::log {
 
@@ -214,10 +215,11 @@ TEST_CASE("worker logger reference vs templated combined backend",
       "record_dispatch", dispatch_iterations, templated_dispatch, ref_dispatch);
 
   backend.min_level = Level::Error;
+  TypeErasedWorker filtered_ref{backend};
   const Timed templated_filter = time_loop(
       [&](std::size_t n) { return filter_loop(templated, n); }, filtered_iterations);
   const Timed ref_filter = time_loop(
-      [&](std::size_t n) { return filter_loop(type_erased, n); }, filtered_iterations);
+      [&](std::size_t n) { return filter_loop(filtered_ref, n); }, filtered_iterations);
   REQUIRE(templated_filter.sink == 0);
   REQUIRE(ref_filter.sink == 0);
   print_comparison("filtered", filtered_iterations, templated_filter, ref_filter);
