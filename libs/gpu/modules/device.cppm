@@ -1,6 +1,9 @@
 module;
 
+#include <array>
+#include <cstddef>
 #include <cstdint>
+#include <span>
 
 #include <PixelForge/core/macros.hpp>
 #include <volk.h>
@@ -9,18 +12,35 @@ export module PixelForge.gpu:device;
 
 import PixelForge.core;
 import :instance;
+import :queue;
 import :types;
 
 export namespace pf::gpu {
 
 /**
+ *@brief Queues to enable from one family when creating a logical device
+ */
+struct QueueRequest {
+  std::uint32_t family{0};
+  std::uint32_t count{1};
+};
+
+/**
+ *@brief Invalid queue requests passed to LogicalDevice
+ */
+class QueueRequestError : public Exception {
+public:
+  explicit QueueRequestError(const char* what) PF_NOEXCEPT : Exception(what) {}
+};
+
+/**
  *@brief Owning handle to a Vulkan logical device
  *
- * Creates a device with no features or extensions enabled and one queue from
- * the given family. The owner is singular and the handle may be moved;
- * destruction releases the device. Creation loads process-global volk device
- * entry points (volkLoadDevice), so only one device may be active at a time
- * and creation and destruction must not overlap other GPU activity.
+ * Creates a device with no features or extensions enabled and the requested
+ * queues. The owner is singular and the handle may be moved; destruction
+ * releases the device. Creation loads process-global volk device entry points
+ * (volkLoadDevice), so only one device may be active at a time and creation
+ * and destruction must not overlap other GPU activity.
  */
 class LogicalDevice {
 public:
@@ -31,20 +51,65 @@ public:
    *@param physical physical device to create the logical device on
    *@param queue_family queue family to enable a single queue from
    */
-  explicit LogicalDevice(PhysicalDevice physical, std::uint32_t queue_family) {
-    PF_REQUIRE(!physical.is_null(), "physical device handle is null");
+  explicit LogicalDevice(PhysicalDevice physical, std::uint32_t queue_family)
+    : LogicalDevice(physical, std::array{QueueRequest{queue_family}}) {}
 
-    const float queue_priority = 1.0f;
-    VkDeviceQueueCreateInfo queue_info{};
-    queue_info.sType = VK_STRUCTURE_TYPE_DEVICE_QUEUE_CREATE_INFO;
-    queue_info.queueFamilyIndex = queue_family;
-    queue_info.queueCount = 1;
-    queue_info.pQueuePriorities = &queue_priority;
+  /**
+   *@brief Create a logical device with queues from the requested families
+   *
+   * Every queue gets priority 1.0f. Family indices must be unique and within
+   * the physical device's family count; each count must fit that family.
+   *
+   *@pre the Vulkan loader is initialized (see LoaderGuard)
+   *@param physical physical device to create the logical device on
+   *@param requests families and queue counts to enable
+   */
+  explicit LogicalDevice(PhysicalDevice physical,
+                         std::span<const QueueRequest> requests) {
+    PF_REQUIRE(!physical.is_null(), "physical device handle is null");
+    PF_REQUIRE(!requests.empty(), "queue request list is empty");
+    if (requests.size() > QueueFamilyProperties::max_count) {
+      throw QueueRequestError("too many queue families requested");
+    }
+
+    std::array<QueueFamilyProperties, QueueFamilyProperties::max_count> families{};
+    const auto family_count = queue_families(physical, families);
+
+    std::array<VkDeviceQueueCreateInfo, QueueFamilyProperties::max_count> queue_infos{};
+    std::array<float, max_queues> priorities{};
+    priorities.fill(1.0f);
+
+    std::size_t priority_offset = 0;
+    for (std::size_t i = 0; i < requests.size(); ++i) {
+      const auto family = requests[i].family;
+      const auto count = requests[i].count;
+      for (std::size_t j = 0; j < i; ++j) {
+        if (requests[j].family == family) {
+          throw QueueRequestError("duplicate queue family");
+        }
+      }
+      PF_REQUIRE(static_cast<std::size_t>(family) < family_count &&
+                     static_cast<std::size_t>(family) < families.size(),
+                 "queue family index is out of range");
+      PF_REQUIRE(count >= 1, "queue count must be at least one");
+      if (priority_offset + count > priorities.size()) {
+        throw QueueRequestError("too many queues requested");
+      }
+      PF_REQUIRE(count <= families[family].queue_count(),
+                 "queue count exceeds the family's capacity");
+
+      auto& info = queue_infos[i];
+      info.sType = VK_STRUCTURE_TYPE_DEVICE_QUEUE_CREATE_INFO;
+      info.queueFamilyIndex = family;
+      info.queueCount = count;
+      info.pQueuePriorities = priorities.data() + priority_offset;
+      priority_offset += count;
+    }
 
     VkDeviceCreateInfo create_info{};
     create_info.sType = VK_STRUCTURE_TYPE_DEVICE_CREATE_INFO;
-    create_info.queueCreateInfoCount = 1;
-    create_info.pQueueCreateInfos = &queue_info;
+    create_info.queueCreateInfoCount = static_cast<std::uint32_t>(requests.size());
+    create_info.pQueueCreateInfos = queue_infos.data();
 
     throw_on_failure(
         vkCreateDevice(physical.native_handle(), &create_info, nullptr, &m_device));
@@ -110,21 +175,24 @@ public:
   }
 
   /**
-   *@brief First queue of a family on this device
+   *@brief Queue at the given index of a family enabled at device creation
    *
    *@param family queue family index enabled at device creation
-   *@pre this device is not null and @p family was enabled on it
+   *@param index queue index within that family
+   *@pre this device is not null and the family/index were enabled at creation
    */
   [[nodiscard]] Queue
-  device_queue(std::uint32_t family) const PF_NOEXCEPT {
+  queue(std::uint32_t family, std::uint32_t index = 0) const PF_NOEXCEPT {
     PF_REQUIRE(!is_null(), "logical device handle is null");
-    VkQueue queue = VK_NULL_HANDLE;
-    vkGetDeviceQueue(m_device, family, 0, &queue);
-    PF_REQUIRE(queue != VK_NULL_HANDLE, "queue handle is null");
-    return queue;
+    VkQueue handle = VK_NULL_HANDLE;
+    vkGetDeviceQueue(m_device, family, index, &handle);
+    PF_REQUIRE(handle != VK_NULL_HANDLE, "queue handle is null");
+    return handle;
   }
 
 private:
+  static constexpr std::size_t max_queues = 64;
+
   VkDevice m_device{VK_NULL_HANDLE};
 };
 
