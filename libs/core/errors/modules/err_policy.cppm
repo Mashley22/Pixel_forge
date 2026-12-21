@@ -273,6 +273,7 @@ struct ThrowingMoveNoexceptCopy {
   ThrowingMoveNoexceptCopy(const ThrowingMoveNoexceptCopy&) noexcept {}
   ThrowingMoveNoexceptCopy&
   operator=(const ThrowingMoveNoexceptCopy&) = default;
+  // NOLINTNEXTLINE(performance-noexcept-move-constructor) deliberate throwing probe
   ThrowingMoveNoexceptCopy(ThrowingMoveNoexceptCopy&&) {}
   ThrowingMoveNoexceptCopy&
   operator=(ThrowingMoveNoexceptCopy&&) = default;

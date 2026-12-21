@@ -116,6 +116,17 @@ public:
    *@brief In-place intersection with a bare enumerator
    */
   [[nodiscard]]
+  constexpr Flag
+  operator&(BitEnumT rhs) PF_NOEXCEPT {
+    Flag retval(rhs);
+    retval.m_val &= cast(rhs);
+    return retval;
+  }
+
+  /**
+   *@brief In-place intersection with a bare enumerator
+   */
+  [[nodiscard]]
   constexpr Flag&
   operator&=(BitEnumT rhs) PF_NOEXCEPT {
     m_val &= cast(rhs);

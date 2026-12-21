@@ -30,10 +30,10 @@ public:
   NoOpDestructor(const NoOpDestructor&) = delete;
   NoOpDestructor&
   operator=(const NoOpDestructor&) = delete;
-  NoOpDestructor(NoOpDestructor&& other) { other.x = nullptr; }
+  NoOpDestructor(NoOpDestructor&& other) noexcept { other.x = nullptr; }
 
   NoOpDestructor&
-  operator=(NoOpDestructor&& other) {
+  operator=(NoOpDestructor&& other) noexcept {
     x = other.x;
     other.x = nullptr;
     return *this;
@@ -51,10 +51,10 @@ public:
   NoOpAfterMoveDestructor&
   operator=(const NoOpAfterMoveDestructor&) = delete;
 
-  NoOpAfterMoveDestructor(NoOpAfterMoveDestructor&& other) { other.x = nullptr; }
+  NoOpAfterMoveDestructor(NoOpAfterMoveDestructor&& other) noexcept { other.x = nullptr; }
 
   NoOpAfterMoveDestructor&
-  operator=(NoOpAfterMoveDestructor&& other) {
+  operator=(NoOpAfterMoveDestructor&& other) noexcept {
     x = other.x;
     other.x = nullptr;
     return *this;

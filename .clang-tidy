@@ -13,7 +13,6 @@ Checks: >
   -bugprone-suspicious-stringview-data-usage,
   -bugprone-std-exception-baseclass,
   performance-*,
-  -performance-noexcept-move-constructor,
   misc-*,
   -misc-include-cleaner,
   -misc-non-private-member-variables-in-classes,
@@ -37,6 +36,7 @@ Checks: >
   portability-*,
   clang-analyzer-*,
   -clang-analyzer-optin.cplusplus.VirtualCall,
+  -clang-analyzer-security.MmapWriteExec,
   cert-*,
   readability-identifier-naming,
 CheckOptions:

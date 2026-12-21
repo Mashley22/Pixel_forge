@@ -650,7 +650,11 @@ public:
     PF_CHECK_ERR_POLICY(ErrPolicy, buffer.is_null());
     PF_REQUIRE_ASSUME(!buffer.is_null());
 
-    m_queue.emplace(buffer.as_objects<Node>(1), std::forward<VArgs>(args)...);
+    const auto node_storage = buffer.try_as_objects<Node>(1);
+    PF_CHECK_ERR_POLICY(ErrPolicy, !node_storage.has_value());
+    PF_REQUIRE_ASSUME(node_storage.has_value());
+
+    m_queue.emplace(*node_storage, std::forward<VArgs>(args)...);
 
     return ErrPolicy::success();
   }

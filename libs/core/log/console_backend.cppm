@@ -56,7 +56,9 @@ public:
    */
   [[nodiscard]] static std::size_t
   format_line(const Record& record, std::span<char> buf) PF_NOEXCEPT {
-    return fmt(buf, default_format, record.time, record.level, record.id, record.msg);
+    const auto written =
+        try_fmt(buf, default_format, record.time, record.level, record.id, record.msg);
+    return written ? *written : 0;
   }
 
   /**

@@ -169,9 +169,7 @@ public:
   /**
    * @brief Minimum level this logger accepts; records below it are dropped
    */
-  // public configuration member, mirrors ConsoleBackend::min_level
-  // NOLINTNEXTLINE(cppcoreguidelines-non-private-member-variables-in-classes)
-  Level min_level{Level::Trace};
+  static constexpr Level min_level{Level::Trace};
 
   // no flush: the current block's records are dropped, the queue is drained
   // by the queue destructor
