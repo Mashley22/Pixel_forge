@@ -15,6 +15,18 @@ import PixelForge.core;
 #define PF_GPU_MAX_PHYSICAL_DEVICES 16
 #endif
 
+#ifndef PF_GPU_APP_NAME
+#define PF_GPU_APP_NAME "PixelForge"
+#endif
+
+#ifndef PF_GPU_ENGINE_NAME
+#define PF_GPU_ENGINE_NAME "PixelForge"
+#endif
+
+#ifndef PF_GPU_API_VERSION
+#define PF_GPU_API_VERSION VK_API_VERSION_1_3
+#endif
+
 namespace pf::gpu {
 inline bool g_loader_initialized = false;
 }
@@ -155,11 +167,13 @@ public:
    *@brief Create a Vulkan instance for the named application
    *
    *@pre the Vulkan loader is initialized (see LoaderGuard)
-   *@param app_name application name reported to the driver
-   *@param api_version Vulkan API version to request
+   *@param app_name application name reported to the driver; defaults to the
+   *       PF_GPU_APP_NAME build option
+   *@param api_version Vulkan API version to request; defaults to the
+   *       PF_GPU_API_VERSION build option
    */
-  explicit Instance(const char* app_name,
-                    std::uint32_t api_version = VK_API_VERSION_1_3) {
+  explicit Instance(const char* app_name = PF_GPU_APP_NAME,
+                    std::uint32_t api_version = PF_GPU_API_VERSION) {
     PF_REQUIRE(is_initialized(),
                "Vulkan loader not initialized: hold a LoaderGuard while using the GPU "
                "layer");
@@ -167,7 +181,7 @@ public:
     VkApplicationInfo app_info{};
     app_info.sType = VK_STRUCTURE_TYPE_APPLICATION_INFO;
     app_info.pApplicationName = app_name;
-    app_info.pEngineName = "PixelForge";
+    app_info.pEngineName = PF_GPU_ENGINE_NAME;
     app_info.apiVersion = api_version;
 
     VkInstanceCreateInfo create_info{};
