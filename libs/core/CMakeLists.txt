@@ -20,6 +20,7 @@ add_subdirectory(meta)
 add_subdirectory(pointers)
 add_subdirectory(log)
 add_subdirectory(job)
+add_subdirectory(worker)
 
 target_cxx_modules_public(PixelForge_core
   core.cppm
