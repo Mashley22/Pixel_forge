@@ -5,7 +5,7 @@
 The library is organized into five layers, each depending only on the layers below:
 
 ```
-Core (including logging) → Containers/Mem Lower → Mem Upper
+Core (including logging) → Containers/Mem Lower → Job system → Mem Upper
 ```
 
 ### Core
@@ -16,6 +16,9 @@ Foundational data structures and algorithms, plus the `pf::log` logging primitiv
 
 ### Mem
 Pure memory management logic. Size calculations, alignment, pool metadata, reserve tracking. **No syscalls, no logging.** Depends on Core only.
+
+### Job system
+Job execution above Containers. Depends on Core (jobs, logging) and Containers (thread-safe queues).
 
 ### Logging
 Observability facilities in Core. Traces operations and records metrics using only Core utilities.

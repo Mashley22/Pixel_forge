@@ -12,7 +12,7 @@ The current CMake files, presets, and scripts are authoritative if older prose d
 
 ## Repository map
 
-- `libs/`: public C++ named-module APIs (`.cppm`), split into `core`, `containers`, `mem`, `log`, and `log_backends` targets.
+- `libs/`: public C++ named-module APIs (`.cppm`), split into `core`, `containers`, `mem`, `job_system`, `log`, and `log_backends` targets.
 - `validation/`: Catch2 unit tests, mirroring the library layout.
 - `perf_val/`: Catch2/benchpp performance validations.
 - `cmake/`, `options/`, and the per-directory `CMakeLists.txt`: module registration, target wiring, and build options.
