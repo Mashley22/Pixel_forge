@@ -1,8 +1,11 @@
 module;
 
 #include <array>
+#include <concepts>
+#include <cstddef>
 #include <cstdint>
 #include <span>
+#include <type_traits>
 #include <utility>
 
 #include <PixelForge/core/macros.hpp>
@@ -223,96 +226,108 @@ private:
   VkCommandPool m_pool{VK_NULL_HANDLE};
 };
 
-template<std::size_t N = 1>
+template <std::size_t N = 1>
 class CommandBuffers {
-  public:
-    CommandBuffers() PF_NOEXCEPT = default;
-    CommandBuffers(PF_LIFETIMEBOUND const CommandPool& pool)
-      : m_device(pool.native_device()),
-      m_pool(pool.native_handle()) {
-      VkCommandBufferAllocateInfo allocate_info{};
-      allocate_info.sType = VK_STRUCTURE_TYPE_COMMAND_BUFFER_ALLOCATE_INFO;
-      allocate_info.commandPool = pool.native_handle();
-      allocate_info.level = VK_COMMAND_BUFFER_LEVEL_PRIMARY;
-      allocate_info.commandBufferCount = N;
-      throw_on_failure(
+  static_assert(N > 0);
+
+public:
+  explicit CommandBuffers(PF_LIFETIMEBOUND const CommandPool& pool)
+    : m_device(pool.native_device()), m_pool(pool.native_handle()) {
+    VkCommandBufferAllocateInfo allocate_info{};
+    allocate_info.sType = VK_STRUCTURE_TYPE_COMMAND_BUFFER_ALLOCATE_INFO;
+    allocate_info.commandPool = pool.native_handle();
+    allocate_info.level = VK_COMMAND_BUFFER_LEVEL_PRIMARY;
+    allocate_info.commandBufferCount = N;
+    throw_on_failure(
         vkAllocateCommandBuffers(pool.native_device(), &allocate_info, m_buffers.data()));
-    }
+  }
 
-    [[nodiscard]] constexpr bool 
-    is_null() const PF_NOEXCEPT {
-      return m_buffers[0] == VK_NULL_HANDLE;
-    }
+  CommandBuffers() PF_NOEXCEPT = default;
 
-    [[nodiscard]] constexpr std::span<const VkCommandBuffer, N>
-    native_handle() const PF_NOEXCEPT {
-      return m_buffers;
-    }
+  CommandBuffers(const CommandBuffers&) PF_NOEXCEPT = delete;
 
-    [[nodiscard]] constexpr std::span<VkCommandBuffer, N>
-    native_handle() PF_NOEXCEPT {
-      return m_buffers;
-    }
+  CommandBuffers&
+  operator=(const CommandBuffers&) PF_NOEXCEPT = delete;
 
-    template<typename Fn>
-    requires 
-      std::invocable<Fn, CommandBuffers, std::size_t> ||
-      std::invocable<Fn, CommandBuffers>
-    void
-    record(Fn&& fn, std::size_t buffer_index = 0) PF_NOEXCEPT {
-      PF_REQUIRE(buffer_index <= N);
-      RecordingRaiiGuard guard(*this, buffer_index);
+  CommandBuffers(CommandBuffers&& other) PF_NOEXCEPT : m_device(other.m_device),
+                                                       m_pool(other.m_pool),
+                                                       m_buffers(other.m_buffers) {
+    other.m_device = VK_NULL_HANDLE;
+    other.m_pool = VK_NULL_HANDLE;
+    other.m_buffers.fill(VK_NULL_HANDLE);
+  }
 
-      if constexpr (std::invocable<Fn, CommandBuffers, std::size_t>) {
-        return std::forward<Fn>(fn)(*this, buffer_index);
-      }
-      else if (std::invocable<Fn, CommandBuffers>) {
-        return std::forward<Fn>(fn)(*this);
-      }
-
-      std::unreachable();
-    }
-
-    ~CommandBuffers() PF_NOEXCEPT {
+  CommandBuffers&
+  operator=(CommandBuffers&& other) PF_NOEXCEPT {
+    if (this != &other) {
       if (!is_null()) {
         vkFreeCommandBuffers(m_device, m_pool, N, m_buffers.data());
       }
+      m_device = other.m_device;
+      m_pool = other.m_pool;
+      m_buffers = other.m_buffers;
+      other.m_device = VK_NULL_HANDLE;
+      other.m_pool = VK_NULL_HANDLE;
+      other.m_buffers.fill(VK_NULL_HANDLE);
     }
+    return *this;
+  }
 
-  private:
-    VkDevice m_device{VK_NULL_HANDLE};
-    VkCommandPool m_pool{VK_NULL_HANDLE};
-    std::array<VkCommandBuffer, N> m_buffers{VK_NULL_HANDLE};
-    
-    class RecordingRaiiGuard {
-    public:
-      RecordingRaiiGuard(PF_LIFETIMEBOUND CommandBuffers buffer, std::size_t buffer_index = 0) {
-        PF_REQUIRE(buffer.native_handle()[buffer_index] != VK_NULL_HANDLE);
+  ~CommandBuffers() PF_NOEXCEPT {
+    if (!is_null()) {
+      vkFreeCommandBuffers(m_device, m_pool, N, m_buffers.data());
+    }
+  }
 
-        VkCommandBufferBeginInfo begin_info{};
-        begin_info.sType = VK_STRUCTURE_TYPE_COMMAND_BUFFER_BEGIN_INFO;
-        begin_info.flags = VK_COMMAND_BUFFER_USAGE_ONE_TIME_SUBMIT_BIT;
-        throw_on_failure(
-            vkBeginCommandBuffer(buffer.native_handle()[buffer_index], &begin_info),
-            "Failed to start recording command buffer"
-        );
-        m_buffer = buffer.native_handle()[buffer_index];
-        PF_REQUIRE(has_begun());
+  [[nodiscard]] constexpr bool
+  is_null() const PF_NOEXCEPT {
+    return m_buffers[0] == VK_NULL_HANDLE;
+  }
+
+  [[nodiscard]] constexpr std::span<const VkCommandBuffer, N>
+  native_handle() const PF_NOEXCEPT {
+    return m_buffers;
+  }
+
+  template <typename Fn>
+    requires std::invocable<Fn, CommandBuffers&, std::size_t&> ||
+             std::invocable<Fn, CommandBuffers&>
+  decltype(auto)
+  record(Fn&& fn, std::size_t buffer_index = 0) {
+    PF_REQUIRE(buffer_index < N);
+    const auto buffer = native_handle()[buffer_index];
+    PF_REQUIRE(buffer != VK_NULL_HANDLE);
+
+    VkCommandBufferBeginInfo begin_info{};
+    begin_info.sType = VK_STRUCTURE_TYPE_COMMAND_BUFFER_BEGIN_INFO;
+    begin_info.flags = VK_COMMAND_BUFFER_USAGE_ONE_TIME_SUBMIT_BIT;
+    throw_on_failure(vkBeginCommandBuffer(buffer, &begin_info),
+                     "Failed to start recording command buffer");
+
+    const auto invoke_and_end = [&]<typename... Args>(Args&&... args) -> decltype(auto) {
+      if constexpr (std::is_void_v<std::invoke_result_t<Fn, Args...>>) {
+        std::forward<Fn>(fn)(std::forward<Args>(args)...);
+        throw_on_failure(vkEndCommandBuffer(buffer),
+                         "Failed to stop recording command buffer");
+      } else {
+        decltype(auto) result = std::forward<Fn>(fn)(std::forward<Args>(args)...);
+        throw_on_failure(vkEndCommandBuffer(buffer),
+                         "Failed to stop recording command buffer");
+        return result;
       }
-
-      ~RecordingRaiiGuard() {
-        if (has_begun()) {
-          throw_on_failure(vkEndCommandBuffer(m_buffer), "Failed to stop recording command buffer");
-        }
-      }
-
-    private:
-      [[nodiscard]] constexpr bool 
-      has_begun() const PF_NOEXCEPT {
-        return m_buffer != VK_NULL_HANDLE;
-      }
-      VkCommandBuffer m_buffer{VK_NULL_HANDLE};
     };
+
+    if constexpr (std::invocable<Fn, CommandBuffers&, std::size_t&>) {
+      return invoke_and_end(*this, buffer_index);
+    } else {
+      return invoke_and_end(*this);
+    }
+  }
+
+private:
+  VkDevice m_device{VK_NULL_HANDLE};
+  VkCommandPool m_pool{VK_NULL_HANDLE};
+  std::array<VkCommandBuffer, N> m_buffers{VK_NULL_HANDLE};
 };
 
 } // namespace pf::gpu

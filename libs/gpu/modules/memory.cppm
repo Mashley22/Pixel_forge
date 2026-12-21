@@ -1012,12 +1012,6 @@ copy_buffer_sync(const LogicalDevice& device,
                  VkBuffer source,
                  VkBuffer destination,
                  std::uint64_t size_bytes) {
-  VkCommandBufferAllocateInfo allocate_info{};
-  allocate_info.sType = VK_STRUCTURE_TYPE_COMMAND_BUFFER_ALLOCATE_INFO;
-  allocate_info.commandPool = pool.native_handle();
-  allocate_info.level = VK_COMMAND_BUFFER_LEVEL_PRIMARY;
-  allocate_info.commandBufferCount = 1;
-
   CommandBuffers<1> command(pool);
 
   auto submit_copy_cmd = [&](const CommandBuffers<1>& command_buffers) {
