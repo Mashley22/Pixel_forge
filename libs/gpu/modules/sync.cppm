@@ -1,5 +1,6 @@
 module;
 
+#include <atomic>
 #include <cstdint>
 #include <limits>
 
@@ -21,12 +22,13 @@ export namespace pf::gpu {
  * The counter starts at zero and only moves forward. Both the host and
  * submitted device work can signal and wait on values, making this the
  * cross-domain synchronization primitive the future Signal abstraction
- * builds on. The owner is singular and the handle may be moved;
- * destruction destroys the semaphore and must not overlap device execution
- * that still signals or waits on it. The semaphore must not outlive the
- * logical device it was created on, and requires that device to have been
- * created with timeline semaphores enabled (LogicalDevice enables the
- * feature when supported).
+ * builds on. The object also hands out strictly increasing signal values
+ * (issue), so callers never track monotonicity themselves. The owner is
+ * singular and the handle may be moved; destruction destroys the
+ * semaphore and must not overlap device execution that still signals or
+ * waits on it. The semaphore must not outlive the logical device it was
+ * created on, and requires that device to have been created with timeline
+ * semaphores enabled (LogicalDevice enables the feature when supported).
  */
 class TimelineSemaphore {
 public:
@@ -77,9 +79,11 @@ public:
    */
   TimelineSemaphore(TimelineSemaphore&& other) PF_NOEXCEPT
     : m_device(other.m_device),
-      m_semaphore(other.m_semaphore) {
+      m_semaphore(other.m_semaphore),
+      m_next_issued(other.m_next_issued.load(std::memory_order_relaxed)) {
     other.m_device = VK_NULL_HANDLE;
     other.m_semaphore = VK_NULL_HANDLE;
+    other.m_next_issued.store(0, std::memory_order_relaxed);
   }
 
   /**
@@ -94,20 +98,40 @@ public:
       }
       m_device = other.m_device;
       m_semaphore = other.m_semaphore;
+      m_next_issued.store(other.m_next_issued.load(std::memory_order_relaxed),
+                          std::memory_order_relaxed);
       other.m_device = VK_NULL_HANDLE;
       other.m_semaphore = VK_NULL_HANDLE;
+      other.m_next_issued.store(0, std::memory_order_relaxed);
     }
     return *this;
+  }
+
+  /**
+   *@brief Reserve the next unused signal value
+   *
+   * Each call returns a value strictly greater than every previously
+   * issued one, concurrent calls never collide, and no external
+   * bookkeeping is needed. Whoever issues a value must eventually signal
+   * it, from the host or by submitted device work; waiting on a value that
+   * is never signaled waits forever.
+   *
+   *@pre the semaphore handle is not null
+   */
+  [[nodiscard]] std::uint64_t
+  issue() const {
+    PF_REQUIRE(!is_null(), "timeline semaphore handle is null");
+    return m_next_issued.fetch_add(1, std::memory_order_relaxed) + 1;
   }
 
   /**
    *@brief Signal @p value from the host
    *
    * Unblocks device- and host-side waits on @p value and on any smaller
-   * value.
+   * value. Usually called with an issued value; a manually chosen value
+   * must exceed the current counter and every value issue() has handed
+   * out, or later issued signals would move the counter backwards.
    *
-   *@pre @p value is greater than every value ever signaled on this
-   *      semaphore, from the host or by submitted device work
    *@param value counter value to signal
    */
   void
@@ -174,11 +198,14 @@ public:
   }
 
 private:
-  static constexpr std::uint64_t wait_forever =
-      std::numeric_limits<std::uint64_t>::max();
+  static constexpr std::uint64_t wait_forever = std::numeric_limits<std::uint64_t>::max();
 
   VkDevice m_device{VK_NULL_HANDLE};
   VkSemaphore m_semaphore{VK_NULL_HANDLE};
+  // mutable: issue() only allocates values, it does not touch the handle;
+  // relaxed: the atomic hands out unique values, Vulkan provides the
+  // synchronization
+  mutable std::atomic<std::uint64_t> m_next_issued{0};
 };
 
 } // namespace pf::gpu
