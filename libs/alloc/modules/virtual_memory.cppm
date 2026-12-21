@@ -7,8 +7,8 @@ module;
 #include <cstdint>
 #include <cstdio>
 #include <cstring>
+#include <fstream>
 #include <limits>
-#include <new>
 #include <utility>
 
 #if defined(_WIN32)
@@ -381,34 +381,41 @@ decommit_range(void* addr, size_type size) {
 #if defined(__linux__)
 [[nodiscard]] size_type
 read_decimal_file(const char* path) PF_NOEXCEPT {
-  std::FILE* file = std::fopen(path, "r");
-  if (file == nullptr) {
+  try {
+    std::ifstream file(path);
+    if (!file.is_open()) {
+      return 0;
+    }
+    unsigned long long value = 0;
+    file >> value;
+    file.close();
+    if (file.fail() ||
+        value > static_cast<unsigned long long>(std::numeric_limits<size_type>::max())) {
+      return 0;
+    }
+    return static_cast<size_type>(value);
+  } catch (...) {
     return 0;
   }
-  unsigned long long value = 0;
-  const int matched = std::fscanf(file, "%llu", &value);
-  (void) std::fclose(file);
-  if (matched != 1 ||
-      value > static_cast<unsigned long long>(std::numeric_limits<size_type>::max())) {
-    return 0;
-  }
-  return static_cast<size_type>(value);
 }
 
 [[nodiscard]] bool
 transparent_huge_pages_enabled() PF_NOEXCEPT {
-  std::FILE* file = std::fopen("/sys/kernel/mm/transparent_hugepage/enabled", "r");
-  if (file == nullptr) {
+  std::ifstream file("/sys/kernel/mm/transparent_hugepage/enabled");
+  if (!file.is_open()) {
     return false;
   }
-  char line[256];
-  const char* contents = std::fgets(line, static_cast<int>(sizeof(line)), file);
-  (void) std::fclose(file);
-  if (contents == nullptr) {
+  constexpr std::size_t line_length = 256;
+  std::array<char, line_length> line{};
+  file.getline(line.data(), static_cast<std::streamsize>(line.size()));
+  const bool failed = file.fail() && !file.eof();
+  file.close();
+  if (failed || file.gcount() == 0) {
     return false;
   }
-  return std::strstr(contents, "[never]") == nullptr;
+  return std::strstr(line.data(), "[never]") == nullptr;
 }
+
 #endif
 
 } // namespace
@@ -505,7 +512,7 @@ Reservation::Reservation(size_type size, size_type alignment, PageSize page_size
   }
 
   m_mapping = Buffer::from(static_cast<std::byte*>(mapping), mapping_size);
-  m_buffer = Buffer::from(reinterpret_cast<std::byte*>(aligned), size);
+  m_buffer = Buffer::from(pointer_cast<std::byte*>(aligned), size);
   m_page_size = granularity;
   m_alignment = effective_alignment;
 

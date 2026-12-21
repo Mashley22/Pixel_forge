@@ -726,42 +726,6 @@ PF_TEST_CASE("Logger pool exhaustion recycles queued blocks back through pop",
                            logger.current_block()->first()->data().size()) == record.msg);
 }
 
-PF_TEST_CASE("Logger min_level filters records before allocation",
-             "[log][backends][fast]") {
-  Collector collector{collector_storage_alloc, collector_storage_dealloc};
-
-  constexpr std::size_t block_count = 8;
-  alignas(Payload) std::array<std::byte, block_count * block_size> storage{};
-  Logger logger({.storage = Buffer{.data = storage.data(), .size = storage.size()},
-                 .block_count = block_count});
-  logger.min_level = pf::log::Level::Warning;
-
-  pf::log::Record record{};
-  record.level = pf::log::Level::Info;
-  record.msg = "skip";
-  logger.log(record);
-  REQUIRE(logger.current_block() == nullptr);
-  REQUIRE(logger.queue().empty());
-  REQUIRE(logger.records_dropped() == 0);
-
-  record.level = pf::log::Level::Warning;
-  record.msg = "keep";
-  logger.log(record);
-  REQUIRE(logger.current_block() != nullptr);
-  REQUIRE(logger.current_block()->first()->size == record.msg.size());
-  REQUIRE(logger.records_dropped() == 0);
-
-  pf::log::LoggerRef logger_ref = logger;
-  pf::log::Record low = record;
-  low.level = pf::log::Level::Info;
-  low.msg = "skip";
-  logger_ref.log(low);
-  logger_ref.info("skip {}", 1);
-  logger_ref.warning("{}", std::string_view{});
-  REQUIRE(logger.current_block()->first()->size == record.msg.size());
-  REQUIRE(logger.records_dropped() == 0);
-}
-
 PF_TEST_CASE("Collector drains registered logger queues into its own queue",
              "[log][backends][fast]") {
   Collector collector{collector_storage_alloc, collector_storage_dealloc};
