@@ -2,6 +2,7 @@ import Benchpp;
 import PixelForge.core;
 
 #include <array>
+#include <atomic>
 #include <chrono>
 #include <cstddef>
 #include <cstdint>
@@ -17,13 +18,14 @@ import PixelForge.core;
 
 // Compares the two candidate worker designs for log dispatch:
 //   - templated worker holding a CombinedBackend<...> by value (static dispatch)
-//   - worker holding a LoggerRef (type-erased dispatch through one function pointer,
-//     with min_level captured at construction)
+//   - worker holding a LoggerRef (type-erased dispatch through two function
+//     pointers; min_level is read from the backend at call time)
 //
 // Both workers emit identical Records through an identical CountingBackend, so
 // the difference in ns/op is the type-erasure overhead. The formatted case also
-// includes clock + formatting work, which dominates; the record-only case
-// isolates dispatch, and the filtered case measures a gate that never emits.
+// includes clock + formatting work, which dominates; both sides source the
+// record id from a thread-local counter. The record-only case isolates dispatch,
+// and the filtered case measures the level gate alone.
 
 namespace pf::log {
 
@@ -50,6 +52,16 @@ struct CountingBackend {
 
 static_assert(Backend_c<CountingBackend>);
 
+// Mirrors LoggerRef::current_thread_id_ so the formatted path does the same
+// thread-local work on both sides.
+[[nodiscard]] log_identifier
+benchmark_thread_id() PF_NOEXCEPT {
+  static std::atomic<unsigned> next{1};
+  thread_local const log_identifier id =
+      static_cast<log_identifier>(next.fetch_add(1, std::memory_order_relaxed));
+  return id;
+}
+
 template <class... Backends>
 struct TemplatedWorker {
   CombinedBackend<Backends...> logger;
@@ -69,7 +81,7 @@ struct TemplatedWorker {
 
     logger.log(Record{.time = std::chrono::system_clock::now(),
                       .level = level,
-                      .id = 1,
+                      .id = benchmark_thread_id(),
                       .msg = std::string_view{buffer.data(), written}});
   }
 
@@ -215,9 +227,11 @@ TEST_CASE("worker logger reference vs templated combined backend",
       "record_dispatch", dispatch_iterations, templated_dispatch, ref_dispatch);
 
   backend.min_level = Level::Error;
+  TemplatedWorker<CountingBackend> filtered_templated{backend};
   TypeErasedWorker filtered_ref{backend};
-  const Timed templated_filter = time_loop(
-      [&](std::size_t n) { return filter_loop(templated, n); }, filtered_iterations);
+  const Timed templated_filter =
+      time_loop([&](std::size_t n) { return filter_loop(filtered_templated, n); },
+                filtered_iterations);
   const Timed ref_filter = time_loop(
       [&](std::size_t n) { return filter_loop(filtered_ref, n); }, filtered_iterations);
   REQUIRE(templated_filter.sink == 0);
