@@ -39,13 +39,7 @@ add_library(PixelForge_job_system OBJECT)
 add_library(PixelForge_log_backends OBJECT)
 add_library(PixelForge_alloc OBJECT)
 
-include(options/build.cmake)
-include(options/log.cmake)
-include(options/gpu.cmake)
-include(options/audio.cmake)
-
 if(PIXELFORGE_GPU_TEST)
-  # volk.c and miniaudio.c are C, everything else in the tree is C++
   enable_language(C)
   add_library(PixelForge_gpu OBJECT)
   add_subdirectory(extern/volk)
@@ -53,20 +47,26 @@ endif()
 
 if(PIXELFORGE_AUDIO_TEST)
   enable_language(C)
-
   add_library(PixelForge_audio OBJECT)
-  add_library(PixelForge_miniaudio STATIC)
-  target_sources(PixelForge_miniaudio PRIVATE extern/miniaudio/miniaudio.c)
-  target_include_directories(PixelForge_miniaudio PUBLIC
+  add_library(miniaudio STATIC)
+  target_sources(miniaudio PRIVATE extern/miniaudio/miniaudio.c)
+  target_include_directories(miniaudio PUBLIC
     $<BUILD_INTERFACE:${CMAKE_CURRENT_SOURCE_DIR}/extern/miniaudio>
   )
   find_package(Threads REQUIRED)
-  set(PIXELFORGE_MINIAUDIO_LIBS Threads::Threads ${CMAKE_DL_LIBS})
+  set(MINIAUDIO_LIBS Threads::Threads ${CMAKE_DL_LIBS})
   if(UNIX AND NOT APPLE)
-    list(APPEND PIXELFORGE_MINIAUDIO_LIBS m)
+    list(APPEND MINIAUDIO_LIBS m)
   endif()
-  target_link_libraries(PixelForge_miniaudio PUBLIC ${PIXELFORGE_MINIAUDIO_LIBS})
+  target_link_libraries(miniaudio PUBLIC ${PIXELFORGE_MINIAUDIO_LIBS})
 endif()
+
+
+
+include(options/build.cmake)
+include(options/log.cmake)
+include(options/gpu.cmake)
+include(options/audio.cmake)
 
 add_subdirectory(libs)
 

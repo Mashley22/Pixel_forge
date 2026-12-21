@@ -1,6 +1,6 @@
 target_link_libraries(PixelForge_audio
   PUBLIC
-    PixelForge_miniaudio
+    miniaudio 
   PRIVATE
     PixelForge_core
 )
