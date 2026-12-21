@@ -596,12 +596,12 @@ public:
    *@brief the resource nodes are allocated from and returned to
    */
   [[nodiscard]] Resource&
-  resource() PF_NOEXCEPT {
+  resource() PF_NOEXCEPT PF_LIFETIMEBOUND {
     return m_resource;
   }
 
   [[nodiscard]] const Resource&
-  resource() const PF_NOEXCEPT {
+  resource() const PF_NOEXCEPT PF_LIFETIMEBOUND {
     return m_resource;
   }
 

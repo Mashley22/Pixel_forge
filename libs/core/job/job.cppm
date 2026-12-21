@@ -46,7 +46,7 @@ struct PF_CACHE_LINE_ALIGN_VAR Job {
    */
   template <typename T>
   [[nodiscard]] T&
-  payload_as() PF_NOEXCEPT {
+  payload_as() PF_NOEXCEPT PF_LIFETIMEBOUND {
     // NOLINTNEXTLINE(bugprone-casting-through-void) — keeps -Wcast-align quiet
     return *std::launder(static_cast<T*>(static_cast<void*>(payload_storage.data())));
   }
@@ -55,7 +55,7 @@ struct PF_CACHE_LINE_ALIGN_VAR Job {
    *@brief Non-owning mutable view over the payload region
    */
   [[nodiscard]] Buffer
-  payload() PF_NOEXCEPT {
+  payload() PF_NOEXCEPT PF_LIFETIMEBOUND {
     return Buffer::from_type(std::span{payload_storage});
   }
 
@@ -63,7 +63,7 @@ struct PF_CACHE_LINE_ALIGN_VAR Job {
    *@brief Non-owning read-only view over the payload region
    */
   [[nodiscard]] BufferView
-  payload() const PF_NOEXCEPT {
+  payload() const PF_NOEXCEPT PF_LIFETIMEBOUND {
     return BufferView::from_type(std::span{payload_storage});
   }
 

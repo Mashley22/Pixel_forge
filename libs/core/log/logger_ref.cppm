@@ -44,7 +44,7 @@ public:
              !std::same_as<std::remove_cvref_t<Backend>, LoggerRef>)
   // implicit, enables passing a backend directly to APIs taking LoggerRef
   // NOLINTNEXTLINE(cppcoreguidelines-explicit-constructor,misc-explicit-constructor)
-  LoggerRef(Backend& backend) PF_NOEXCEPT
+  LoggerRef(Backend& backend PF_LIFETIMEBOUND) PF_NOEXCEPT
     : m_object(&backend),
       m_log([](void* object, const Record& record) {
         if constexpr (detail::has_min_level_v<Backend>) {

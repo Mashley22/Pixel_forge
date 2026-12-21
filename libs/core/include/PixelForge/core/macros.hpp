@@ -151,9 +151,15 @@ public:                                                         \
 #if defined(__clang__)
 #define PF_GSL_POINTER [[gsl::Pointer]]
 #define PF_GSL_OWNER(T) [[gsl::Owner(T)]]
+#define PF_LIFETIMEBOUND [[clang::lifetimebound]]
+#elif defined(_MSC_VER)
+#define PF_GSL_POINTER
+#define PF_GSL_OWNER(T)
+#define PF_LIFETIMEBOUND [[msvc::lifetimebound]]
 #else
 #define PF_GSL_POINTER
 #define PF_GSL_OWNER(T)
+#define PF_LIFETIMEBOUND
 #endif
 
 #endif /* PIXELFORGE_CORE_MACROS_HPP */

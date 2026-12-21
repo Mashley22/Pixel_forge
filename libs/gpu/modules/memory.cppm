@@ -752,7 +752,7 @@ public:
    * already mapped
    */
   [[nodiscard]] pf::Buffer
-  map() {
+  map() PF_LIFETIMEBOUND {
     PF_REQUIRE(is_bound(), "buffer is not bound to memory");
     PF_REQUIRE((m_memory_class.flags() &
                 MemoryPropertyFlags(MemoryPropertyFlagBits::HostVisible))

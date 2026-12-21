@@ -114,21 +114,22 @@ public:
 
   /** Base address of the reserved virtual range, null when is_null() */
   [[nodiscard]] std::byte*
-  data() PF_NOEXCEPT;
+  data() PF_NOEXCEPT PF_LIFETIMEBOUND;
 
   [[nodiscard]] const std::byte*
-  data() const PF_NOEXCEPT;
+  data() const PF_NOEXCEPT PF_LIFETIMEBOUND;
 
   /** Raw view over the full reservation; only committed ranges are accessible */
   [[nodiscard]] Buffer
-  buffer() PF_NOEXCEPT;
+  buffer() PF_NOEXCEPT PF_LIFETIMEBOUND;
 
   [[nodiscard]] BufferView
-  buffer() const PF_NOEXCEPT;
+  buffer() const PF_NOEXCEPT PF_LIFETIMEBOUND;
 
   /** Commit the whole reservation and return a view over it */
   [[nodiscard]] Buffer
-  commit(ProtectionFlags protection = ProtectionFlags(Protection::ReadWrite));
+  commit(ProtectionFlags protection = ProtectionFlags(Protection::ReadWrite))
+      PF_LIFETIMEBOUND;
 
   /**
    *@brief Commit a page-aligned subrange and return a view over it
@@ -138,11 +139,13 @@ public:
   [[nodiscard]] Buffer
   commit(size_type offset,
          size_type size,
-         ProtectionFlags protection = ProtectionFlags(Protection::ReadWrite));
+         ProtectionFlags protection = ProtectionFlags(Protection::ReadWrite))
+      PF_LIFETIMEBOUND;
 
   /** Lazily commit the whole reservation and return a view over it */
   [[nodiscard]] Buffer
-  commit_lazy(ProtectionFlags protection = ProtectionFlags(Protection::ReadWrite));
+  commit_lazy(ProtectionFlags protection = ProtectionFlags(Protection::ReadWrite))
+      PF_LIFETIMEBOUND;
 
   /**
    *@brief Lazily commit a page-aligned subrange and return a view over it
@@ -154,7 +157,8 @@ public:
   [[nodiscard]] Buffer
   commit_lazy(size_type offset,
               size_type size,
-              ProtectionFlags protection = ProtectionFlags(Protection::ReadWrite));
+              ProtectionFlags protection = ProtectionFlags(Protection::ReadWrite))
+      PF_LIFETIMEBOUND;
 
   /**
    *@brief Change protection of the whole committed reservation

@@ -38,13 +38,13 @@ public:
   size_type size{0};
 
   [[nodiscard]] constexpr T&
-  operator[](size_type idx) PF_NOEXCEPT {
+  operator[](size_type idx) PF_NOEXCEPT PF_LIFETIMEBOUND {
     PF_REQUIRE_ASSUME(idx < size);
     return *std::launder(pointer_cast<T*>(data) + idx);
   }
 
   [[nodiscard]] PF_PURE_FUNC constexpr const T&
-  operator[](size_type idx) const PF_NOEXCEPT {
+  operator[](size_type idx) const PF_NOEXCEPT PF_LIFETIMEBOUND {
     PF_REQUIRE_ASSUME(idx < size);
     return *std::launder(pointer_cast<T*>(data) + idx);
   }
@@ -72,38 +72,38 @@ struct PF_GSL_POINTER BasicBuffer {
   }
 
   static constexpr BasicBuffer
-  from(pointer ptr, size_type sze) PF_NOEXCEPT {
+  from(pointer ptr PF_LIFETIMEBOUND, size_type sze) PF_NOEXCEPT {
     return BasicBuffer{.data = ptr, .size = sze};
   }
 
   static constexpr BasicBuffer
-  from(std::span<TVal> buf) PF_NOEXCEPT {
+  from(std::span<TVal> buf PF_LIFETIMEBOUND) PF_NOEXCEPT {
     return BasicBuffer{.data = buf.data(), .size = buf.size()};
   }
 
   static constexpr BasicBuffer
-  from(std::span<char_t> buf) PF_NOEXCEPT {
+  from(std::span<char_t> buf PF_LIFETIMEBOUND) PF_NOEXCEPT {
     return BasicBuffer{.data = pointer_cast<pointer>(buf.data()), .size = buf.size()};
   }
 
   template <typename T>
     requires std::is_object_v<T> && (std::is_const_v<value_type> || !std::is_const_v<T>)
   static constexpr BasicBuffer
-  from_type(T* ptr, size_type count = 1) PF_NOEXCEPT {
+  from_type(T* ptr PF_LIFETIMEBOUND, size_type count = 1) PF_NOEXCEPT {
     return BasicBuffer{.data = pointer_cast<pointer>(ptr), .size = count * sizeof(T)};
   }
 
   template <typename T, std::size_t Extent>
     requires std::is_object_v<T> && (std::is_const_v<value_type> || !std::is_const_v<T>)
   static constexpr BasicBuffer
-  from_type(std::span<T, Extent> values) PF_NOEXCEPT {
+  from_type(std::span<T, Extent> values PF_LIFETIMEBOUND) PF_NOEXCEPT {
     return from_type(values.data(), values.size());
   }
 
   template <typename T, std::size_t Extent>
     requires std::is_object_v<T> && (std::is_const_v<value_type> || !std::is_const_v<T>)
   static constexpr BasicBuffer
-  from_type(std::span<T, Extent> values, size_type count) PF_NOEXCEPT {
+  from_type(std::span<T, Extent> values PF_LIFETIMEBOUND, size_type count) PF_NOEXCEPT {
     return from_type(values.data(), count);
   }
 
@@ -113,7 +113,7 @@ struct PF_GSL_POINTER BasicBuffer {
   // this operator, mirroring span<T> -> span<const T>
   constexpr
   // NOLINTNEXTLINE(cppcoreguidelines-explicit-constructor,misc-explicit-constructor)
-  operator BasicBuffer<Other>() const noexcept {
+  operator BasicBuffer<Other>() const noexcept PF_LIFETIMEBOUND {
     return BasicBuffer<Other>{.data = data, .size = size};
   }
 
@@ -216,7 +216,7 @@ struct PF_GSL_POINTER BasicBuffer {
 
   template <typename T>
   [[nodiscard]] constexpr ObjectStorage<T>
-  as_objects_unchecked(size_type num_objs) PF_NOEXCEPT {
+  as_objects_unchecked(size_type num_objs) PF_NOEXCEPT PF_LIFETIMEBOUND {
     static constexpr std::string_view alignment_issue = "Alignemnt issue";
     static constexpr std::string_view size_issue = "Incorrect size";
     return as_objects<T,
@@ -249,7 +249,7 @@ using BufferView = BasicBuffer<const std::byte>; // NOLINT
  *@return The destination buffer, for convenient chaining
  */
 constexpr Buffer
-memcpy_host(const Buffer& dst, const BufferView& src) PF_NOEXCEPT {
+memcpy_host(const Buffer& dst PF_LIFETIMEBOUND, const BufferView& src) PF_NOEXCEPT {
   PF_REQUIRE(dst.data != nullptr, "memcpy_host: destination buffer is null");
   PF_REQUIRE(src.data != nullptr, "memcpy_host: source buffer is null");
   PF_REQUIRE(dst.size >= src.size,
