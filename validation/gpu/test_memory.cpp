@@ -685,7 +685,15 @@ PF_TEST_CASE("buffers and reservations require valid construction and binding", 
       .size_bytes = 256,
       .memory = MemoryPropertyFlags(MemoryPropertyFlagBits::DeviceLocal)};
   Reservation device_local{owner, device_local_desc};
-  REQUIRE_PF_REQUIRE_FAIL(device_local.map());
+  const auto device_local_flags = device_local.memory_class().flags();
+  if ((device_local_flags &
+       MemoryPropertyFlags(MemoryPropertyFlagBits::HostVisible))
+          .val() == 0) {
+    REQUIRE_PF_REQUIRE_FAIL(device_local.map());
+  } else {
+    (void) device_local.map();
+    device_local.unmap();
+  }
 
   const Reservation::Desc host_visible_desc{
       .size_bytes = 256,
