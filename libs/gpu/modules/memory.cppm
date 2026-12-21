@@ -513,7 +513,7 @@ public:
   map() {
     PF_REQUIRE(!is_null(), "reservation handle is null");
     PF_REQUIRE(
-        (m_class.flags() & MemoryPropertyFlags(MemoryPropertyFlagBits::HostVisible))
+        (m_class.flags() & MemoryPropertyFlagBits::HostVisible)
                 .val() != 0,
         "reserved memory is not host visible");
     PF_REQUIRE(m_mapped == nullptr, "reserved memory is already mapped");
@@ -875,18 +875,17 @@ make_staging_transfer(const LogicalDevice& device,
 
 [[nodiscard]] bool
 is_host_coherent(const Reservation& memory) PF_NOEXCEPT {
-  return (memory.memory_class().flags() &
-          MemoryPropertyFlags(MemoryPropertyFlagBits::HostCoherent))
-             .val() != 0;
+  return (memory.memory_class().flags() & 
+      MemoryPropertyFlagBits::HostCoherent).val() != 0;
 }
 
 /// Record, submit, and wait out a whole-buffer copy in one command buffer
 void
-copy_buffer_one_shot(const LogicalDevice& device,
-                     const CommandPool& pool,
-                     VkBuffer source,
-                     VkBuffer destination,
-                     std::uint64_t size_bytes) {
+copy_buffer_sync(const LogicalDevice& device,
+                 const CommandPool& pool,
+                 VkBuffer source,
+                 VkBuffer destination,
+                 std::uint64_t size_bytes) {
   VkCommandBufferAllocateInfo allocate_info{};
   allocate_info.sType = VK_STRUCTURE_TYPE_COMMAND_BUFFER_ALLOCATE_INFO;
   allocate_info.commandPool = pool.native_handle();
@@ -944,7 +943,7 @@ upload(const LogicalDevice& device,
   }
   staging.memory.unmap();
 
-  copy_buffer_one_shot(device,
+  copy_buffer_sync(device,
                        pool,
                        staging.buffer.native_buffer(),
                        destination.native_buffer(),
@@ -969,7 +968,7 @@ download(const LogicalDevice& device,
   StagingTransfer staging =
       make_staging_transfer(device, BufferUsageFlagBits::TransferDst, out.size());
 
-  copy_buffer_one_shot(
+  copy_buffer_sync(
       device, pool, source.native_buffer(), staging.buffer.native_buffer(), out.size());
 
   const std::span<std::byte> mapped = staging.memory.map();
