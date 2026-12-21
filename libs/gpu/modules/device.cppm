@@ -31,7 +31,7 @@ public:
    *@param queue_family queue family to enable a single queue from
    */
   explicit LogicalDevice(PhysicalDevice physical, std::uint32_t queue_family) {
-    PF_REQUIRE(physical.handle() != VK_NULL_HANDLE, "physical device handle is null");
+    PF_REQUIRE(!physical.is_null(), "physical device handle is null");
 
     const float queue_priority = 1.0f;
     VkDeviceQueueCreateInfo queue_info{};
@@ -45,7 +45,8 @@ public:
     create_info.queueCreateInfoCount = 1;
     create_info.pQueueCreateInfos = &queue_info;
 
-    throw_on_failure(vkCreateDevice(physical.handle(), &create_info, nullptr, &m_device));
+    throw_on_failure(
+        vkCreateDevice(physical.native_handle(), &create_info, nullptr, &m_device));
     volkLoadDevice(m_device);
   }
 
@@ -95,8 +96,16 @@ public:
    *@brief Raw Vulkan device handle
    */
   [[nodiscard]] VkDevice
-  handle() const PF_NOEXCEPT {
+  native_handle() const PF_NOEXCEPT {
     return m_device;
+  }
+
+  /**
+   *@brief Whether this handle owns no Vulkan device
+   */
+  [[nodiscard]] bool
+  is_null() const PF_NOEXCEPT {
+    return m_device == VK_NULL_HANDLE;
   }
 
 private:

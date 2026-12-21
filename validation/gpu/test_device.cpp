@@ -50,6 +50,18 @@ PF_TEST_CASE("instance requires an initialized loader", "[gpu]") {
 
 #endif
 
+static_assert(pf::gpu::PhysicalDevice{}.is_null());
+
+PF_TEST_CASE("physical device nullness", "[gpu]") {
+  const pf::gpu::PhysicalDevice null_device{};
+  CHECK(null_device.is_null());
+  CHECK(null_device.native_handle() == VK_NULL_HANDLE);
+
+  const pf::gpu::PhysicalDevice device{VK_NULL_HANDLE};
+  CHECK(device.is_null());
+  CHECK(device.native_handle() == VK_NULL_HANDLE);
+}
+
 PF_TEST_CASE("instance creation and move", "[gpu]") {
   if (!loader_available()) {
     SKIP("no vulkan loader present");
@@ -58,11 +70,14 @@ PF_TEST_CASE("instance creation and move", "[gpu]") {
 
   auto instance = make_instance();
   REQUIRE(instance.has_value());
-  REQUIRE(instance->handle() != VK_NULL_HANDLE);
+  REQUIRE(instance->native_handle() != VK_NULL_HANDLE);
+  REQUIRE_FALSE(instance->is_null());
 
   pf::gpu::Instance moved{std::move(*instance)};
-  REQUIRE(moved.handle() != VK_NULL_HANDLE);
-  REQUIRE(instance->handle() == VK_NULL_HANDLE);
+  REQUIRE(moved.native_handle() != VK_NULL_HANDLE);
+  REQUIRE_FALSE(moved.is_null());
+  REQUIRE(instance->native_handle() == VK_NULL_HANDLE);
+  REQUIRE(instance->is_null());
 }
 
 PF_TEST_CASE("physical device enumeration", "[gpu]") {
@@ -83,7 +98,8 @@ PF_TEST_CASE("physical device enumeration", "[gpu]") {
   const auto n = instance->physical_devices(handles);
   CHECK(n <= handles.size());
   for (std::uint32_t i = 0; i < n; ++i) {
-    CHECK(handles[i].handle() != VK_NULL_HANDLE);
+    CHECK(handles[i].native_handle() != VK_NULL_HANDLE);
+    CHECK_FALSE(handles[i].is_null());
   }
 }
 
@@ -104,7 +120,7 @@ PF_TEST_CASE("logical device creation and move", "[gpu]") {
   std::vector<pf::gpu::PhysicalDevice> devices(count);
   const auto n = instance->physical_devices(devices);
   REQUIRE(n > 0);
-  const VkPhysicalDevice device = devices.front().handle();
+  const VkPhysicalDevice device = devices.front().native_handle();
 
   const std::uint32_t family_count = pf::gpu::count_queue_families(device);
   std::vector<VkQueueFamilyProperties> families(family_count);
@@ -116,18 +132,23 @@ PF_TEST_CASE("logical device creation and move", "[gpu]") {
   }
 
   pf::gpu::LogicalDevice logical{device, *family};
-  REQUIRE(logical.handle() != VK_NULL_HANDLE);
-  REQUIRE(pf::gpu::device_queue(logical.handle(), *family) != VK_NULL_HANDLE);
+  REQUIRE(logical.native_handle() != VK_NULL_HANDLE);
+  REQUIRE_FALSE(logical.is_null());
+  REQUIRE(pf::gpu::device_queue(logical.native_handle(), *family) != VK_NULL_HANDLE);
 
   pf::gpu::LogicalDevice moved{std::move(logical)};
-  REQUIRE(moved.handle() != VK_NULL_HANDLE);
-  REQUIRE(pf::gpu::device_queue(moved.handle(), *family) != VK_NULL_HANDLE);
-  REQUIRE(logical.handle() == VK_NULL_HANDLE);
+  REQUIRE(moved.native_handle() != VK_NULL_HANDLE);
+  REQUIRE_FALSE(moved.is_null());
+  REQUIRE(pf::gpu::device_queue(moved.native_handle(), *family) != VK_NULL_HANDLE);
+  REQUIRE(logical.native_handle() == VK_NULL_HANDLE);
+  REQUIRE(logical.is_null());
 
   logical = std::move(moved);
-  REQUIRE(logical.handle() != VK_NULL_HANDLE);
-  REQUIRE(pf::gpu::device_queue(logical.handle(), *family) != VK_NULL_HANDLE);
-  REQUIRE(moved.handle() == VK_NULL_HANDLE);
+  REQUIRE(logical.native_handle() != VK_NULL_HANDLE);
+  REQUIRE_FALSE(logical.is_null());
+  REQUIRE(pf::gpu::device_queue(logical.native_handle(), *family) != VK_NULL_HANDLE);
+  REQUIRE(moved.native_handle() == VK_NULL_HANDLE);
+  REQUIRE(moved.is_null());
 }
 
 #ifdef PIXELFORGE_REQUIRE_THROWS_ON_FAILURE

@@ -23,20 +23,24 @@ export namespace pf::gpu {
 
 class PhysicalDevice {
 public:
-
   static constexpr std::size_t max_count = PF_GPU_MAX_PHYSICAL_DEVICES;
 
   constexpr PhysicalDevice() PF_NOEXCEPT = default;
   constexpr PhysicalDevice(VkPhysicalDevice device) : m_handle(device) {}
 
   [[nodiscard]] constexpr VkPhysicalDevice
-  handle() const {
+  native_handle() const {
     return m_handle;
   }
 
   [[nodiscard]] constexpr VkPhysicalDevice
-  handle() {
+  native_handle() {
     return m_handle;
+  }
+
+  [[nodiscard]] constexpr bool
+  is_null() const PF_NOEXCEPT {
+    return m_handle == VK_NULL_HANDLE;
   }
 
 private:
@@ -80,7 +84,6 @@ throw_on_failure(VkResult result) {
 is_initialized() PF_NOEXCEPT {
   return g_loader_initialized;
 }
-
 
 /**
  *@brief Load the Vulkan entry points
@@ -234,9 +237,11 @@ public:
   [[nodiscard]] std::uint32_t
   physical_devices(std::span<PhysicalDevice> out) const {
     PF_REQUIRE(!out.empty());
-    std::array<VkPhysicalDevice, PhysicalDevice::max_count> native_phys_devices{VK_NULL_HANDLE};
+    std::array<VkPhysicalDevice, PhysicalDevice::max_count> native_phys_devices{
+        VK_NULL_HANDLE};
     auto count = static_cast<uint32_t>(native_phys_devices.size());
-    throw_on_failure(vkEnumeratePhysicalDevices(m_instance, &count, native_phys_devices.data()));
+    throw_on_failure(
+        vkEnumeratePhysicalDevices(m_instance, &count, native_phys_devices.data()));
     for (std::size_t i = 0; i < std::min(static_cast<uint64_t>(count), out.size()); i++) {
       out[i] = native_phys_devices[i];
     }
@@ -247,13 +252,20 @@ public:
    *@brief Raw Vulkan instance handle
    */
   [[nodiscard]] VkInstance
-  handle() const PF_NOEXCEPT {
+  native_handle() const PF_NOEXCEPT {
     return m_instance;
+  }
+
+  /**
+   *@brief Whether this instance owns no Vulkan instance
+   */
+  [[nodiscard]] bool
+  is_null() const PF_NOEXCEPT {
+    return m_instance == VK_NULL_HANDLE;
   }
 
 private:
   VkInstance m_instance{VK_NULL_HANDLE};
 };
-
 
 } // namespace pf::gpu
