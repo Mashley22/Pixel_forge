@@ -5,6 +5,14 @@ target_link_libraries(PixelForge_gpu
     PixelForge_core
 )
 
+# PUBLIC so importers see the same definitions used in exported default
+# arguments of the instance module interface.
+target_compile_definitions(PixelForge_gpu PUBLIC
+  PF_GPU_APP_NAME="${PIXELFORGE_GPU_APP_NAME}"
+  PF_GPU_ENGINE_NAME="${PIXELFORGE_GPU_ENGINE_NAME}"
+  PF_GPU_API_VERSION=${PIXELFORGE_GPU_API_VERSION}
+)
+
 if(PIXELFORGE_TEST)
   target_compile_options(PixelForge_gpu
     PRIVATE
