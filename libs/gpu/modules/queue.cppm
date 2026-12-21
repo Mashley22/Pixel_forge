@@ -46,7 +46,7 @@ queue_families(PhysicalDevice physical, std::span<QueueFamilyProperties> out) PF
 /**
  *@brief First compute-capable queue family index, if any
  *
- * Returns the first index whose family has QueueFlag::COMPUTE set; a family
+ * Returns the first index whose family has QueueFlag::Compute set; a family
  * that also supports graphics is eligible. Returns std::nullopt when no family
  * supports compute.
  *
@@ -100,7 +100,9 @@ queue_families(PhysicalDevice physical,
 [[nodiscard]] constexpr std::optional<std::uint32_t>
 compute_queue_family(std::span<const QueueFamilyProperties> families) PF_NOEXCEPT {
   for (std::uint32_t i = 0; i < families.size(); ++i) {
-    if (has_flag(families[i].queue_flags(), QueueFlag::COMPUTE)) {
+    const auto flags =
+        families[i].queue_flags() & pf::Flag<QueueFlag>(QueueFlag::Compute);
+    if (flags.val() != 0) {
       return i;
     }
   }

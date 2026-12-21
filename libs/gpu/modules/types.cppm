@@ -8,6 +8,8 @@ module;
 
 export module PixelForge.gpu:types;
 
+import PixelForge.core;
+
 namespace pf::gpu::detail {
 class QueueAccess;
 }
@@ -19,21 +21,10 @@ export namespace pf::gpu {
  */
 // NOLINTNEXTLINE(performance-enum-size) — mirrors the 32-bit VkQueueFlags
 enum class QueueFlag : std::uint32_t {
-  NONE = 0,
-  GRAPHICS = VK_QUEUE_GRAPHICS_BIT,
-  COMPUTE = VK_QUEUE_COMPUTE_BIT,
+  None = 0,
+  Graphics = VK_QUEUE_GRAPHICS_BIT,
+  Compute = VK_QUEUE_COMPUTE_BIT,
 };
-
-[[nodiscard]] constexpr QueueFlag
-operator|(QueueFlag lhs, QueueFlag rhs) PF_NOEXCEPT {
-  return static_cast<QueueFlag>(static_cast<std::uint32_t>(lhs) |
-                                static_cast<std::uint32_t>(rhs));
-}
-
-[[nodiscard]] constexpr bool
-has_flag(QueueFlag flags, QueueFlag flag) PF_NOEXCEPT {
-  return (static_cast<std::uint32_t>(flags) & static_cast<std::uint32_t>(flag)) != 0;
-}
 
 /**
  *@brief Queue family properties, mirroring VkQueueFamilyProperties
@@ -42,13 +33,14 @@ class QueueFamilyProperties {
 public:
   static constexpr std::size_t max_count = 32;
 
-  constexpr QueueFamilyProperties() PF_NOEXCEPT = default;
+  constexpr QueueFamilyProperties() PF_NOEXCEPT : m_queue_flags(QueueFlag::None) {}
 
-  constexpr QueueFamilyProperties(QueueFlag flags, std::uint32_t count) PF_NOEXCEPT
+  constexpr QueueFamilyProperties(pf::Flag<QueueFlag> flags,
+                                  std::uint32_t count) PF_NOEXCEPT
     : m_queue_flags(flags),
       m_queue_count(count) {}
 
-  [[nodiscard]] constexpr QueueFlag
+  [[nodiscard]] constexpr pf::Flag<QueueFlag>
   queue_flags() const PF_NOEXCEPT {
     return m_queue_flags;
   }
@@ -59,7 +51,7 @@ public:
   }
 
 private:
-  QueueFlag m_queue_flags{QueueFlag::NONE};
+  pf::Flag<QueueFlag> m_queue_flags;
   std::uint32_t m_queue_count{0};
 };
 
@@ -102,8 +94,9 @@ public:
 
 [[nodiscard]] constexpr QueueFamilyProperties
 from_native(const VkQueueFamilyProperties& properties) PF_NOEXCEPT {
-  return QueueFamilyProperties{static_cast<QueueFlag>(properties.queueFlags),
-                               properties.queueCount};
+  return QueueFamilyProperties{
+      pf::Flag<QueueFlag>(static_cast<QueueFlag>(properties.queueFlags)),
+      properties.queueCount};
 }
 
 } // namespace pf::gpu::detail

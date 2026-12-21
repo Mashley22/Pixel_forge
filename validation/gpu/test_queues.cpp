@@ -11,6 +11,8 @@ import PixelForge.gpu;
 import PixelForge.core;
 
 using pf::RequireFail;
+using pf::gpu::QueueFlag;
+using QueueFlags = pf::Flag<QueueFlag>;
 
 namespace {
 
@@ -78,8 +80,8 @@ PF_TEST_CASE("queue family enumeration", "[gpu]") {
 
 constexpr bool
 compute_family_is_constexpr() {
-  const pf::gpu::QueueFamilyProperties graphics{pf::gpu::QueueFlag::GRAPHICS, 1};
-  const pf::gpu::QueueFamilyProperties compute{pf::gpu::QueueFlag::COMPUTE, 1};
+  const pf::gpu::QueueFamilyProperties graphics{QueueFlags(QueueFlag::Graphics), 1};
+  const pf::gpu::QueueFamilyProperties compute{QueueFlags(QueueFlag::Compute), 1};
   const pf::gpu::QueueFamilyProperties families[] = {graphics, compute};
   return pf::gpu::compute_queue_family(families) == 1u;
 }
@@ -88,13 +90,13 @@ static_assert(compute_family_is_constexpr());
 
 PF_TEST_CASE("queue family properties", "[gpu]") {
   const pf::gpu::QueueFamilyProperties defaults;
-  CHECK(defaults.queue_flags() == pf::gpu::QueueFlag::NONE);
+  CHECK(defaults.queue_flags() == QueueFlag::None);
   CHECK(defaults.queue_count() == 0);
 
-  const auto flags = pf::gpu::QueueFlag::COMPUTE | pf::gpu::QueueFlag::GRAPHICS;
+  const auto flags = QueueFlags(QueueFlag::Compute) | QueueFlags(QueueFlag::Graphics);
   const pf::gpu::QueueFamilyProperties properties{flags, 3};
-  CHECK(pf::gpu::has_flag(properties.queue_flags(), pf::gpu::QueueFlag::COMPUTE));
-  CHECK(pf::gpu::has_flag(properties.queue_flags(), pf::gpu::QueueFlag::GRAPHICS));
+  CHECK((properties.queue_flags() & QueueFlags(QueueFlag::Compute)).val() != 0);
+  CHECK((properties.queue_flags() & QueueFlags(QueueFlag::Graphics)).val() != 0);
   CHECK(properties.queue_count() == 3);
 
   CHECK(pf::gpu::Queue{}.is_null());
@@ -103,19 +105,19 @@ PF_TEST_CASE("queue family properties", "[gpu]") {
 PF_TEST_CASE("compute queue family selection", "[gpu]") {
   CHECK(!pf::gpu::compute_queue_family({}).has_value());
 
-  const pf::gpu::QueueFamilyProperties graphics_only{pf::gpu::QueueFlag::GRAPHICS, 1};
+  const pf::gpu::QueueFamilyProperties graphics_only{QueueFlags(QueueFlag::Graphics), 1};
   const pf::gpu::QueueFamilyProperties no_compute[] = {graphics_only};
   CHECK(!pf::gpu::compute_queue_family(no_compute).has_value());
 
-  const pf::gpu::QueueFamilyProperties graphics{pf::gpu::QueueFlag::GRAPHICS, 1};
-  const pf::gpu::QueueFamilyProperties compute{pf::gpu::QueueFlag::COMPUTE, 1};
+  const pf::gpu::QueueFamilyProperties graphics{QueueFlags(QueueFlag::Graphics), 1};
+  const pf::gpu::QueueFamilyProperties compute{QueueFlags(QueueFlag::Compute), 1};
   const pf::gpu::QueueFamilyProperties mixed[] = {graphics, compute, compute};
   const auto selected = pf::gpu::compute_queue_family(mixed);
   REQUIRE(selected.has_value());
   CHECK(*selected == 1u);
 
   const pf::gpu::QueueFamilyProperties compute_and_graphics{
-      pf::gpu::QueueFlag::COMPUTE | pf::gpu::QueueFlag::GRAPHICS, 1};
+      QueueFlags(QueueFlag::Compute) | QueueFlags(QueueFlag::Graphics), 1};
   const pf::gpu::QueueFamilyProperties compute_first[] = {compute_and_graphics};
   const auto first = pf::gpu::compute_queue_family(compute_first);
   REQUIRE(first.has_value());
