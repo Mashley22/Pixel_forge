@@ -123,7 +123,10 @@ PF_TEST_CASE("queue family properties", "[gpu]") {
   CHECK((properties.queue_flags() & QueueFlags(QueueFlagBits::Graphics)).val() != 0);
   CHECK(properties.queue_count() == 3);
 
-  CHECK(pf::gpu::Queue{}.is_null());
+  const pf::gpu::Queue empty;
+  CHECK(empty.is_null());
+  CHECK(empty.native_handle() == VK_NULL_HANDLE);
+  CHECK(empty.queue_family() == 0u);
 }
 
 PF_TEST_CASE("compute queue family selection", "[gpu]") {
