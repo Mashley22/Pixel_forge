@@ -383,7 +383,7 @@ find_class(const DeviceMemoryProperties& properties,
  */
 struct MemoryRequirements {
   std::uint64_t size_bytes{0};
-  std::uint32_t class_bits{0};
+  std::uint32_t class_index_bits{0};
 };
 
 /**
@@ -404,7 +404,7 @@ public:
   struct Desc {
     std::uint64_t size_bytes{0};
     MemoryPropertyFlags memory{MemoryPropertyFlagBits::None};
-    std::uint32_t class_bits{all_classes};
+    std::uint32_t class_index_bits{all_classes};
   };
 
   /**
@@ -423,7 +423,7 @@ public:
     PF_REQUIRE(desc.size_bytes > 0, "reservation size is zero");
 
     const DeviceMemoryProperties properties{device.physical()};
-    const auto found = find_class(properties, desc.memory, desc.class_bits);
+    const auto found = find_class(properties, desc.memory, desc.class_index_bits);
     if (!found.has_value()) {
       throw Exception("no memory class satisfies the requested properties");
     }
@@ -719,8 +719,8 @@ public:
     PF_REQUIRE(!reservation.is_null(), "reservation handle is null");
     PF_REQUIRE(reservation.allocation_size() >= m_requirements.size_bytes,
                "reservation is smaller than the buffer requires");
-    PF_REQUIRE((m_requirements.class_bits & (1u << reservation.memory_class().index())) !=
-                   0,
+    PF_REQUIRE((m_requirements.class_index_bits &
+                (1u << reservation.memory_class().index())) != 0,
                "reservation memory class is not permitted for this buffer");
     throw_on_failure(
         vkBindBufferMemory(m_device, m_buffer, reservation.native_memory(), 0));

@@ -446,7 +446,7 @@ PF_TEST_CASE("buffer creation and move", "[gpu]") {
   CHECK_FALSE(buffer.is_null());
   const auto requirements = buffer.memory_requirements();
   CHECK(requirements.size_bytes >= 4096);
-  CHECK(requirements.class_bits != 0);
+  CHECK(requirements.class_index_bits != 0);
 
   Buffer moved{std::move(buffer)};
   CHECK(moved.size_bytes() == 4096);
@@ -530,7 +530,7 @@ PF_TEST_CASE("host-visible buffer binding and mapping round trip", "[gpu]") {
       .size_bytes = requirements.size_bytes,
       .memory = MemoryPropertyFlags(MemoryPropertyFlagBits::HostVisible) |
                 MemoryPropertyFlags(MemoryPropertyFlagBits::HostCoherent),
-      .class_bits = requirements.class_bits};
+      .class_index_bits = requirements.class_index_bits};
   Reservation memory{result->device, memory_desc};
   CHECK((memory.memory_class().flags() &
          MemoryPropertyFlags(MemoryPropertyFlagBits::HostVisible))
@@ -582,7 +582,7 @@ PF_TEST_CASE("memory reservation rejects unsatisfiable properties", "[gpu]") {
   const Reservation::Desc unpermitted_desc{
       .size_bytes = 256,
       .memory = MemoryPropertyFlags(MemoryPropertyFlagBits::DeviceLocal),
-      .class_bits = 0};
+      .class_index_bits = 0};
   REQUIRE_THROWS_AS((Reservation{result->device, unpermitted_desc}), pf::Exception);
 }
 
@@ -627,7 +627,7 @@ PF_TEST_CASE("buffers and reservations require valid construction and binding", 
                    Reservation::Desc{
                        .size_bytes = requirements.size_bytes,
                        .memory = MemoryPropertyFlags(MemoryPropertyFlagBits::DeviceLocal),
-                       .class_bits = requirements.class_bits}};
+                       .class_index_bits = requirements.class_index_bits}};
   Reservation moved_from{std::move(good)};
   REQUIRE_PF_REQUIRE_FAIL(buffer.bind(good));
   REQUIRE_PF_REQUIRE_FAIL(good.memory_class());
@@ -740,7 +740,7 @@ PF_TEST_CASE("buffer flush on non-coherent memory", "[gpu]") {
   const Reservation::Desc memory_desc{
       .size_bytes = requirements.size_bytes,
       .memory = MemoryPropertyFlags(MemoryPropertyFlagBits::HostVisible),
-      .class_bits = requirements.class_bits};
+      .class_index_bits = requirements.class_index_bits};
   Reservation memory{result->device, memory_desc};
   buffer.bind(memory);
 
