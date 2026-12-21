@@ -37,10 +37,11 @@ public:
  *@brief Owning handle to a Vulkan logical device
  *
  * Creates a device with no features or extensions enabled and the requested
- * queues. The owner is singular and the handle may be moved; destruction
- * releases the device. Creation loads process-global volk device entry points
- * (volkLoadDevice), so only one device may be active at a time and creation
- * and destruction must not overlap other GPU activity.
+ * queues, remembering the physical device it was created on. The owner is
+ * singular and the handle may be moved; destruction releases the device.
+ * Creation loads process-global volk device entry points (volkLoadDevice), so
+ * only one device may be active at a time and creation and destruction must
+ * not overlap other GPU activity.
  */
 class LogicalDevice {
 public:
@@ -64,8 +65,8 @@ public:
    *@param physical physical device to create the logical device on
    *@param requests families and queue counts to enable
    */
-  explicit LogicalDevice(PhysicalDevice physical,
-                         std::span<const QueueRequest> requests) {
+  explicit LogicalDevice(PhysicalDevice physical, std::span<const QueueRequest> requests)
+    : m_physical(physical) {
     PF_REQUIRE(!physical.is_null(), "physical device handle is null");
     PF_REQUIRE(!requests.empty(), "queue request list is empty");
     if (requests.size() > QueueFamilyProperties::max_count) {
@@ -139,7 +140,9 @@ public:
   /**
    *@brief Move-construct from another device, leaving it empty
    */
-  LogicalDevice(LogicalDevice&& other) PF_NOEXCEPT : m_device(other.m_device) {
+  LogicalDevice(LogicalDevice&& other) PF_NOEXCEPT : m_physical(other.m_physical),
+                                                     m_device(other.m_device) {
+    other.m_physical = PhysicalDevice{};
     other.m_device = VK_NULL_HANDLE;
   }
 
@@ -152,7 +155,9 @@ public:
       if (m_device != VK_NULL_HANDLE) {
         vkDestroyDevice(m_device, nullptr);
       }
+      m_physical = other.m_physical;
       m_device = other.m_device;
+      other.m_physical = PhysicalDevice{};
       other.m_device = VK_NULL_HANDLE;
     }
     return *this;
@@ -164,6 +169,14 @@ public:
   [[nodiscard]] VkDevice
   native_handle() const PF_NOEXCEPT {
     return m_device;
+  }
+
+  /**
+   *@brief Physical device this logical device was created on
+   */
+  [[nodiscard]] constexpr PhysicalDevice
+  physical() const PF_NOEXCEPT {
+    return m_physical;
   }
 
   /**
@@ -193,6 +206,7 @@ public:
 private:
   static constexpr std::size_t max_queues = 64;
 
+  PhysicalDevice m_physical{};
   VkDevice m_device{VK_NULL_HANDLE};
 };
 

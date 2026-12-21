@@ -1,6 +1,8 @@
 #include <array>
+#include <cstddef>
 #include <cstdint>
 #include <optional>
+#include <utility>
 #include <vector>
 
 #include <catch2/catch_test_macros.hpp>
@@ -12,6 +14,9 @@ import PixelForge.gpu;
 import PixelForge.core;
 
 using pf::RequireFail;
+using pf::gpu::Buffer;
+using pf::gpu::BufferUsageFlagBits;
+using pf::gpu::BufferUsageFlags;
 using pf::gpu::DeviceMemoryProperties;
 using pf::gpu::MemoryClass;
 using pf::gpu::MemoryHeap;
@@ -19,6 +24,7 @@ using pf::gpu::MemoryHeapFlagBits;
 using pf::gpu::MemoryHeapFlags;
 using pf::gpu::MemoryPropertyFlagBits;
 using pf::gpu::MemoryPropertyFlags;
+using pf::gpu::Reservation;
 
 namespace {
 
@@ -75,8 +81,17 @@ find_class_is_constexpr() {
       properties, MemoryPropertyFlags(MemoryPropertyFlagBits::DeviceLocal));
   const auto host_coherent = pf::gpu::find_class(
       properties, MemoryPropertyFlags(MemoryPropertyFlagBits::HostCoherent));
+  const auto restricted = pf::gpu::find_class(
+      properties, MemoryPropertyFlags(MemoryPropertyFlagBits::DeviceLocal), 0b001u);
+  const auto excluded = pf::gpu::find_class(
+      properties, MemoryPropertyFlags(MemoryPropertyFlagBits::DeviceLocal), 0b010u);
 
-  return device_local.has_value() && *device_local == 0u && !host_coherent.has_value();
+  return device_local.has_value() && device_local->index() == 0u &&
+         (device_local->flags() &
+          MemoryPropertyFlags(MemoryPropertyFlagBits::DeviceLocal)) ==
+             MemoryPropertyFlags(MemoryPropertyFlagBits::DeviceLocal) &&
+         !host_coherent.has_value() && restricted.has_value() &&
+         restricted->index() == 0u && !excluded.has_value();
 }
 
 static_assert(find_class_is_constexpr());
@@ -174,17 +189,27 @@ PF_TEST_CASE("find memory class on synthetic properties", "[gpu]") {
   const auto superset = pf::gpu::find_class(
       properties, MemoryPropertyFlags(MemoryPropertyFlagBits::DeviceLocal));
   REQUIRE(superset.has_value());
-  CHECK(*superset == 0u);
+  CHECK(superset->index() == 0u);
+  CHECK(superset->heap_index() == 0u);
 
   const auto exact_late = pf::gpu::find_class(
       properties, MemoryPropertyFlags(MemoryPropertyFlagBits::HostCoherent));
   REQUIRE(exact_late.has_value());
-  CHECK(*exact_late == 2u);
+  CHECK(exact_late->index() == 2u);
 
   const auto any_class =
       pf::gpu::find_class(properties, MemoryPropertyFlags(MemoryPropertyFlagBits::None));
   REQUIRE(any_class.has_value());
-  CHECK(*any_class == 0u);
+  CHECK(any_class->index() == 0u);
+
+  const auto restricted = pf::gpu::find_class(
+      properties, MemoryPropertyFlags(MemoryPropertyFlagBits::DeviceLocal), 0b010u);
+  REQUIRE(restricted.has_value());
+  CHECK(restricted->index() == 1u);
+
+  const auto excluded = pf::gpu::find_class(
+      properties, MemoryPropertyFlags(MemoryPropertyFlagBits::DeviceLocal), 0b100u);
+  CHECK_FALSE(excluded.has_value());
 }
 
 #ifdef PIXELFORGE_REQUIRE_THROWS_ON_FAILURE
@@ -259,7 +284,8 @@ PF_TEST_CASE("find memory class by required properties", "[gpu]") {
   const auto host_visible = pf::gpu::find_class(
       properties, MemoryPropertyFlags(MemoryPropertyFlagBits::HostVisible));
   REQUIRE(host_visible.has_value());
-  const auto found_flags = properties.memory_class(*host_visible).flags();
+  REQUIRE(host_visible->index() < properties.class_count());
+  const auto found_flags = host_visible->flags();
   CHECK((found_flags & MemoryPropertyFlags(MemoryPropertyFlagBits::HostVisible)) ==
         MemoryPropertyFlags(MemoryPropertyFlagBits::HostVisible));
 
@@ -268,8 +294,465 @@ PF_TEST_CASE("find memory class by required properties", "[gpu]") {
                           MemoryPropertyFlags(MemoryPropertyFlagBits::HostVisible) |
                               MemoryPropertyFlags(MemoryPropertyFlagBits::HostCoherent));
   if (host_coherent.has_value()) {
-    const auto coherent_flags = properties.memory_class(*host_coherent).flags();
+    const auto coherent_flags = host_coherent->flags();
     CHECK((coherent_flags & MemoryPropertyFlags(MemoryPropertyFlagBits::HostCoherent)) ==
           MemoryPropertyFlags(MemoryPropertyFlagBits::HostCoherent));
   }
+}
+
+namespace {
+
+struct DeviceWithPhysical {
+  pf::gpu::PhysicalDevice physical;
+  pf::gpu::LogicalDevice device;
+};
+
+std::optional<DeviceWithPhysical>
+make_logical_device(const pf::gpu::Instance& instance) {
+  const std::uint32_t count = instance.count_physical_devices();
+  if (count == 0) {
+    return std::nullopt;
+  }
+  std::vector<pf::gpu::PhysicalDevice> devices(count);
+  if (instance.physical_devices(devices) < 1u) {
+    return std::nullopt;
+  }
+  const pf::gpu::PhysicalDevice physical = devices.front();
+
+  const std::uint32_t family_count = pf::gpu::count_queue_families(physical);
+  std::vector<pf::gpu::QueueFamilyProperties> families(family_count);
+  const auto written = pf::gpu::queue_families(physical, families);
+  if (written < 1u) {
+    return std::nullopt;
+  }
+  const auto family = pf::gpu::compute_queue_family(families);
+  if (!family.has_value()) {
+    return std::nullopt;
+  }
+  return DeviceWithPhysical{physical, pf::gpu::LogicalDevice{physical, *family}};
+}
+
+} // namespace
+
+PF_TEST_CASE("buffer usage bit conversion", "[gpu]") {
+  const auto check_bit = [](VkBufferUsageFlagBits native_bit, BufferUsageFlagBits bit) {
+    CHECK(pf::gpu::from_native(native_bit) == bit);
+    CHECK(pf::gpu::to_native(bit) == native_bit);
+  };
+
+  check_bit(VK_BUFFER_USAGE_TRANSFER_SRC_BIT, BufferUsageFlagBits::TransferSrc);
+  check_bit(VK_BUFFER_USAGE_TRANSFER_DST_BIT, BufferUsageFlagBits::TransferDst);
+  check_bit(VK_BUFFER_USAGE_UNIFORM_TEXEL_BUFFER_BIT,
+            BufferUsageFlagBits::UniformTexelBuffer);
+  check_bit(VK_BUFFER_USAGE_STORAGE_TEXEL_BUFFER_BIT,
+            BufferUsageFlagBits::StorageTexelBuffer);
+  check_bit(VK_BUFFER_USAGE_UNIFORM_BUFFER_BIT, BufferUsageFlagBits::UniformBuffer);
+  check_bit(VK_BUFFER_USAGE_STORAGE_BUFFER_BIT, BufferUsageFlagBits::StorageBuffer);
+  check_bit(VK_BUFFER_USAGE_INDEX_BUFFER_BIT, BufferUsageFlagBits::IndexBuffer);
+  check_bit(VK_BUFFER_USAGE_VERTEX_BUFFER_BIT, BufferUsageFlagBits::VertexBuffer);
+  check_bit(VK_BUFFER_USAGE_INDIRECT_BUFFER_BIT, BufferUsageFlagBits::IndirectBuffer);
+  check_bit(VK_BUFFER_USAGE_CONDITIONAL_RENDERING_BIT_EXT,
+            BufferUsageFlagBits::ConditionalRenderingExt);
+  check_bit(VK_BUFFER_USAGE_SHADER_BINDING_TABLE_BIT_KHR,
+            BufferUsageFlagBits::ShaderBindingTableKhr);
+  check_bit(VK_BUFFER_USAGE_TRANSFORM_FEEDBACK_BUFFER_BIT_EXT,
+            BufferUsageFlagBits::TransformFeedbackBufferExt);
+  check_bit(VK_BUFFER_USAGE_TRANSFORM_FEEDBACK_COUNTER_BUFFER_BIT_EXT,
+            BufferUsageFlagBits::TransformFeedbackCounterBufferExt);
+  check_bit(VK_BUFFER_USAGE_VIDEO_DECODE_SRC_BIT_KHR,
+            BufferUsageFlagBits::VideoDecodeSrcKhr);
+  check_bit(VK_BUFFER_USAGE_VIDEO_DECODE_DST_BIT_KHR,
+            BufferUsageFlagBits::VideoDecodeDstKhr);
+  check_bit(VK_BUFFER_USAGE_VIDEO_ENCODE_DST_BIT_KHR,
+            BufferUsageFlagBits::VideoEncodeDstKhr);
+  check_bit(VK_BUFFER_USAGE_VIDEO_ENCODE_SRC_BIT_KHR,
+            BufferUsageFlagBits::VideoEncodeSrcKhr);
+  check_bit(VK_BUFFER_USAGE_ACCELERATION_STRUCTURE_BUILD_INPUT_READ_ONLY_BIT_KHR,
+            BufferUsageFlagBits::AccelerationStructureBuildInputReadOnlyKhr);
+  check_bit(VK_BUFFER_USAGE_ACCELERATION_STRUCTURE_STORAGE_BIT_KHR,
+            BufferUsageFlagBits::AccelerationStructureStorageKhr);
+  check_bit(VK_BUFFER_USAGE_SHADER_DEVICE_ADDRESS_BIT,
+            BufferUsageFlagBits::ShaderDeviceAddress);
+  check_bit(VK_BUFFER_USAGE_MICROMAP_BUILD_INPUT_READ_ONLY_BIT_EXT,
+            BufferUsageFlagBits::MicromapBuildInputReadOnlyExt);
+  check_bit(VK_BUFFER_USAGE_MICROMAP_STORAGE_BIT_EXT,
+            BufferUsageFlagBits::MicromapStorageExt);
+  check_bit(VK_BUFFER_USAGE_SAMPLER_DESCRIPTOR_BUFFER_BIT_EXT,
+            BufferUsageFlagBits::SamplerDescriptorBufferExt);
+  check_bit(VK_BUFFER_USAGE_RESOURCE_DESCRIPTOR_BUFFER_BIT_EXT,
+            BufferUsageFlagBits::ResourceDescriptorBufferExt);
+  check_bit(VK_BUFFER_USAGE_PUSH_DESCRIPTORS_DESCRIPTOR_BUFFER_BIT_EXT,
+            BufferUsageFlagBits::PushDescriptorsDescriptorBufferExt);
+  check_bit(VK_BUFFER_USAGE_DESCRIPTOR_HEAP_BIT_EXT,
+            BufferUsageFlagBits::DescriptorHeapExt);
+  check_bit(VK_BUFFER_USAGE_TILE_MEMORY_BIT_QCOM, BufferUsageFlagBits::TileMemoryQcom);
+
+  const auto flags = BufferUsageFlags(BufferUsageFlagBits::TransferSrc) |
+                     BufferUsageFlags(BufferUsageFlagBits::StorageBuffer);
+  const VkBufferUsageFlags native_flags =
+      VK_BUFFER_USAGE_TRANSFER_SRC_BIT | VK_BUFFER_USAGE_STORAGE_BUFFER_BIT;
+  CHECK(pf::gpu::to_native(flags) == native_flags);
+}
+
+PF_TEST_CASE("logical device exposes its physical device", "[gpu]") {
+  if (!loader_available()) {
+    SKIP("no vulkan loader present");
+  }
+  pf::gpu::LoaderGuard guard;
+
+  auto instance = make_instance();
+  REQUIRE(instance.has_value());
+
+  auto result = make_logical_device(*instance);
+  if (!result.has_value()) {
+    SKIP("no compute-capable vulkan device present");
+  }
+
+  CHECK(result->physical.native_handle() != VK_NULL_HANDLE);
+  CHECK(result->device.physical().native_handle() == result->physical.native_handle());
+
+  pf::gpu::LogicalDevice moved{std::move(result->device)};
+  CHECK(moved.physical().native_handle() == result->physical.native_handle());
+  CHECK(result->device.is_null());
+  CHECK(result->device.physical().is_null());
+
+  result->device = std::move(moved);
+  CHECK(result->device.physical().native_handle() == result->physical.native_handle());
+  CHECK(moved.is_null());
+  CHECK(moved.physical().is_null());
+}
+
+PF_TEST_CASE("buffer creation and move", "[gpu]") {
+  if (!loader_available()) {
+    SKIP("no vulkan loader present");
+  }
+  pf::gpu::LoaderGuard guard;
+
+  auto instance = make_instance();
+  REQUIRE(instance.has_value());
+
+  const auto result = make_logical_device(*instance);
+  if (!result.has_value()) {
+    SKIP("no compute-capable vulkan device present");
+  }
+
+  const Buffer::Desc desc{.size_bytes = 4096,
+                          .use = BufferUsageFlags(BufferUsageFlagBits::StorageBuffer) |
+                                 BufferUsageFlags(BufferUsageFlagBits::TransferSrc) |
+                                 BufferUsageFlags(BufferUsageFlagBits::TransferDst)};
+  Buffer buffer{result->device, desc};
+  CHECK(buffer.size_bytes() == 4096);
+  CHECK(buffer.native_buffer() != VK_NULL_HANDLE);
+  CHECK_FALSE(buffer.is_null());
+  const auto requirements = buffer.memory_requirements();
+  CHECK(requirements.size_bytes >= 4096);
+  CHECK(requirements.class_index_bits != 0);
+
+  Buffer moved{std::move(buffer)};
+  CHECK(moved.size_bytes() == 4096);
+  CHECK(moved.memory_requirements().size_bytes >= 4096);
+  CHECK_FALSE(moved.is_null());
+  CHECK(buffer.is_null());
+  CHECK(buffer.size_bytes() == 0);
+  CHECK(buffer.memory_requirements().size_bytes == 0);
+
+  buffer = std::move(moved);
+  CHECK_FALSE(buffer.is_null());
+  CHECK(moved.is_null());
+}
+
+PF_TEST_CASE("memory reservation creation and move", "[gpu]") {
+  if (!loader_available()) {
+    SKIP("no vulkan loader present");
+  }
+  pf::gpu::LoaderGuard guard;
+
+  auto instance = make_instance();
+  REQUIRE(instance.has_value());
+
+  const auto result = make_logical_device(*instance);
+  if (!result.has_value()) {
+    SKIP("no compute-capable vulkan device present");
+  }
+
+  const Reservation::Desc desc{
+      .size_bytes = 256,
+      .memory = MemoryPropertyFlags(MemoryPropertyFlagBits::DeviceLocal)};
+  Reservation reservation{result->device, desc};
+  CHECK(reservation.allocation_size() == 256);
+  CHECK(reservation.native_memory() != VK_NULL_HANDLE);
+  CHECK_FALSE(reservation.is_null());
+  CHECK((reservation.memory_class().flags() &
+         MemoryPropertyFlags(MemoryPropertyFlagBits::DeviceLocal))
+            .val() != 0);
+
+  const DeviceMemoryProperties properties{result->physical};
+  CHECK(reservation.memory_class().index() < properties.class_count());
+  CHECK(reservation.memory_class().heap_index() < properties.heap_count());
+
+  Reservation moved{std::move(reservation)};
+  CHECK(moved.allocation_size() == 256);
+  CHECK(moved.native_memory() != VK_NULL_HANDLE);
+  CHECK_FALSE(moved.is_null());
+  CHECK(reservation.is_null());
+  CHECK(reservation.allocation_size() == 0);
+
+  reservation = std::move(moved);
+  CHECK_FALSE(reservation.is_null());
+  CHECK(moved.is_null());
+}
+
+PF_TEST_CASE("host-visible buffer binding and mapping round trip", "[gpu]") {
+  if (!loader_available()) {
+    SKIP("no vulkan loader present");
+  }
+  pf::gpu::LoaderGuard guard;
+
+  auto instance = make_instance();
+  REQUIRE(instance.has_value());
+
+  const auto result = make_logical_device(*instance);
+  if (!result.has_value()) {
+    SKIP("no compute-capable vulkan device present");
+  }
+
+  // Deliberately not a power of two: the driver may pad the allocation past
+  // the requested size, so the mapping and flush ranges must cover the whole
+  // reservation, not the buffer's bytes.
+  const Buffer::Desc buffer_desc{.size_bytes = 100,
+                                 .use =
+                                     BufferUsageFlags(BufferUsageFlagBits::TransferSrc) |
+                                     BufferUsageFlags(BufferUsageFlagBits::TransferDst)};
+  Buffer buffer{result->device, buffer_desc};
+
+  const auto requirements = buffer.memory_requirements();
+  const Reservation::Desc memory_desc{
+      .size_bytes = requirements.size_bytes,
+      .memory = MemoryPropertyFlags(MemoryPropertyFlagBits::HostVisible) |
+                MemoryPropertyFlags(MemoryPropertyFlagBits::HostCoherent),
+      .class_index_bits = requirements.class_index_bits};
+  Reservation memory{result->device, memory_desc};
+  CHECK((memory.memory_class().flags() &
+         MemoryPropertyFlags(MemoryPropertyFlagBits::HostVisible))
+            .val() != 0);
+  buffer.bind(memory);
+
+  {
+    const std::span<std::byte> bytes = memory.map();
+    REQUIRE(bytes.size() >= 100);
+    for (std::size_t i = 0; i < buffer.size_bytes(); ++i) {
+      bytes[i] = static_cast<std::byte>(i);
+    }
+    memory.flush();
+  }
+  memory.unmap();
+
+  {
+    const std::span<std::byte> bytes = memory.map();
+    REQUIRE(bytes.size() >= 100);
+    memory.invalidate();
+    for (std::size_t i = 0; i < buffer.size_bytes(); ++i) {
+      CHECK(bytes[i] == static_cast<std::byte>(i));
+    }
+  }
+  memory.unmap();
+}
+
+PF_TEST_CASE("memory reservation rejects unsatisfiable properties", "[gpu]") {
+  if (!loader_available()) {
+    SKIP("no vulkan loader present");
+  }
+  pf::gpu::LoaderGuard guard;
+
+  auto instance = make_instance();
+  REQUIRE(instance.has_value());
+
+  const auto result = make_logical_device(*instance);
+  if (!result.has_value()) {
+    SKIP("no compute-capable vulkan device present");
+  }
+
+  // Spec: no memory class may be both protected and host visible.
+  const Reservation::Desc protected_desc{
+      .size_bytes = 256,
+      .memory = MemoryPropertyFlags(MemoryPropertyFlagBits::Protected) |
+                MemoryPropertyFlags(MemoryPropertyFlagBits::HostVisible)};
+  REQUIRE_THROWS_AS((Reservation{result->device, protected_desc}), pf::Exception);
+
+  const Reservation::Desc unpermitted_desc{
+      .size_bytes = 256,
+      .memory = MemoryPropertyFlags(MemoryPropertyFlagBits::DeviceLocal),
+      .class_index_bits = 0};
+  REQUIRE_THROWS_AS((Reservation{result->device, unpermitted_desc}), pf::Exception);
+}
+
+#ifdef PIXELFORGE_REQUIRE_THROWS_ON_FAILURE
+
+PF_TEST_CASE("buffers and reservations require valid construction and binding", "[gpu]") {
+  if (!loader_available()) {
+    SKIP("no vulkan loader present");
+  }
+  pf::gpu::LoaderGuard guard;
+
+  auto instance = make_instance();
+  REQUIRE(instance.has_value());
+
+  auto result = make_logical_device(*instance);
+  if (!result.has_value()) {
+    SKIP("no compute-capable vulkan device present");
+  }
+
+  const Buffer::Desc valid_buffer{
+      .size_bytes = 256, .use = BufferUsageFlags(BufferUsageFlagBits::StorageBuffer)};
+
+  pf::gpu::LogicalDevice owner{std::move(result->device)};
+  REQUIRE_PF_REQUIRE_FAIL((Buffer{result->device, valid_buffer}));
+  REQUIRE_PF_REQUIRE_FAIL(
+      (Buffer{owner, Buffer::Desc{.size_bytes = 0, .use = valid_buffer.use}}));
+  REQUIRE_PF_REQUIRE_FAIL(
+      (Buffer{owner,
+              Buffer::Desc{.size_bytes = 256,
+                           .use = BufferUsageFlags(BufferUsageFlagBits::None)}}));
+
+  const Reservation::Desc valid_memory{
+      .size_bytes = 256,
+      .memory = MemoryPropertyFlags(MemoryPropertyFlagBits::DeviceLocal)};
+  REQUIRE_PF_REQUIRE_FAIL((Reservation{result->device, valid_memory}));
+  REQUIRE_PF_REQUIRE_FAIL((Reservation{
+      owner, Reservation::Desc{.size_bytes = 0, .memory = valid_memory.memory}}));
+
+  Buffer buffer{owner, valid_buffer};
+  const auto requirements = buffer.memory_requirements();
+  Reservation good{owner,
+                   Reservation::Desc{
+                       .size_bytes = requirements.size_bytes,
+                       .memory = MemoryPropertyFlags(MemoryPropertyFlagBits::DeviceLocal),
+                       .class_index_bits = requirements.class_index_bits}};
+  Reservation moved_from{std::move(good)};
+  REQUIRE_PF_REQUIRE_FAIL(buffer.bind(good));
+  REQUIRE_PF_REQUIRE_FAIL(good.memory_class());
+
+  Buffer moved_buffer{std::move(buffer)};
+  REQUIRE_PF_REQUIRE_FAIL(buffer.bind(moved_from));
+
+  const Buffer::Desc big_buffer{
+      .size_bytes = 8192, .use = BufferUsageFlags(BufferUsageFlagBits::StorageBuffer)};
+  Buffer big{owner, big_buffer};
+  Reservation small{owner, valid_memory};
+  REQUIRE_PF_REQUIRE_FAIL(big.bind(small));
+
+  const Reservation::Desc device_local_desc{
+      .size_bytes = 256,
+      .memory = MemoryPropertyFlags(MemoryPropertyFlagBits::DeviceLocal)};
+  Reservation device_local{owner, device_local_desc};
+  REQUIRE_PF_REQUIRE_FAIL(device_local.map());
+
+  const Reservation::Desc host_visible_desc{
+      .size_bytes = 256,
+      .memory = MemoryPropertyFlags(MemoryPropertyFlagBits::HostVisible) |
+                MemoryPropertyFlags(MemoryPropertyFlagBits::HostCoherent)};
+  Reservation host_visible{owner, host_visible_desc};
+  REQUIRE_PF_REQUIRE_FAIL(host_visible.flush());
+  (void) host_visible.map();
+  REQUIRE_PF_REQUIRE_FAIL(host_visible.map());
+  host_visible.unmap();
+  REQUIRE_PF_REQUIRE_FAIL(host_visible.unmap());
+  REQUIRE_PF_REQUIRE_FAIL(host_visible.flush());
+  REQUIRE_PF_REQUIRE_FAIL(host_visible.invalidate());
+}
+
+#endif
+
+PF_TEST_CASE("reservation move carries a live mapping", "[gpu]") {
+  if (!loader_available()) {
+    SKIP("no vulkan loader present");
+  }
+  pf::gpu::LoaderGuard guard;
+
+  auto instance = make_instance();
+  REQUIRE(instance.has_value());
+
+  const auto result = make_logical_device(*instance);
+  if (!result.has_value()) {
+    SKIP("no compute-capable vulkan device present");
+  }
+
+  const Reservation::Desc desc{
+      .size_bytes = 256,
+      .memory = MemoryPropertyFlags(MemoryPropertyFlagBits::HostVisible) |
+                MemoryPropertyFlags(MemoryPropertyFlagBits::HostCoherent)};
+  Reservation reservation{result->device, desc};
+  const std::span<std::byte> bytes = reservation.map();
+  for (std::size_t i = 0; i < bytes.size(); ++i) {
+    bytes[i] = static_cast<std::byte>(255 - i);
+  }
+
+  Reservation moved{std::move(reservation)};
+  CHECK(reservation.is_null());
+  CHECK(reservation.allocation_size() == 0);
+  moved.unmap();
+
+  const std::span<std::byte> reread = moved.map();
+  for (std::size_t i = 0; i < reread.size(); ++i) {
+    CHECK(reread[i] == static_cast<std::byte>(255 - i));
+  }
+  // Leaves the mapping live: destruction implicitly releases it.
+}
+
+PF_TEST_CASE("buffer flush on non-coherent memory", "[gpu]") {
+  if (!loader_available()) {
+    SKIP("no vulkan loader present");
+  }
+  pf::gpu::LoaderGuard guard;
+
+  auto instance = make_instance();
+  REQUIRE(instance.has_value());
+
+  const auto result = make_logical_device(*instance);
+  if (!result.has_value()) {
+    SKIP("no compute-capable vulkan device present");
+  }
+
+  const DeviceMemoryProperties properties{result->physical};
+  bool has_non_coherent = false;
+  for (std::uint32_t i = 0; i < properties.class_count(); ++i) {
+    const auto flags = properties.memory_class(i).flags();
+    const auto visible =
+        (flags & MemoryPropertyFlags(MemoryPropertyFlagBits::HostVisible)).val() != 0;
+    const auto coherent =
+        (flags & MemoryPropertyFlags(MemoryPropertyFlagBits::HostCoherent)).val() != 0;
+    if (visible && !coherent) {
+      has_non_coherent = true;
+      break;
+    }
+  }
+  if (!has_non_coherent) {
+    SKIP("no host-visible non-coherent memory class");
+  }
+
+  const Buffer::Desc buffer_desc{.size_bytes = 100,
+                                 .use =
+                                     BufferUsageFlags(BufferUsageFlagBits::TransferSrc) |
+                                     BufferUsageFlags(BufferUsageFlagBits::TransferDst)};
+  Buffer buffer{result->device, buffer_desc};
+
+  const auto requirements = buffer.memory_requirements();
+  const Reservation::Desc memory_desc{
+      .size_bytes = requirements.size_bytes,
+      .memory = MemoryPropertyFlags(MemoryPropertyFlagBits::HostVisible),
+      .class_index_bits = requirements.class_index_bits};
+  Reservation memory{result->device, memory_desc};
+  buffer.bind(memory);
+
+  const std::span<std::byte> bytes = memory.map();
+  REQUIRE(bytes.size() >= 100);
+  for (std::size_t i = 0; i < buffer.size_bytes(); ++i) {
+    bytes[i] = static_cast<std::byte>(i);
+  }
+  memory.flush();
+  memory.invalidate();
+  for (std::size_t i = 0; i < buffer.size_bytes(); ++i) {
+    CHECK(bytes[i] == static_cast<std::byte>(i));
+  }
+  memory.unmap();
 }

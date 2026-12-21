@@ -13,6 +13,7 @@ module;
 export module PixelForge.gpu:memory;
 
 import PixelForge.core;
+import :device;
 import :instance;
 import :types;
 
@@ -109,16 +110,92 @@ to_native(MemoryHeapFlags flags) PF_NOEXCEPT {
 }
 
 /**
- *@brief A memory class: the properties of an allocation placed through it and
- * the heap it allocates from, mirroring VkMemoryType
+ *@brief Ways the device can use a buffer, mirroring VkBufferUsageFlagBits
+ */
+// NOLINTNEXTLINE(performance-enum-size) — mirrors the 32-bit VkBufferUsageFlags
+enum class BufferUsageFlagBits : std::uint32_t {
+  None = 0,
+  TransferSrc = VK_BUFFER_USAGE_TRANSFER_SRC_BIT,
+  TransferDst = VK_BUFFER_USAGE_TRANSFER_DST_BIT,
+  UniformTexelBuffer = VK_BUFFER_USAGE_UNIFORM_TEXEL_BUFFER_BIT,
+  StorageTexelBuffer = VK_BUFFER_USAGE_STORAGE_TEXEL_BUFFER_BIT,
+  UniformBuffer = VK_BUFFER_USAGE_UNIFORM_BUFFER_BIT,
+  StorageBuffer = VK_BUFFER_USAGE_STORAGE_BUFFER_BIT,
+  IndexBuffer = VK_BUFFER_USAGE_INDEX_BUFFER_BIT,
+  VertexBuffer = VK_BUFFER_USAGE_VERTEX_BUFFER_BIT,
+  IndirectBuffer = VK_BUFFER_USAGE_INDIRECT_BUFFER_BIT,
+  ConditionalRenderingExt = VK_BUFFER_USAGE_CONDITIONAL_RENDERING_BIT_EXT,
+  ShaderBindingTableKhr = VK_BUFFER_USAGE_SHADER_BINDING_TABLE_BIT_KHR,
+  TransformFeedbackBufferExt = VK_BUFFER_USAGE_TRANSFORM_FEEDBACK_BUFFER_BIT_EXT,
+  TransformFeedbackCounterBufferExt =
+      VK_BUFFER_USAGE_TRANSFORM_FEEDBACK_COUNTER_BUFFER_BIT_EXT,
+  VideoDecodeSrcKhr = VK_BUFFER_USAGE_VIDEO_DECODE_SRC_BIT_KHR,
+  VideoDecodeDstKhr = VK_BUFFER_USAGE_VIDEO_DECODE_DST_BIT_KHR,
+  VideoEncodeDstKhr = VK_BUFFER_USAGE_VIDEO_ENCODE_DST_BIT_KHR,
+  VideoEncodeSrcKhr = VK_BUFFER_USAGE_VIDEO_ENCODE_SRC_BIT_KHR,
+  AccelerationStructureBuildInputReadOnlyKhr =
+      VK_BUFFER_USAGE_ACCELERATION_STRUCTURE_BUILD_INPUT_READ_ONLY_BIT_KHR,
+  AccelerationStructureStorageKhr =
+      VK_BUFFER_USAGE_ACCELERATION_STRUCTURE_STORAGE_BIT_KHR,
+  ShaderDeviceAddress = VK_BUFFER_USAGE_SHADER_DEVICE_ADDRESS_BIT,
+  MicromapBuildInputReadOnlyExt = VK_BUFFER_USAGE_MICROMAP_BUILD_INPUT_READ_ONLY_BIT_EXT,
+  MicromapStorageExt = VK_BUFFER_USAGE_MICROMAP_STORAGE_BIT_EXT,
+  SamplerDescriptorBufferExt = VK_BUFFER_USAGE_SAMPLER_DESCRIPTOR_BUFFER_BIT_EXT,
+  ResourceDescriptorBufferExt = VK_BUFFER_USAGE_RESOURCE_DESCRIPTOR_BUFFER_BIT_EXT,
+  PushDescriptorsDescriptorBufferExt =
+      VK_BUFFER_USAGE_PUSH_DESCRIPTORS_DESCRIPTOR_BUFFER_BIT_EXT,
+  DescriptorHeapExt = VK_BUFFER_USAGE_DESCRIPTOR_HEAP_BIT_EXT,
+  TileMemoryQcom = VK_BUFFER_USAGE_TILE_MEMORY_BIT_QCOM,
+};
+
+// NOLINTNEXTLINE(readability-identifier-naming)
+using BufferUsageFlags = pf::Flag<BufferUsageFlagBits>;
+
+/**
+ *@brief Convert a native Vulkan buffer-usage bit into BufferUsageFlagBits
+ */
+[[nodiscard]] constexpr BufferUsageFlagBits
+from_native(VkBufferUsageFlagBits bit) PF_NOEXCEPT {
+  return static_cast<BufferUsageFlagBits>(bit);
+}
+
+/**
+ *@brief Convert a BufferUsageFlagBits bit into its native Vulkan value
+ */
+[[nodiscard]] constexpr VkBufferUsageFlagBits
+to_native(BufferUsageFlagBits bit) PF_NOEXCEPT {
+  return static_cast<VkBufferUsageFlagBits>(bit);
+}
+
+/**
+ *@brief Convert BufferUsageFlags into a native Vulkan bit pattern
+ *
+ * No from_native counterpart exists for the whole flag set: VkQueueFlags and
+ * VkBufferUsageFlags are both uint32_t, so the overloads would collide;
+ * convert through BufferUsageFlagBits instead.
+ */
+[[nodiscard]] constexpr VkBufferUsageFlags
+to_native(BufferUsageFlags flags) PF_NOEXCEPT {
+  return to_native(static_cast<BufferUsageFlagBits>(flags.val()));
+}
+
+/**
+ *@brief A memory class: the properties of an allocation placed through it,
+ * the heap it allocates from, and its index in the owning device's class
+ * list, mirroring VkMemoryType
+ *
+ * The index is what VkMemoryAllocateInfo::memoryTypeIndex accepts; it is the
+ * class's position in the DeviceMemoryProperties list that enumerated it.
  */
 class MemoryClass {
 public:
   constexpr MemoryClass() PF_NOEXCEPT : m_flags(MemoryPropertyFlagBits::None) {}
 
-  constexpr MemoryClass(MemoryPropertyFlags flags, std::uint32_t heap_index) PF_NOEXCEPT
-    : m_flags(flags),
-      m_heap_index(heap_index) {}
+  constexpr MemoryClass(MemoryPropertyFlags flags,
+                        std::uint32_t heap_index,
+                        std::uint32_t index = 0) PF_NOEXCEPT : m_flags(flags),
+                                                               m_heap_index(heap_index),
+                                                               m_index(index) {}
 
   [[nodiscard]] constexpr MemoryPropertyFlags
   flags() const PF_NOEXCEPT {
@@ -130,9 +207,15 @@ public:
     return m_heap_index;
   }
 
+  [[nodiscard]] constexpr std::uint32_t
+  index() const PF_NOEXCEPT {
+    return m_index;
+  }
+
 private:
   MemoryPropertyFlags m_flags;
   std::uint32_t m_heap_index{0};
+  std::uint32_t m_index{0};
 };
 
 /**
@@ -195,7 +278,8 @@ public:
       classes[i] = MemoryClass{
           MemoryPropertyFlags(from_native(static_cast<VkMemoryPropertyFlagBits>(
               native.memoryTypes[i].propertyFlags))),
-          native.memoryTypes[i].heapIndex};
+          native.memoryTypes[i].heapIndex,
+          i};
     }
     std::array<MemoryHeap, max_heaps> heaps{};
     for (std::uint32_t i = 0; i < heap_count; ++i) {
@@ -211,6 +295,8 @@ public:
   /**
    *@brief Build from the first entries of the given classes and heaps
    *
+   * Each class's index is its position in this list.
+   *
    *@pre @p classes and @p heaps fit within max_classes and max_heaps
    */
   constexpr DeviceMemoryProperties(std::span<const MemoryClass> classes,
@@ -220,7 +306,8 @@ public:
     PF_REQUIRE(classes.size() <= max_classes, "too many memory classes");
     PF_REQUIRE(heaps.size() <= max_heaps, "too many memory heaps");
     for (std::size_t i = 0; i < classes.size(); ++i) {
-      m_classes[i] = classes[i];
+      m_classes[i] = MemoryClass{
+          classes[i].flags(), classes[i].heap_index(), static_cast<std::uint32_t>(i)};
     }
     for (std::size_t i = 0; i < heaps.size(); ++i) {
       m_heaps[i] = heaps[i];
@@ -233,7 +320,7 @@ public:
   }
 
   /**
-   *@brief Memory type at @p index
+   *@brief Memory class at @p index
    *
    *@pre @p index is less than class_count()
    */
@@ -267,31 +354,432 @@ private:
 };
 
 /**
+ *@brief Bitmask allowing every memory class index
+ */
+constexpr std::uint32_t all_classes = 0xFFFFFFFFu;
+
+/**
  *@brief First memory class whose properties include all of @p required, if any
  *
- * Returns the first index whose class flags are a superset of @p required;
- * returns std::nullopt when no class satisfies them.
+ * Returns the first class whose flags are a superset of @p required and
+ * whose index is set in @p allowed_classes; returns std::nullopt when no
+ * class satisfies them.
  *
  *@param properties memory properties to search
  *@param required property bits every candidate class must have
- *@return index of the first matching memory class, or std::nullopt when no
- * class satisfies @p required
+ *@param allowed_classes bitmask of permitted class indices, e.g.
+ * VkMemoryRequirements::memoryTypeBits
+ *@return the first matching memory class, or std::nullopt when no class
+ * satisfies the constraints
  */
-[[nodiscard]] constexpr std::optional<std::uint32_t>
+[[nodiscard]] constexpr std::optional<MemoryClass>
 find_class(const DeviceMemoryProperties& properties,
-           MemoryPropertyFlags required) PF_NOEXCEPT;
+           MemoryPropertyFlags required,
+           std::uint32_t allowed_classes = all_classes) PF_NOEXCEPT;
+
+/**
+ *@brief Memory a resource needs: allocation size and permitted memory
+ * classes, mirroring the usable parts of VkMemoryRequirements
+ */
+struct MemoryRequirements {
+  std::uint64_t size_bytes{0};
+  std::uint32_t class_index_bits{0};
+};
+
+/**
+ *@brief Owning handle to a Vulkan device memory allocation
+ *
+ * Reserves memory through the first memory class satisfying the requested
+ * properties and class mask. The owner is singular and the handle may be
+ * moved; destruction frees the memory and must not overlap device execution
+ * that still uses it. The reservation must not outlive the logical device it
+ * was created on. A mapping is implicitly released when the memory is freed
+ * on destruction.
+ */
+class Reservation {
+public:
+  /**
+   *@brief Reservation parameters
+   */
+  struct Desc {
+    std::uint64_t size_bytes{0};
+    MemoryPropertyFlags memory{MemoryPropertyFlagBits::None};
+    std::uint32_t class_index_bits{all_classes};
+  };
+
+  /**
+   *@brief Reserve device memory on @p device
+   *
+   * Throws Exception when no memory class satisfies the requested properties.
+   *
+   *@pre @p device is not null and the size is positive
+   *@param device logical device to reserve memory on
+   *@param desc allocation size, required memory properties, and permitted
+   * class indices
+   */
+  explicit Reservation(const LogicalDevice& device, const Desc& desc)
+    : m_device(device.native_handle()) {
+    PF_REQUIRE(!device.is_null(), "logical device handle is null");
+    PF_REQUIRE(desc.size_bytes > 0, "reservation size is zero");
+
+    const DeviceMemoryProperties properties{device.physical()};
+    const auto found = find_class(properties, desc.memory, desc.class_index_bits);
+    if (!found.has_value()) {
+      throw Exception("no memory class satisfies the requested properties");
+    }
+    m_class = *found;
+
+    VkMemoryAllocateInfo allocate_info{};
+    allocate_info.sType = VK_STRUCTURE_TYPE_MEMORY_ALLOCATE_INFO;
+    allocate_info.allocationSize = desc.size_bytes;
+    allocate_info.memoryTypeIndex = m_class.index();
+    throw_on_failure(vkAllocateMemory(m_device, &allocate_info, nullptr, &m_memory));
+    m_allocation_size = desc.size_bytes;
+  }
+
+  /**
+   *@brief Release the memory on destruction
+   */
+  ~Reservation() {
+    if (m_memory != VK_NULL_HANDLE) {
+      vkFreeMemory(m_device, m_memory, nullptr);
+    }
+  }
+
+  /**
+   *@brief Non-copyable: a memory allocation has a single owner
+   */
+  Reservation(const Reservation&) PF_NOEXCEPT = delete;
+
+  /**
+   *@brief Non-copyable: a memory allocation has a single owner
+   */
+  Reservation&
+  operator=(const Reservation&) PF_NOEXCEPT = delete;
+
+  /**
+   *@brief Move-construct from another reservation, leaving it empty
+   *
+   * A live mapping moves with the reservation; the new owner must unmap it.
+   */
+  Reservation(Reservation&& other) PF_NOEXCEPT
+    : m_device(other.m_device),
+      m_memory(other.m_memory),
+      m_allocation_size(other.m_allocation_size),
+      m_class(other.m_class),
+      m_mapped(other.m_mapped) {
+    other.m_memory = VK_NULL_HANDLE;
+    other.m_allocation_size = 0;
+    other.m_class = MemoryClass{};
+    other.m_mapped = nullptr;
+  }
+
+  /**
+   *@brief Move-assign from another reservation, releasing any memory already
+   * held
+   */
+  Reservation&
+  operator=(Reservation&& other) PF_NOEXCEPT {
+    if (this != &other) {
+      if (m_memory != VK_NULL_HANDLE) {
+        vkFreeMemory(m_device, m_memory, nullptr);
+      }
+      m_device = other.m_device;
+      m_memory = other.m_memory;
+      m_allocation_size = other.m_allocation_size;
+      m_class = other.m_class;
+      m_mapped = other.m_mapped;
+      other.m_memory = VK_NULL_HANDLE;
+      other.m_allocation_size = 0;
+      other.m_class = MemoryClass{};
+      other.m_mapped = nullptr;
+    }
+    return *this;
+  }
+
+  /**
+   *@brief Map the reserved memory for host access
+   *
+   * Maps the whole allocation and returns a span over its bytes. For memory
+   * without HostCoherent, make writes device-visible with flush() and
+   * host-visible device writes with invalidate().
+   *
+   *@pre the reservation is not null, its memory is host visible, and it is
+   * not already mapped
+   */
+  [[nodiscard]] std::span<std::byte>
+  map() {
+    PF_REQUIRE(!is_null(), "reservation handle is null");
+    PF_REQUIRE(
+        (m_class.flags() & MemoryPropertyFlags(MemoryPropertyFlagBits::HostVisible))
+                .val() != 0,
+        "reserved memory is not host visible");
+    PF_REQUIRE(m_mapped == nullptr, "reserved memory is already mapped");
+
+    void* address = nullptr;
+    throw_on_failure(vkMapMemory(m_device, m_memory, 0, VK_WHOLE_SIZE, 0, &address));
+    m_mapped = static_cast<std::byte*>(address);
+    return std::span<std::byte>{m_mapped, static_cast<std::size_t>(m_allocation_size)};
+  }
+
+  /**
+   *@brief Unmap the reserved memory
+   *
+   *@pre the reservation is not null and its memory is mapped
+   */
+  void
+  unmap() PF_NOEXCEPT {
+    PF_REQUIRE(!is_null(), "reservation handle is null");
+    PF_REQUIRE(m_mapped != nullptr, "reserved memory is not mapped");
+    vkUnmapMemory(m_device, m_memory);
+    m_mapped = nullptr;
+  }
+
+  /**
+   *@brief Make mapped host writes available to the device
+   *
+   * Unnecessary but legal for host-coherent memory.
+   *
+   *@pre the reservation is not null and its memory is mapped
+   */
+  void
+  flush() {
+    PF_REQUIRE(m_mapped != nullptr, "reserved memory is not mapped");
+    const VkMappedMemoryRange range{
+        VK_STRUCTURE_TYPE_MAPPED_MEMORY_RANGE, nullptr, m_memory, 0, m_allocation_size};
+    throw_on_failure(vkFlushMappedMemoryRanges(m_device, 1, &range));
+  }
+
+  /**
+   *@brief Make device writes visible to the mapped host range
+   *
+   * Unnecessary but legal for host-coherent memory.
+   *
+   *@pre the reservation is not null and its memory is mapped
+   */
+  void
+  invalidate() {
+    PF_REQUIRE(m_mapped != nullptr, "reserved memory is not mapped");
+    const VkMappedMemoryRange range{
+        VK_STRUCTURE_TYPE_MAPPED_MEMORY_RANGE, nullptr, m_memory, 0, m_allocation_size};
+    throw_on_failure(vkInvalidateMappedMemoryRanges(m_device, 1, &range));
+  }
+
+  /**
+   *@brief Allocation size in bytes
+   */
+  [[nodiscard]] constexpr std::uint64_t
+  allocation_size() const PF_NOEXCEPT {
+    return m_allocation_size;
+  }
+
+  /**
+   *@brief Raw Vulkan device memory handle
+   */
+  [[nodiscard]] VkDeviceMemory
+  native_memory() const PF_NOEXCEPT {
+    return m_memory;
+  }
+
+  /**
+   *@brief The memory class the memory is reserved through
+   *
+   *@pre the reservation is not null
+   */
+  [[nodiscard]] MemoryClass
+  memory_class() const PF_NOEXCEPT {
+    PF_REQUIRE(!is_null(), "reservation handle is null");
+    return m_class;
+  }
+
+  /**
+   *@brief Whether this handle owns no memory allocation
+   */
+  [[nodiscard]] bool
+  is_null() const PF_NOEXCEPT {
+    return m_memory == VK_NULL_HANDLE;
+  }
+
+private:
+  VkDevice m_device{VK_NULL_HANDLE};
+  VkDeviceMemory m_memory{VK_NULL_HANDLE};
+  std::uint64_t m_allocation_size{0};
+  MemoryClass m_class{};
+  std::byte* m_mapped{nullptr};
+};
+
+/**
+ *@brief Owning handle to a Vulkan buffer
+ *
+ * Creates a buffer with the requested usage and no backing memory; bind() a
+ * Reservation before the device uses it. The owner is singular and the handle
+ * may be moved; destruction destroys the buffer and must not overlap device
+ * execution that still uses it. The buffer must not outlive the logical device
+ * it was created on.
+ */
+class Buffer {
+public:
+  /**
+   *@brief Buffer creation parameters
+   */
+  struct Desc {
+    std::uint64_t size_bytes{0};
+    BufferUsageFlags use{BufferUsageFlagBits::None};
+  };
+
+  /**
+   *@brief Create a buffer on @p device
+   *
+   *@pre @p device is not null, the size is positive, and the usage is
+   * non-empty
+   *@param device logical device to create the buffer on
+   *@param desc buffer size and device usage
+   */
+  explicit Buffer(const LogicalDevice& device, const Desc& desc)
+    : m_device(device.native_handle()), m_size_bytes(desc.size_bytes) {
+    PF_REQUIRE(!device.is_null(), "logical device handle is null");
+    PF_REQUIRE(desc.size_bytes > 0, "buffer size is zero");
+    PF_REQUIRE(desc.use.val() != 0, "buffer usage is empty");
+
+    VkBufferCreateInfo buffer_info{};
+    buffer_info.sType = VK_STRUCTURE_TYPE_BUFFER_CREATE_INFO;
+    buffer_info.size = desc.size_bytes;
+    buffer_info.usage = to_native(desc.use);
+    throw_on_failure(vkCreateBuffer(m_device, &buffer_info, nullptr, &m_buffer));
+
+    VkMemoryRequirements native_requirements{};
+    vkGetBufferMemoryRequirements(m_device, m_buffer, &native_requirements);
+    m_requirements =
+        MemoryRequirements{native_requirements.size, native_requirements.memoryTypeBits};
+  }
+
+  /**
+   *@brief Destroy the buffer on destruction
+   */
+  ~Buffer() {
+    if (m_buffer != VK_NULL_HANDLE) {
+      vkDestroyBuffer(m_device, m_buffer, nullptr);
+    }
+  }
+
+  /**
+   *@brief Non-copyable: a Vulkan buffer has a single owner
+   */
+  Buffer(const Buffer&) PF_NOEXCEPT = delete;
+
+  /**
+   *@brief Non-copyable: a Vulkan buffer has a single owner
+   */
+  Buffer&
+  operator=(const Buffer&) PF_NOEXCEPT = delete;
+
+  /**
+   *@brief Move-construct from another buffer, leaving it empty
+   */
+  Buffer(Buffer&& other) PF_NOEXCEPT : m_device(other.m_device),
+                                       m_buffer(other.m_buffer),
+                                       m_size_bytes(other.m_size_bytes),
+                                       m_requirements(other.m_requirements) {
+    other.m_buffer = VK_NULL_HANDLE;
+    other.m_size_bytes = 0;
+    other.m_requirements = MemoryRequirements{};
+  }
+
+  /**
+   *@brief Move-assign from another buffer, releasing any buffer already held
+   */
+  Buffer&
+  operator=(Buffer&& other) PF_NOEXCEPT {
+    if (this != &other) {
+      if (m_buffer != VK_NULL_HANDLE) {
+        vkDestroyBuffer(m_device, m_buffer, nullptr);
+      }
+      m_device = other.m_device;
+      m_buffer = other.m_buffer;
+      m_size_bytes = other.m_size_bytes;
+      m_requirements = other.m_requirements;
+      other.m_buffer = VK_NULL_HANDLE;
+      other.m_size_bytes = 0;
+      other.m_requirements = MemoryRequirements{};
+    }
+    return *this;
+  }
+
+  /**
+   *@brief Bind a reservation as this buffer's backing memory at offset zero
+   *
+   *@pre the buffer and reservation are not null, the reservation is at least
+   * as large as the buffer requires, and its memory class is permitted for
+   * this buffer
+   *@param reservation reservation to bind
+   */
+  void
+  bind(const Reservation& reservation) {
+    PF_REQUIRE(!is_null(), "buffer handle is null");
+    PF_REQUIRE(!reservation.is_null(), "reservation handle is null");
+    PF_REQUIRE(reservation.allocation_size() >= m_requirements.size_bytes,
+               "reservation is smaller than the buffer requires");
+    PF_REQUIRE((m_requirements.class_index_bits &
+                (1u << reservation.memory_class().index())) != 0,
+               "reservation memory class is not permitted for this buffer");
+    throw_on_failure(
+        vkBindBufferMemory(m_device, m_buffer, reservation.native_memory(), 0));
+  }
+
+  /**
+   *@brief Buffer size in bytes
+   */
+  [[nodiscard]] constexpr std::uint64_t
+  size_bytes() const PF_NOEXCEPT {
+    return m_size_bytes;
+  }
+
+  /**
+   *@brief Raw Vulkan buffer handle
+   */
+  [[nodiscard]] VkBuffer
+  native_buffer() const PF_NOEXCEPT {
+    return m_buffer;
+  }
+
+  /**
+   *@brief Memory the buffer needs: allocation size and permitted classes
+   */
+  [[nodiscard]] constexpr MemoryRequirements
+  memory_requirements() const PF_NOEXCEPT {
+    return m_requirements;
+  }
+
+  /**
+   *@brief Whether this handle owns no Vulkan buffer
+   */
+  [[nodiscard]] bool
+  is_null() const PF_NOEXCEPT {
+    return m_buffer == VK_NULL_HANDLE;
+  }
+
+private:
+  VkDevice m_device{VK_NULL_HANDLE};
+  VkBuffer m_buffer{VK_NULL_HANDLE};
+  std::uint64_t m_size_bytes{0};
+  MemoryRequirements m_requirements{};
+};
 
 } // namespace pf::gpu
 
 namespace pf::gpu {
 
-[[nodiscard]] constexpr std::optional<std::uint32_t>
+[[nodiscard]] constexpr std::optional<MemoryClass>
 find_class(const DeviceMemoryProperties& properties,
-           MemoryPropertyFlags required) PF_NOEXCEPT {
+           MemoryPropertyFlags required,
+           std::uint32_t allowed_classes) PF_NOEXCEPT {
   for (std::uint32_t i = 0; i < properties.class_count(); ++i) {
+    if ((allowed_classes & (1u << i)) == 0u) {
+      continue;
+    }
     const auto flags = properties.memory_class(i).flags() & required;
     if (flags == required) {
-      return i;
+      return properties.memory_class(i);
     }
   }
   return std::nullopt;
