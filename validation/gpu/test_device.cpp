@@ -237,6 +237,56 @@ PF_TEST_CASE("logical device throws on duplicate or excessive queue requests", "
                     pf::gpu::QueueRequestError);
 }
 
+PF_TEST_CASE("command pool creation and move", "[gpu]") {
+  if (!loader_available()) {
+    SKIP("no vulkan loader present");
+  }
+  pf::gpu::LoaderGuard guard;
+
+  auto instance = make_instance();
+  REQUIRE(instance.has_value());
+
+  const std::uint32_t count = instance->count_physical_devices();
+  if (count == 0) {
+    SKIP("no vulkan device present");
+  }
+
+  std::vector<pf::gpu::PhysicalDevice> devices(count);
+  REQUIRE(instance->physical_devices(devices) >= 1u);
+  const pf::gpu::PhysicalDevice physical = devices.front();
+
+  const std::uint32_t family_count = pf::gpu::count_queue_families(physical);
+  std::vector<pf::gpu::QueueFamilyProperties> families(family_count);
+  REQUIRE(pf::gpu::queue_families(physical, families) == family_count);
+
+  auto family = pf::gpu::compute_queue_family(families);
+  if (!family.has_value()) {
+    SKIP("no compute-capable queue family");
+  }
+
+  pf::gpu::LogicalDevice logical{physical, *family};
+
+  pf::gpu::CommandPool pool{logical, *family};
+  REQUIRE(pool.native_handle() != VK_NULL_HANDLE);
+  REQUIRE_FALSE(pool.is_null());
+  CHECK(pool.queue_family() == *family);
+
+  pool.reset();
+
+  pf::gpu::CommandPool moved{std::move(pool)};
+  REQUIRE(moved.native_handle() != VK_NULL_HANDLE);
+  CHECK(moved.queue_family() == *family);
+  CHECK(pool.is_null());
+  CHECK(pool.queue_family() == 0u);
+
+  moved.reset();
+
+  pool = std::move(moved);
+  REQUIRE_FALSE(pool.is_null());
+  CHECK(moved.is_null());
+  CHECK(moved.queue_family() == 0u);
+}
+
 #ifdef PIXELFORGE_REQUIRE_THROWS_ON_FAILURE
 
 PF_TEST_CASE("logical device requires a physical device", "[gpu]") {
@@ -271,4 +321,41 @@ PF_TEST_CASE("logical device rejects invalid queue requests", "[gpu]") {
   REQUIRE_PF_REQUIRE_FAIL((pf::gpu::LogicalDevice{physical, zero_count}));
 }
 
+PF_TEST_CASE("command pool requires a logical device", "[gpu]") {
+  if (!loader_available()) {
+    SKIP("no vulkan loader present");
+  }
+  pf::gpu::LoaderGuard guard;
+
+  auto instance = make_instance();
+  REQUIRE(instance.has_value());
+
+  const std::uint32_t count = instance->count_physical_devices();
+  if (count == 0) {
+    SKIP("no vulkan device present");
+  }
+
+  std::vector<pf::gpu::PhysicalDevice> devices(count);
+  REQUIRE(instance->physical_devices(devices) >= 1u);
+  const pf::gpu::PhysicalDevice physical = devices.front();
+
+  const std::uint32_t family_count = pf::gpu::count_queue_families(physical);
+  std::vector<pf::gpu::QueueFamilyProperties> families(family_count);
+  REQUIRE(pf::gpu::queue_families(physical, families) == family_count);
+
+  auto family = pf::gpu::compute_queue_family(families);
+  if (!family.has_value()) {
+    SKIP("no compute-capable queue family");
+  }
+
+  pf::gpu::LogicalDevice logical{physical, *family};
+  pf::gpu::LogicalDevice owner{std::move(logical)};
+  REQUIRE_PF_REQUIRE_FAIL((pf::gpu::CommandPool{logical, *family}));
+
+  REQUIRE_PF_REQUIRE_FAIL((pf::gpu::CommandPool{owner, family_count + 100u}));
+
+  pf::gpu::CommandPool pool{owner, *family};
+  pf::gpu::CommandPool moved{std::move(pool)};
+  REQUIRE_PF_REQUIRE_FAIL(pool.reset());
+}
 #endif

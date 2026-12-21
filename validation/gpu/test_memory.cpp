@@ -17,7 +17,9 @@ using pf::RequireFail;
 using pf::gpu::Buffer;
 using pf::gpu::BufferUsageFlagBits;
 using pf::gpu::BufferUsageFlags;
+using pf::gpu::CommandPool;
 using pf::gpu::DeviceMemoryProperties;
+using pf::gpu::download;
 using pf::gpu::MemoryClass;
 using pf::gpu::MemoryHeap;
 using pf::gpu::MemoryHeapFlagBits;
@@ -25,6 +27,7 @@ using pf::gpu::MemoryHeapFlags;
 using pf::gpu::MemoryPropertyFlagBits;
 using pf::gpu::MemoryPropertyFlags;
 using pf::gpu::Reservation;
+using pf::gpu::upload;
 
 namespace {
 
@@ -442,6 +445,7 @@ PF_TEST_CASE("buffer creation and move", "[gpu]") {
                                  BufferUsageFlags(BufferUsageFlagBits::TransferDst)};
   Buffer buffer{result->device, desc};
   CHECK(buffer.size_bytes() == 4096);
+  CHECK(buffer.usage() == desc.use);
   CHECK(buffer.native_buffer() != VK_NULL_HANDLE);
   CHECK_FALSE(buffer.is_null());
   const auto requirements = buffer.memory_requirements();
@@ -450,15 +454,19 @@ PF_TEST_CASE("buffer creation and move", "[gpu]") {
 
   Buffer moved{std::move(buffer)};
   CHECK(moved.size_bytes() == 4096);
+  CHECK(moved.usage() == desc.use);
   CHECK(moved.memory_requirements().size_bytes >= 4096);
   CHECK_FALSE(moved.is_null());
   CHECK(buffer.is_null());
   CHECK(buffer.size_bytes() == 0);
+  CHECK(buffer.usage() == BufferUsageFlagBits::None);
   CHECK(buffer.memory_requirements().size_bytes == 0);
 
   buffer = std::move(moved);
   CHECK_FALSE(buffer.is_null());
+  CHECK(buffer.usage() == desc.use);
   CHECK(moved.is_null());
+  CHECK(moved.usage() == BufferUsageFlagBits::None);
 }
 
 PF_TEST_CASE("memory reservation creation and move", "[gpu]") {
@@ -661,6 +669,69 @@ PF_TEST_CASE("buffers and reservations require valid construction and binding", 
   REQUIRE_PF_REQUIRE_FAIL(host_visible.invalidate());
 }
 
+PF_TEST_CASE("upload and download require valid arguments", "[gpu]") {
+  if (!loader_available()) {
+    SKIP("no vulkan loader present");
+  }
+  pf::gpu::LoaderGuard guard;
+
+  auto instance = make_instance();
+  REQUIRE(instance.has_value());
+
+  auto result = make_logical_device(*instance);
+  if (!result.has_value()) {
+    SKIP("no compute-capable vulkan device present");
+  }
+
+  pf::gpu::LogicalDevice owner{std::move(result->device)};
+  CommandPool pool{owner};
+
+  const Buffer::Desc transferable{.size_bytes = 256,
+                                  .use =
+                                      BufferUsageFlags(BufferUsageFlagBits::TransferSrc) |
+                                      BufferUsageFlags(BufferUsageFlagBits::TransferDst)};
+  Buffer buffer{owner, transferable};
+  const auto requirements = buffer.memory_requirements();
+  Reservation memory{
+      owner,
+      Reservation::Desc{.size_bytes = requirements.size_bytes,
+                        .memory =
+                            MemoryPropertyFlags(MemoryPropertyFlagBits::HostVisible) |
+                            MemoryPropertyFlags(MemoryPropertyFlagBits::HostCoherent),
+                        .class_index_bits = requirements.class_index_bits}};
+  buffer.bind(memory);
+
+  const std::array<std::byte, 256> payload{};
+  std::array<std::byte, 256> storage{};
+  const std::array<std::byte, 512> oversized_payload{};
+  std::array<std::byte, 512> oversized_storage{};
+
+  REQUIRE_PF_REQUIRE_FAIL(upload(result->device, pool, buffer, payload));
+  REQUIRE_PF_REQUIRE_FAIL(download(result->device, pool, buffer, storage));
+
+  REQUIRE_PF_REQUIRE_FAIL(upload(owner, pool, buffer, std::span<const std::byte>{}));
+  REQUIRE_PF_REQUIRE_FAIL(download(owner, pool, buffer, std::span<std::byte>{}));
+
+  REQUIRE_PF_REQUIRE_FAIL(upload(owner, pool, buffer, oversized_payload));
+  REQUIRE_PF_REQUIRE_FAIL(download(owner, pool, buffer, oversized_storage));
+
+  const Buffer::Desc source_only{
+      .size_bytes = 256, .use = BufferUsageFlags(BufferUsageFlagBits::TransferSrc)};
+  const Buffer no_transfer_destination{owner, source_only};
+  REQUIRE_PF_REQUIRE_FAIL(upload(owner, pool, no_transfer_destination, payload));
+
+  const Buffer::Desc destination_only{
+      .size_bytes = 256, .use = BufferUsageFlags(BufferUsageFlagBits::TransferDst)};
+  const Buffer no_transfer_source{owner, destination_only};
+  REQUIRE_PF_REQUIRE_FAIL(download(owner, pool, no_transfer_source, storage));
+
+  CommandPool moved_pool{std::move(pool)};
+  REQUIRE_PF_REQUIRE_FAIL(upload(owner, pool, buffer, payload));
+
+  Buffer moved_buffer{std::move(buffer)};
+  REQUIRE_PF_REQUIRE_FAIL(upload(owner, moved_pool, buffer, payload));
+}
+
 #endif
 
 PF_TEST_CASE("reservation move carries a live mapping", "[gpu]") {
@@ -755,4 +826,55 @@ PF_TEST_CASE("buffer flush on non-coherent memory", "[gpu]") {
     CHECK(bytes[i] == static_cast<std::byte>(i));
   }
   memory.unmap();
+}
+
+PF_TEST_CASE("staging upload and download round trip", "[gpu]") {
+  if (!loader_available()) {
+    SKIP("no vulkan loader present");
+  }
+  pf::gpu::LoaderGuard guard;
+
+  auto instance = make_instance();
+  REQUIRE(instance.has_value());
+
+  const auto result = make_logical_device(*instance);
+  if (!result.has_value()) {
+    SKIP("no compute-capable vulkan device present");
+  }
+
+  CommandPool pool{result->device};
+
+  const Buffer::Desc device_buffer_desc{
+      .size_bytes = 100,
+      .use = BufferUsageFlags(BufferUsageFlagBits::StorageBuffer) |
+             BufferUsageFlags(BufferUsageFlagBits::TransferSrc) |
+             BufferUsageFlags(BufferUsageFlagBits::TransferDst)};
+  Buffer device_buffer{result->device, device_buffer_desc};
+
+  const auto requirements = device_buffer.memory_requirements();
+  const DeviceMemoryProperties properties{result->physical};
+  if (!pf::gpu::find_class(properties,
+                           MemoryPropertyFlags(MemoryPropertyFlagBits::DeviceLocal),
+                           requirements.class_index_bits)
+           .has_value()) {
+    SKIP("no device-local memory class for the buffer");
+  }
+  const Reservation::Desc device_memory_desc{
+      .size_bytes = requirements.size_bytes,
+      .memory = MemoryPropertyFlags(MemoryPropertyFlagBits::DeviceLocal),
+      .class_index_bits = requirements.class_index_bits};
+  Reservation device_memory{result->device, device_memory_desc};
+  device_buffer.bind(device_memory);
+
+  std::array<std::byte, 100> pattern{};
+  for (std::size_t i = 0; i < pattern.size(); ++i) {
+    pattern[i] = static_cast<std::byte>(i * 7u + 3u);
+  }
+  upload(result->device, pool, device_buffer, pattern);
+
+  pool.reset();
+
+  std::array<std::byte, 100> read_back{};
+  download(result->device, pool, device_buffer, read_back);
+  CHECK(read_back == pattern);
 }
