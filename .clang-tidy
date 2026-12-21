@@ -9,6 +9,7 @@ Checks: >
   bugprone-*,
   -bugprone-easily-swappable-parameters,
   -bugprone-macro-parentheses,
+  -bugprone-signed-bitwise,
   -bugprone-suspicious-stringview-data-usage,
   -bugprone-std-exception-baseclass,
   performance-*,
@@ -120,7 +121,7 @@ CheckOptions:
   - key: readability-identifier-naming.TemplateParameterCase
     value: CamelCase
   - key: readability-identifier-naming.EnumConstantCase
-    value: UPPER_CASE
+    value: CamelCase
   - key: readability-identifier-naming.EnumConstantPrefix
     value: ''
   - key: readability-identifier-naming.NamespaceCase

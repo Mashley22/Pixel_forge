@@ -13,12 +13,14 @@ set -euo pipefail
 #   scripts/lint.sh <file>...                lint only the given files
 #   scripts/lint.sh --help
 #
-# A compile database is required; run `cmake --preset debug_validation` first.
+# The default perf_val compile database has require failures configured to
+# terminate/continue rather than throw, so lint sees the production paths.
+# A compile database is required; run `cmake --preset perf_val` first.
 
 root="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 cd "$root"
 
-preset=debug_validation
+preset=perf_val
 jobs="$(nproc)"
 quiet=true
 fix=false
@@ -76,6 +78,25 @@ if [[ ! -f "$compile_db" ]]; then
   exit 1
 fi
 
+# CMake 4.5 also emits compile commands for synthesized BMI targets. They
+# repeat source files with a --precompile command whose module map points at
+# BMIs the normal build does not produce, so clang-tidy would pick them over
+# the real translation unit command.
+lint_db_dir="build/$preset/lint"
+mkdir -p "$lint_db_dir"
+python3 - "$compile_db" "$lint_db_dir/compile_commands.json" <<'PY'
+import json
+import sys
+
+source, destination = sys.argv[1:]
+with open(source) as f:
+    db = json.load(f)
+db = [entry for entry in db
+      if '@synth' not in entry['command'] and '--precompile' not in entry['command']]
+with open(destination, 'w') as f:
+    json.dump(db, f)
+PY
+
 extra=()
 $quiet && extra+=(-quiet)
 $fix && extra+=(-fix)
@@ -85,10 +106,10 @@ $fix && extra+=(-fix)
 noise_filter='^(Running clang-tidy in |\[ *[0-9]+/[0-9]+\]\[|\[[0-9]+/[0-9]+\] \([0-9]+/[0-9]+\) Processing file )'
 
 if [[ ${#files[@]} -gt 0 ]]; then
-  cmd=(clang-tidy -p "build/$preset" "${extra[@]}" "${files[@]}")
+  cmd=(clang-tidy -p "$lint_db_dir" "${extra[@]}" "${files[@]}")
 else
   mapfile -t files < <(git ls-files '*.cpp' '*.cppm' '*.hpp')
-  cmd=(run-clang-tidy -p "build/$preset" -j "$jobs" "${extra[@]}" "${files[@]}")
+  cmd=(run-clang-tidy -p "$lint_db_dir" -j "$jobs" "${extra[@]}" "${files[@]}")
 fi
 
 if $quiet; then

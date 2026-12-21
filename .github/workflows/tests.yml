@@ -54,16 +54,37 @@ jobs:
       - name: Build
         run: cmake --build --preset ${{ matrix.preset }} --parallel $(nproc)
 
-      - name: Install tools
-        if: matrix.preset == 'debug_validation'
+      - name: Test
+        run: ctest --test-dir build/${{ matrix.preset }} --output-on-failure
+
+  lint:
+    name: lint
+    runs-on: ubuntu-26.04
+
+    steps:
+
+      - uses: actions/checkout@v7
+        with:
+          submodules: recursive
+
+      - name: Install toolchain and lint tools
         run: |
-          sudo apt-get install -y clang-format-22 clang-tidy-22
+          sudo apt-get update
+          sudo apt-get install -y libvulkan-dev mesa-vulkan-drivers vulkan-tools
+          sudo apt-get install -y clang-22 clang-format-22 clang-tidy-22
+          sudo update-alternatives --install /usr/bin/clang clang /usr/bin/clang-22 200
+          sudo update-alternatives --install /usr/bin/clang++ clang++ /usr/bin/clang++-22 200
           sudo update-alternatives --install /usr/bin/clang-format clang-format /usr/bin/clang-format-22 200
           sudo update-alternatives --install /usr/bin/clang-tidy clang-tidy /usr/bin/clang-tidy-22 200
           pip install cmakelint
 
+      - name: Configure
+        run: cmake --preset perf_val
+
+      - name: Build
+        run: cmake --build --preset perf_val --parallel $(nproc)
+
       - name: Lint and Format
-        if: matrix.preset == 'debug_validation'
         continue-on-error: true
         env:
           CLANG_TIDY: /usr/bin/clang-tidy-22
@@ -71,6 +92,3 @@ jobs:
           ./tools/format.sh
           ./tools/lint.sh
           ./tools/cmake_lint.sh
-
-      - name: Test
-        run: ctest --test-dir build/${{ matrix.preset }} --output-on-failure
