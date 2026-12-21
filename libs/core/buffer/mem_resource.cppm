@@ -54,7 +54,8 @@ concept IsKnownTo_c =
 template <Resource_c Resource>
 class PF_GSL_POINTER ResourceRef {
 public:
-  constexpr explicit ResourceRef(Resource& resource) PF_NOEXCEPT : m_resource(&resource) {
+  constexpr explicit ResourceRef(Resource& resource PF_LIFETIMEBOUND) PF_NOEXCEPT
+    : m_resource(&resource) {
     if constexpr (NullableResource_c<Resource>) {
       PF_REQUIRE(!resource.is_null(),
                  "ResourceRef: cannot reference a null memory resource");
@@ -122,12 +123,12 @@ public:
 
   /** the referenced resource itself */
   [[nodiscard]] constexpr Resource&
-  get() PF_NOEXCEPT {
+  get() PF_NOEXCEPT PF_LIFETIMEBOUND {
     return *m_resource;
   }
 
   [[nodiscard]] constexpr const Resource&
-  get() const PF_NOEXCEPT {
+  get() const PF_NOEXCEPT PF_LIFETIMEBOUND {
     return *m_resource;
   }
 
@@ -142,7 +143,8 @@ template <typename T>
 class std_memory_resource_adapter {
 public:
   std_memory_resource_adapter() PF_NOEXCEPT = default;
-  constexpr explicit std_memory_resource_adapter(T* ptr) PF_NOEXCEPT : m_resource(ptr) {}
+  constexpr explicit std_memory_resource_adapter(T* ptr PF_LIFETIMEBOUND) PF_NOEXCEPT
+    : m_resource(ptr) {}
 
   [[nodiscard]] constexpr bool
   is_null() const PF_NOEXCEPT {

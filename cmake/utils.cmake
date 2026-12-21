@@ -67,3 +67,9 @@ if(CMAKE_CXX_COMPILER_ID STREQUAL "GNU")
     list(APPEND PEDANTIC_COMPILE_OPTIONS -Wno-undef)
   endif()
 endif()
+
+# Clang's lifetime analysis cannot yet distinguish a GSL pointer wrapper from
+# the storage it points into, so its -Wdangling diagnostics stay warnings.
+if(CMAKE_CXX_COMPILER_ID MATCHES "Clang")
+  list(APPEND PEDANTIC_COMPILE_OPTIONS -Wno-error=dangling)
+endif()

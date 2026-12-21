@@ -263,7 +263,7 @@ public:
    *        the Block itself
    */
   [[nodiscard]] containers::SPSCLLQueue<Block, Allocator>&
-  queue() PF_NOEXCEPT {
+  queue() PF_NOEXCEPT PF_LIFETIMEBOUND {
     return m_queue;
   }
 
@@ -276,7 +276,7 @@ public:
   }
 
   [[nodiscard]] const containers::SPSCLLQueue<Block, Allocator>&
-  queue() const PF_NOEXCEPT {
+  queue() const PF_NOEXCEPT PF_LIFETIMEBOUND {
     return m_queue;
   }
 

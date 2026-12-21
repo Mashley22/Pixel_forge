@@ -58,7 +58,7 @@ struct FmtResult {
   static constexpr std::size_t buffer_size = BufLen;
 
   [[nodiscard]] constexpr std::string_view
-  to_str_view() const PF_NOEXCEPT {
+  to_str_view() const PF_NOEXCEPT PF_LIFETIMEBOUND {
     return std::string_view(str.data(), size);
   }
 };

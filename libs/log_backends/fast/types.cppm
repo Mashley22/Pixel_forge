@@ -100,29 +100,29 @@ struct Payload : public Header {
   constexpr ~Payload() = default;
 
   [[nodiscard]] constexpr std::span<const char>
-  data() const PF_NOEXCEPT {
+  data() const PF_NOEXCEPT PF_LIFETIMEBOUND {
     return std::span<const char>(pointer_cast<const char*>(this + 1), Header::size);
   }
 
   [[nodiscard]] constexpr std::span<char>
-  data() PF_NOEXCEPT {
+  data() PF_NOEXCEPT PF_LIFETIMEBOUND {
     return std::span<char>(pointer_cast<char*>(this + 1), Header::size);
   }
 
   // points one beyond the end of the payload
   [[nodiscard]] constexpr char*
-  end() const PF_NOEXCEPT {
+  end() const PF_NOEXCEPT PF_LIFETIMEBOUND {
     return pointer_cast<char*>(pointer_cast<std::uintptr_t>(this + 1) + Header::size);
   }
 
   [[nodiscard]] constexpr Payload*
-  next() const PF_NOEXCEPT {
+  next() const PF_NOEXCEPT PF_LIFETIMEBOUND {
     PF_REQUIRE(!is_last());
     return next_loc();
   }
 
   [[nodiscard]] constexpr Payload*
-  next_loc() const PF_NOEXCEPT {
+  next_loc() const PF_NOEXCEPT PF_LIFETIMEBOUND {
     return pointer_cast<Payload*>(mem::align(end(), alignof(Payload)));
   }
 };
@@ -175,13 +175,13 @@ public:
 
   PF_PURE_FUNC
   std::atomic<Block*>&
-  next() PF_NOEXCEPT {
+  next() PF_NOEXCEPT PF_LIFETIMEBOUND {
     return m_impl.impl.next;
   }
 
   PF_PURE_FUNC
   const std::atomic<Block*>&
-  next() const PF_NOEXCEPT {
+  next() const PF_NOEXCEPT PF_LIFETIMEBOUND {
     return m_impl.impl.next;
   }
 
@@ -261,7 +261,7 @@ public:
 
   PF_PURE_FUNC [[nodiscard]]
   constexpr const Payload*
-  first() const PF_NOEXCEPT {
+  first() const PF_NOEXCEPT PF_LIFETIMEBOUND {
     return &m_impl.impl.first;
   }
 
@@ -271,7 +271,7 @@ public:
    */
   PF_PURE_FUNC [[nodiscard]]
   constexpr std::span<const std::byte>
-  payload_bytes() const PF_NOEXCEPT {
+  payload_bytes() const PF_NOEXCEPT PF_LIFETIMEBOUND {
     const auto* begin = pointer_cast<const std::byte*>(first());
     const auto* block_begin = pointer_cast<const std::byte*>(this);
     return {begin, block_size - static_cast<size_type>(begin - block_begin)};
