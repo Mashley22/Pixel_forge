@@ -86,8 +86,12 @@ find_class_is_constexpr() {
   const auto excluded = pf::gpu::find_class(
       properties, MemoryPropertyFlags(MemoryPropertyFlagBits::DeviceLocal), 0b010u);
 
-  return device_local.has_value() && *device_local == 0u && !host_coherent.has_value() &&
-         restricted.has_value() && *restricted == 0u && !excluded.has_value();
+  return device_local.has_value() && device_local->index() == 0u &&
+         (device_local->flags() &
+          MemoryPropertyFlags(MemoryPropertyFlagBits::DeviceLocal)) ==
+             MemoryPropertyFlags(MemoryPropertyFlagBits::DeviceLocal) &&
+         !host_coherent.has_value() && restricted.has_value() &&
+         restricted->index() == 0u && !excluded.has_value();
 }
 
 static_assert(find_class_is_constexpr());
@@ -185,22 +189,23 @@ PF_TEST_CASE("find memory class on synthetic properties", "[gpu]") {
   const auto superset = pf::gpu::find_class(
       properties, MemoryPropertyFlags(MemoryPropertyFlagBits::DeviceLocal));
   REQUIRE(superset.has_value());
-  CHECK(*superset == 0u);
+  CHECK(superset->index() == 0u);
+  CHECK(superset->heap_index() == 0u);
 
   const auto exact_late = pf::gpu::find_class(
       properties, MemoryPropertyFlags(MemoryPropertyFlagBits::HostCoherent));
   REQUIRE(exact_late.has_value());
-  CHECK(*exact_late == 2u);
+  CHECK(exact_late->index() == 2u);
 
   const auto any_class =
       pf::gpu::find_class(properties, MemoryPropertyFlags(MemoryPropertyFlagBits::None));
   REQUIRE(any_class.has_value());
-  CHECK(*any_class == 0u);
+  CHECK(any_class->index() == 0u);
 
   const auto restricted = pf::gpu::find_class(
       properties, MemoryPropertyFlags(MemoryPropertyFlagBits::DeviceLocal), 0b010u);
   REQUIRE(restricted.has_value());
-  CHECK(*restricted == 1u);
+  CHECK(restricted->index() == 1u);
 
   const auto excluded = pf::gpu::find_class(
       properties, MemoryPropertyFlags(MemoryPropertyFlagBits::DeviceLocal), 0b100u);
@@ -279,7 +284,8 @@ PF_TEST_CASE("find memory class by required properties", "[gpu]") {
   const auto host_visible = pf::gpu::find_class(
       properties, MemoryPropertyFlags(MemoryPropertyFlagBits::HostVisible));
   REQUIRE(host_visible.has_value());
-  const auto found_flags = properties.memory_class(*host_visible).flags();
+  REQUIRE(host_visible->index() < properties.class_count());
+  const auto found_flags = host_visible->flags();
   CHECK((found_flags & MemoryPropertyFlags(MemoryPropertyFlagBits::HostVisible)) ==
         MemoryPropertyFlags(MemoryPropertyFlagBits::HostVisible));
 
@@ -288,7 +294,7 @@ PF_TEST_CASE("find memory class by required properties", "[gpu]") {
                           MemoryPropertyFlags(MemoryPropertyFlagBits::HostVisible) |
                               MemoryPropertyFlags(MemoryPropertyFlagBits::HostCoherent));
   if (host_coherent.has_value()) {
-    const auto coherent_flags = properties.memory_class(*host_coherent).flags();
+    const auto coherent_flags = host_coherent->flags();
     CHECK((coherent_flags & MemoryPropertyFlags(MemoryPropertyFlagBits::HostCoherent)) ==
           MemoryPropertyFlags(MemoryPropertyFlagBits::HostCoherent));
   }
@@ -476,12 +482,13 @@ PF_TEST_CASE("memory reservation creation and move", "[gpu]") {
   CHECK(reservation.allocation_size() == 256);
   CHECK(reservation.native_memory() != VK_NULL_HANDLE);
   CHECK_FALSE(reservation.is_null());
-  CHECK((reservation.memory_flags() &
+  CHECK((reservation.memory_class().flags() &
          MemoryPropertyFlags(MemoryPropertyFlagBits::DeviceLocal))
             .val() != 0);
 
   const DeviceMemoryProperties properties{result->physical};
-  CHECK(reservation.class_index() < properties.class_count());
+  CHECK(reservation.memory_class().index() < properties.class_count());
+  CHECK(reservation.memory_class().heap_index() < properties.heap_count());
 
   Reservation moved{std::move(reservation)};
   CHECK(moved.allocation_size() == 256);
@@ -489,7 +496,6 @@ PF_TEST_CASE("memory reservation creation and move", "[gpu]") {
   CHECK_FALSE(moved.is_null());
   CHECK(reservation.is_null());
   CHECK(reservation.allocation_size() == 0);
-  CHECK(reservation.memory_flags() == MemoryPropertyFlags(MemoryPropertyFlagBits::None));
 
   reservation = std::move(moved);
   CHECK_FALSE(reservation.is_null());
@@ -526,7 +532,8 @@ PF_TEST_CASE("host-visible buffer binding and mapping round trip", "[gpu]") {
                 MemoryPropertyFlags(MemoryPropertyFlagBits::HostCoherent),
       .class_bits = requirements.class_bits};
   Reservation memory{result->device, memory_desc};
-  CHECK((memory.memory_flags() & MemoryPropertyFlags(MemoryPropertyFlagBits::HostVisible))
+  CHECK((memory.memory_class().flags() &
+         MemoryPropertyFlags(MemoryPropertyFlagBits::HostVisible))
             .val() != 0);
   buffer.bind(memory);
 
@@ -623,7 +630,7 @@ PF_TEST_CASE("buffers and reservations require valid construction and binding", 
                        .class_bits = requirements.class_bits}};
   Reservation moved_from{std::move(good)};
   REQUIRE_PF_REQUIRE_FAIL(buffer.bind(good));
-  REQUIRE_PF_REQUIRE_FAIL(good.class_index());
+  REQUIRE_PF_REQUIRE_FAIL(good.memory_class());
 
   Buffer moved_buffer{std::move(buffer)};
   REQUIRE_PF_REQUIRE_FAIL(buffer.bind(moved_from));
@@ -683,7 +690,6 @@ PF_TEST_CASE("reservation move carries a live mapping", "[gpu]") {
   Reservation moved{std::move(reservation)};
   CHECK(reservation.is_null());
   CHECK(reservation.allocation_size() == 0);
-  CHECK(reservation.memory_flags() == MemoryPropertyFlags(MemoryPropertyFlagBits::None));
   moved.unmap();
 
   const std::span<std::byte> reread = moved.map();

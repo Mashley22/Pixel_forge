@@ -180,16 +180,22 @@ to_native(BufferUsageFlags flags) PF_NOEXCEPT {
 }
 
 /**
- *@brief A memory class: the properties of an allocation placed through it and
- * the heap it allocates from, mirroring VkMemoryType
+ *@brief A memory class: the properties of an allocation placed through it,
+ * the heap it allocates from, and its index in the owning device's class
+ * list, mirroring VkMemoryType
+ *
+ * The index is what VkMemoryAllocateInfo::memoryTypeIndex accepts; it is the
+ * class's position in the DeviceMemoryProperties list that enumerated it.
  */
 class MemoryClass {
 public:
   constexpr MemoryClass() PF_NOEXCEPT : m_flags(MemoryPropertyFlagBits::None) {}
 
-  constexpr MemoryClass(MemoryPropertyFlags flags, std::uint32_t heap_index) PF_NOEXCEPT
-    : m_flags(flags),
-      m_heap_index(heap_index) {}
+  constexpr MemoryClass(MemoryPropertyFlags flags,
+                        std::uint32_t heap_index,
+                        std::uint32_t index = 0) PF_NOEXCEPT : m_flags(flags),
+                                                               m_heap_index(heap_index),
+                                                               m_index(index) {}
 
   [[nodiscard]] constexpr MemoryPropertyFlags
   flags() const PF_NOEXCEPT {
@@ -201,9 +207,15 @@ public:
     return m_heap_index;
   }
 
+  [[nodiscard]] constexpr std::uint32_t
+  index() const PF_NOEXCEPT {
+    return m_index;
+  }
+
 private:
   MemoryPropertyFlags m_flags;
   std::uint32_t m_heap_index{0};
+  std::uint32_t m_index{0};
 };
 
 /**
@@ -266,7 +278,8 @@ public:
       classes[i] = MemoryClass{
           MemoryPropertyFlags(from_native(static_cast<VkMemoryPropertyFlagBits>(
               native.memoryTypes[i].propertyFlags))),
-          native.memoryTypes[i].heapIndex};
+          native.memoryTypes[i].heapIndex,
+          i};
     }
     std::array<MemoryHeap, max_heaps> heaps{};
     for (std::uint32_t i = 0; i < heap_count; ++i) {
@@ -282,6 +295,8 @@ public:
   /**
    *@brief Build from the first entries of the given classes and heaps
    *
+   * Each class's index is its position in this list.
+   *
    *@pre @p classes and @p heaps fit within max_classes and max_heaps
    */
   constexpr DeviceMemoryProperties(std::span<const MemoryClass> classes,
@@ -291,7 +306,8 @@ public:
     PF_REQUIRE(classes.size() <= max_classes, "too many memory classes");
     PF_REQUIRE(heaps.size() <= max_heaps, "too many memory heaps");
     for (std::size_t i = 0; i < classes.size(); ++i) {
-      m_classes[i] = classes[i];
+      m_classes[i] = MemoryClass{
+          classes[i].flags(), classes[i].heap_index(), static_cast<std::uint32_t>(i)};
     }
     for (std::size_t i = 0; i < heaps.size(); ++i) {
       m_heaps[i] = heaps[i];
@@ -304,7 +320,7 @@ public:
   }
 
   /**
-   *@brief Memory type at @p index
+   *@brief Memory class at @p index
    *
    *@pre @p index is less than class_count()
    */
@@ -345,18 +361,18 @@ constexpr std::uint32_t all_classes = 0xFFFFFFFFu;
 /**
  *@brief First memory class whose properties include all of @p required, if any
  *
- * Returns the first index whose class flags are a superset of @p required
- * and whose index is set in @p allowed_classes; returns std::nullopt when no
+ * Returns the first class whose flags are a superset of @p required and
+ * whose index is set in @p allowed_classes; returns std::nullopt when no
  * class satisfies them.
  *
  *@param properties memory properties to search
  *@param required property bits every candidate class must have
  *@param allowed_classes bitmask of permitted class indices, e.g.
  * VkMemoryRequirements::memoryTypeBits
- *@return index of the first matching memory class, or std::nullopt when no
- * class satisfies the constraints
+ *@return the first matching memory class, or std::nullopt when no class
+ * satisfies the constraints
  */
-[[nodiscard]] constexpr std::optional<std::uint32_t>
+[[nodiscard]] constexpr std::optional<MemoryClass>
 find_class(const DeviceMemoryProperties& properties,
            MemoryPropertyFlags required,
            std::uint32_t allowed_classes = all_classes) PF_NOEXCEPT;
@@ -407,17 +423,16 @@ public:
     PF_REQUIRE(desc.size_bytes > 0, "reservation size is zero");
 
     const DeviceMemoryProperties properties{device.physical()};
-    const auto class_index = find_class(properties, desc.memory, desc.class_bits);
-    if (!class_index.has_value()) {
+    const auto found = find_class(properties, desc.memory, desc.class_bits);
+    if (!found.has_value()) {
       throw Exception("no memory class satisfies the requested properties");
     }
-    m_class_index = *class_index;
-    m_memory_flags = properties.memory_class(*class_index).flags();
+    m_class = *found;
 
     VkMemoryAllocateInfo allocate_info{};
     allocate_info.sType = VK_STRUCTURE_TYPE_MEMORY_ALLOCATE_INFO;
     allocate_info.allocationSize = desc.size_bytes;
-    allocate_info.memoryTypeIndex = m_class_index;
+    allocate_info.memoryTypeIndex = m_class.index();
     throw_on_failure(vkAllocateMemory(m_device, &allocate_info, nullptr, &m_memory));
     m_allocation_size = desc.size_bytes;
   }
@@ -451,12 +466,11 @@ public:
     : m_device(other.m_device),
       m_memory(other.m_memory),
       m_allocation_size(other.m_allocation_size),
-      m_class_index(other.m_class_index),
-      m_memory_flags(other.m_memory_flags),
+      m_class(other.m_class),
       m_mapped(other.m_mapped) {
     other.m_memory = VK_NULL_HANDLE;
     other.m_allocation_size = 0;
-    other.m_memory_flags = MemoryPropertyFlags(MemoryPropertyFlagBits::None);
+    other.m_class = MemoryClass{};
     other.m_mapped = nullptr;
   }
 
@@ -473,12 +487,11 @@ public:
       m_device = other.m_device;
       m_memory = other.m_memory;
       m_allocation_size = other.m_allocation_size;
-      m_class_index = other.m_class_index;
-      m_memory_flags = other.m_memory_flags;
+      m_class = other.m_class;
       m_mapped = other.m_mapped;
       other.m_memory = VK_NULL_HANDLE;
       other.m_allocation_size = 0;
-      other.m_memory_flags = MemoryPropertyFlags(MemoryPropertyFlagBits::None);
+      other.m_class = MemoryClass{};
       other.m_mapped = nullptr;
     }
     return *this;
@@ -497,9 +510,10 @@ public:
   [[nodiscard]] std::span<std::byte>
   map() {
     PF_REQUIRE(!is_null(), "reservation handle is null");
-    PF_REQUIRE((m_memory_flags & MemoryPropertyFlags(MemoryPropertyFlagBits::HostVisible))
-                       .val() != 0,
-               "reserved memory is not host visible");
+    PF_REQUIRE(
+        (m_class.flags() & MemoryPropertyFlags(MemoryPropertyFlagBits::HostVisible))
+                .val() != 0,
+        "reserved memory is not host visible");
     PF_REQUIRE(m_mapped == nullptr, "reserved memory is already mapped");
 
     void* address = nullptr;
@@ -568,22 +582,14 @@ public:
   }
 
   /**
-   *@brief Properties of the memory class the memory is reserved through
-   */
-  [[nodiscard]] constexpr MemoryPropertyFlags
-  memory_flags() const PF_NOEXCEPT {
-    return m_memory_flags;
-  }
-
-  /**
-   *@brief Index of the memory class the memory is reserved through
+   *@brief The memory class the memory is reserved through
    *
    *@pre the reservation is not null
    */
-  [[nodiscard]] std::uint32_t
-  class_index() const PF_NOEXCEPT {
+  [[nodiscard]] MemoryClass
+  memory_class() const PF_NOEXCEPT {
     PF_REQUIRE(!is_null(), "reservation handle is null");
-    return m_class_index;
+    return m_class;
   }
 
   /**
@@ -598,8 +604,7 @@ private:
   VkDevice m_device{VK_NULL_HANDLE};
   VkDeviceMemory m_memory{VK_NULL_HANDLE};
   std::uint64_t m_allocation_size{0};
-  std::uint32_t m_class_index{0};
-  MemoryPropertyFlags m_memory_flags{MemoryPropertyFlagBits::None};
+  MemoryClass m_class{};
   std::byte* m_mapped{nullptr};
 };
 
@@ -714,7 +719,8 @@ public:
     PF_REQUIRE(!reservation.is_null(), "reservation handle is null");
     PF_REQUIRE(reservation.allocation_size() >= m_requirements.size_bytes,
                "reservation is smaller than the buffer requires");
-    PF_REQUIRE((m_requirements.class_bits & (1u << reservation.class_index())) != 0,
+    PF_REQUIRE((m_requirements.class_bits & (1u << reservation.memory_class().index())) !=
+                   0,
                "reservation memory class is not permitted for this buffer");
     throw_on_failure(
         vkBindBufferMemory(m_device, m_buffer, reservation.native_memory(), 0));
@@ -763,7 +769,7 @@ private:
 
 namespace pf::gpu {
 
-[[nodiscard]] constexpr std::optional<std::uint32_t>
+[[nodiscard]] constexpr std::optional<MemoryClass>
 find_class(const DeviceMemoryProperties& properties,
            MemoryPropertyFlags required,
            std::uint32_t allowed_classes) PF_NOEXCEPT {
@@ -773,7 +779,7 @@ find_class(const DeviceMemoryProperties& properties,
     }
     const auto flags = properties.memory_class(i).flags() & required;
     if (flags == required) {
-      return i;
+      return properties.memory_class(i);
     }
   }
   return std::nullopt;
