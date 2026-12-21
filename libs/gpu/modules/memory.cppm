@@ -767,6 +767,25 @@ public:
   }
 
   /**
+   *@brief Whether this buffer has a live host mapping
+   */
+  [[nodiscard]] bool
+  is_host_mapped() const PF_NOEXCEPT {
+    return m_mapped != nullptr;
+  }
+
+  /**
+   *@brief The live host mapping of this buffer
+   *
+   *@pre the buffer is host mapped
+   */
+  [[nodiscard]] pf::Buffer
+  host_mapping() const {
+    PF_REQUIRE(is_host_mapped(), "buffer is not host mapped");
+    return pf::Buffer{.data = m_mapped, .size = static_cast<std::size_t>(m_size_bytes)};
+  }
+
+  /**
    *@brief Make mapped host writes available to the device
    *
    * Unnecessary but legal for host-coherent memory.
@@ -858,15 +877,15 @@ private:
  * calls.
  *
  *@pre @p device is not null, @p pool is not null and was created from @p
- * device, @p staging is not null, is bound to host-visible memory, was
- * created with TransferSrc usage, and is at least as large as @p bytes,
+ * device, @p staging is not null, is host mapped, was created with
+ * TransferSrc usage, and is at least as large as @p bytes,
  * @p destination is not null, has bound memory covering its size, and was
  * created with TransferDst usage, and @p bytes is non-empty and no larger
  * than the destination buffer
  *@param device logical device to transfer through
  *@param pool command pool to record the staging copy with
- *@param staging caller-owned, bound, host-visible staging buffer to write
- * @p bytes into
+ *@param staging caller-owned, host-mapped staging buffer to write @p bytes
+ * into
  *@param destination device buffer to write into
  *@param bytes payload to copy into @p destination
  */
@@ -886,15 +905,15 @@ upload(const LogicalDevice& device,
  * and its backing memory and may reuse them across calls.
  *
  *@pre @p device is not null, @p pool is not null and was created from @p
- * device, @p staging is not null, is bound to host-visible memory, was
- * created with TransferDst usage, and is at least as large as @p out,
+ * device, @p staging is not null, is host mapped, was created with
+ * TransferDst usage, and is at least as large as @p out,
  * @p source is not null, has bound memory covering its size, and was
  * created with TransferSrc usage, and @p out is non-empty and no larger
  * than the source buffer
  *@param device logical device to transfer through
  *@param pool command pool to record the staging copy with
- *@param staging caller-owned, bound, host-visible staging buffer to read
- * @p out from
+ *@param staging caller-owned, host-mapped staging buffer to read @p out
+ * from
  *@param source device buffer to read from
  *@param out storage filled with the buffer's bytes
  */
@@ -983,17 +1002,15 @@ upload(const LogicalDevice& device,
           0,
       "destination buffer is not created with transfer destination usage");
   PF_REQUIRE(!staging.is_null(), "staging buffer handle is null");
-  PF_REQUIRE(staging.is_bound(), "staging buffer is not bound to memory");
+  PF_REQUIRE(staging.is_host_mapped(), "staging buffer is not host mapped");
   PF_REQUIRE(
       (staging.usage() & BufferUsageFlags(BufferUsageFlagBits::TransferSrc)).val() != 0,
       "staging buffer is not created with transfer source usage");
   PF_REQUIRE(static_cast<std::uint64_t>(bytes.size) <= staging.size_bytes(),
              "upload payload is larger than the staging buffer");
 
-  const pf::Buffer mapped = staging.map();
-  std::memcpy(mapped.data, bytes.data, bytes.size);
+  std::memcpy(staging.host_mapping().data, bytes.data, bytes.size);
   staging.flush();
-  staging.unmap();
 
   copy_buffer_sync(
       device, pool, staging.native_buffer(), destination.native_buffer(), bytes.size);
@@ -1016,7 +1033,7 @@ download(const LogicalDevice& device,
       (source.usage() & BufferUsageFlags(BufferUsageFlagBits::TransferSrc)).val() != 0,
       "source buffer is not created with transfer source usage");
   PF_REQUIRE(!staging.is_null(), "staging buffer handle is null");
-  PF_REQUIRE(staging.is_bound(), "staging buffer is not bound to memory");
+  PF_REQUIRE(staging.is_host_mapped(), "staging buffer is not host mapped");
   PF_REQUIRE(
       (staging.usage() & BufferUsageFlags(BufferUsageFlagBits::TransferDst)).val() != 0,
       "staging buffer is not created with transfer destination usage");
@@ -1026,10 +1043,8 @@ download(const LogicalDevice& device,
   copy_buffer_sync(
       device, pool, source.native_buffer(), staging.native_buffer(), out.size);
 
-  const pf::Buffer mapped = staging.map();
   staging.invalidate();
-  std::memcpy(out.data, mapped.data, out.size);
-  staging.unmap();
+  std::memcpy(out.data, staging.host_mapping().data, out.size);
 }
 
 } // namespace pf::gpu

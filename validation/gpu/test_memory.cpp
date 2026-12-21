@@ -881,6 +881,18 @@ PF_TEST_CASE("upload and download require valid arguments", "[gpu]") {
   auto [download_staging, download_memory] =
       make_bound_staging(owner, BufferUsageFlagBits::TransferDst, 256);
 
+  auto [unmapped_upload_staging, unmapped_upload_memory] =
+      make_bound_staging(owner, BufferUsageFlagBits::TransferSrc, 256);
+  auto [unmapped_download_staging, unmapped_download_memory] =
+      make_bound_staging(owner, BufferUsageFlagBits::TransferDst, 256);
+  REQUIRE_PF_REQUIRE_FAIL(
+      upload(owner, pool, unmapped_upload_staging, buffer, payload_view));
+  REQUIRE_PF_REQUIRE_FAIL(
+      download(owner, pool, unmapped_download_staging, buffer, storage_view));
+
+  (void) upload_staging.map();
+  (void) download_staging.map();
+
   REQUIRE_PF_REQUIRE_FAIL(
       upload(result->device, pool, upload_staging, buffer, payload_view));
   REQUIRE_PF_REQUIRE_FAIL(
@@ -913,10 +925,12 @@ PF_TEST_CASE("upload and download require valid arguments", "[gpu]") {
 
   auto [small_upload_staging, small_upload_memory] =
       make_bound_staging(owner, BufferUsageFlagBits::TransferSrc, 128);
+  (void) small_upload_staging.map();
   REQUIRE_PF_REQUIRE_FAIL(
       upload(owner, pool, small_upload_staging, buffer, payload_view));
   auto [small_download_staging, small_download_memory] =
       make_bound_staging(owner, BufferUsageFlagBits::TransferDst, 128);
+  (void) small_download_staging.map();
   REQUIRE_PF_REQUIRE_FAIL(
       download(owner, pool, small_download_staging, buffer, storage_view));
 
@@ -1139,7 +1153,9 @@ PF_TEST_CASE("staging upload and download round trip", "[gpu]") {
   auto [upload_staging, upload_memory] = make_bound_staging(
       result->device, BufferUsageFlagBits::TransferSrc, pattern.size());
   const pf::BufferView pattern_view = pf::BufferView::from(pattern);
+  (void) upload_staging.map();
   upload(result->device, pool, upload_staging, device_buffer, pattern_view);
+  upload_staging.unmap();
 
   pool.reset();
 
@@ -1147,6 +1163,8 @@ PF_TEST_CASE("staging upload and download round trip", "[gpu]") {
   pf::Buffer read_back_view = pf::Buffer::from(read_back);
   auto [download_staging, download_memory] = make_bound_staging(
       result->device, BufferUsageFlagBits::TransferDst, read_back.size());
+  (void) download_staging.map();
   download(result->device, pool, download_staging, device_buffer, read_back_view);
+  download_staging.unmap();
   CHECK(read_back == pattern);
 }
