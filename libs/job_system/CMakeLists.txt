@@ -1,5 +1,5 @@
 target_link_libraries(PixelForge_job_system
-  PRIVATE
+  PUBLIC
     PixelForge_core
     PixelForge_containers
 )

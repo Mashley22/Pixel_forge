@@ -199,3 +199,51 @@ PF_TEST_CASE("Worker drains jobs submitted by multiple producers", "[worker]") {
     CHECK(hit == 1);
   }
 }
+
+PF_TEST_CASE("Worker drains jobs while producers submit", "[worker]") {
+  CaptureBackend backend{};
+  constexpr std::size_t producer_count = 4;
+  constexpr std::size_t jobs_per_producer = 8;
+  constexpr std::size_t job_count = producer_count * jobs_per_producer;
+
+  std::array<pf::Job*, job_count> slots{};
+  pf::Worker worker{backend, queue_storage(slots)};
+  std::array<pf::Job, job_count> jobs{};
+  std::array<int, job_count> hits{};
+
+  for (std::size_t i = 0; i < jobs.size(); ++i) {
+    jobs[i] =
+        pf::Job::craft([&hits, i](const pf::log::LoggerRef&) PF_NOEXCEPT { ++hits[i]; });
+  }
+
+  std::size_t drained = 0;
+  std::thread consumer([&] {
+    const auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(5);
+    while (drained != job_count && std::chrono::steady_clock::now() < deadline) {
+      drained += worker.drain();
+      std::this_thread::yield();
+    }
+  });
+
+  std::array<std::thread, producer_count> producers;
+  for (std::size_t p = 0; p < producer_count; ++p) {
+    producers[p] = std::thread([&, p] {
+      for (std::size_t j = 0; j < jobs_per_producer; ++j) {
+        while (!worker.try_submit(jobs[p * jobs_per_producer + j])) {
+          std::this_thread::yield();
+        }
+      }
+    });
+  }
+  for (std::thread& producer : producers) {
+    producer.join();
+  }
+  consumer.join();
+
+  drained += worker.drain();
+  CHECK(drained == job_count);
+  CHECK(worker.pending() == 0);
+  for (const int hit : hits) {
+    CHECK(hit == 1);
+  }
+}
