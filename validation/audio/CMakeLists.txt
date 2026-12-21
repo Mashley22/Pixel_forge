@@ -1,0 +1,32 @@
+add_library(PixelForge_audio_lib)
+
+target_link_libraries(PixelForge_audio_lib
+  PUBLIC
+    PixelForge_audio
+    PixelForge_core
+)
+
+function(add_audio_unit_test TEST_NAME)
+  target_link_libraries(${TEST_NAME}
+    PUBLIC
+      PixelForge_audio_lib
+  )
+
+  add_unit_test(${TEST_NAME})
+endfunction()
+
+add_executable(test_audio_types
+  test_types.cpp
+)
+
+add_audio_unit_test(test_audio_types)
+
+add_executable(test_audio_engine
+  test_engine.cpp
+)
+
+target_compile_definitions(test_audio_engine PRIVATE
+  PF_AUDIO_TEST_SOUND_PATH="${CMAKE_CURRENT_SOURCE_DIR}/test_sound.wav"
+)
+
+add_audio_unit_test(test_audio_engine)

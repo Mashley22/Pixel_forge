@@ -8,5 +8,9 @@ if(PIXELFORGE_GPU_TEST)
   add_subdirectory(gpu)
 endif()
 
+if(PIXELFORGE_AUDIO_TEST)
+  add_subdirectory(audio)
+endif()
+
 # always at the end!
 add_subdirectory(alloc)
