@@ -13,7 +13,6 @@ export module PixelForge.gpu:device;
 import PixelForge.core;
 import :instance;
 import :queue_families;
-import :types;
 
 export namespace pf::gpu {
 
@@ -202,176 +201,11 @@ public:
     return m_device == VK_NULL_HANDLE;
   }
 
-  /**
-   *@brief Queue at the given index of a family enabled at device creation
-   *
-   * The returned queue remembers @p family.
-   *
-   *@param family queue family index enabled at device creation
-   *@param index queue index within that family
-   *@pre this device is not null and the family/index were enabled at creation
-   */
-  [[nodiscard]] Queue
-  queue(std::uint32_t family, std::uint32_t index = 0) const PF_NOEXCEPT {
-    PF_REQUIRE(!is_null(), "logical device handle is null");
-    VkQueue handle = VK_NULL_HANDLE;
-    vkGetDeviceQueue(m_device, family, index, &handle);
-    PF_REQUIRE(handle != VK_NULL_HANDLE, "queue handle is null");
-    return Queue{handle, family};
-  }
-
 private:
   static constexpr std::size_t max_queues = 64;
 
   PhysicalDevice m_physical{};
   VkDevice m_device{VK_NULL_HANDLE};
-};
-
-/**
- *@brief Owning handle to a Vulkan command pool
- *
- * Creates a pool for the given queue family with no flags: command buffers
- * are reclaimed with reset(), matching the arena-reset-per-frame decision.
- * The owner is singular and the handle may be moved; destruction destroys
- * the pool and must not overlap device execution that still uses its
- * command buffers. The pool must not outlive the logical device it was
- * created on.
- */
-class CommandPool {
-public:
-  /**
-   *@brief Create a command pool for @p queue_family on @p device
-   *
-   * The family does not need to have been enabled at device creation, but
-   * command buffers from this pool must be submitted to a queue of that
-   * family (see LogicalDevice::queue).
-   *
-   *@pre @p device is not null and @p queue_family indexes one of the
-   * physical device's queue families
-   *@param device logical device to create the pool on
-   *@param queue_family queue family the pool records command buffers for
-   */
-  explicit CommandPool(const LogicalDevice& device, std::uint32_t queue_family)
-    : m_device(device.native_handle()), m_queue_family(queue_family) {
-    PF_REQUIRE(!device.is_null(), "logical device handle is null");
-    PF_REQUIRE(queue_family < count_queue_families(device.physical()),
-               "queue family index is out of range");
-
-    VkCommandPoolCreateInfo create_info{};
-    create_info.sType = VK_STRUCTURE_TYPE_COMMAND_POOL_CREATE_INFO;
-    create_info.queueFamilyIndex = m_queue_family;
-    throw_on_failure(vkCreateCommandPool(m_device, &create_info, nullptr, &m_pool));
-  }
-
-  /**
-   *@brief Create a command pool for the family of @p queue on @p device
-   *
-   *@pre @p device is not null and @p queue is not null
-   *@param device logical device to create the pool on
-   *@param queue queue whose family the pool records command buffers for
-   */
-  explicit CommandPool(const LogicalDevice& device, Queue queue)
-    : CommandPool(device, queue_family_of_(queue)) {}
-
-  /**
-   *@brief Destroy the pool on destruction
-   */
-  ~CommandPool() {
-    if (m_pool != VK_NULL_HANDLE) {
-      vkDestroyCommandPool(m_device, m_pool, nullptr);
-    }
-  }
-
-  /**
-   *@brief Non-copyable: a Vulkan command pool has a single owner
-   */
-  CommandPool(const CommandPool&) PF_NOEXCEPT = delete;
-
-  /**
-   *@brief Non-copyable: a Vulkan command pool has a single owner
-   */
-  CommandPool&
-  operator=(const CommandPool&) PF_NOEXCEPT = delete;
-
-  /**
-   *@brief Move-construct from another pool, leaving it empty
-   */
-  CommandPool(CommandPool&& other) PF_NOEXCEPT : m_device(other.m_device),
-                                                 m_queue_family(other.m_queue_family),
-                                                 m_pool(other.m_pool) {
-    other.m_queue_family = 0;
-    other.m_pool = VK_NULL_HANDLE;
-  }
-
-  /**
-   *@brief Move-assign from another pool, releasing any pool already held
-   */
-  CommandPool&
-  operator=(CommandPool&& other) PF_NOEXCEPT {
-    if (this != &other) {
-      if (m_pool != VK_NULL_HANDLE) {
-        vkDestroyCommandPool(m_device, m_pool, nullptr);
-      }
-      m_device = other.m_device;
-      m_queue_family = other.m_queue_family;
-      m_pool = other.m_pool;
-      other.m_queue_family = 0;
-      other.m_pool = VK_NULL_HANDLE;
-    }
-    return *this;
-  }
-
-  /**
-   *@brief Reclaim every command buffer allocated from this pool
-   *
-   * The per-frame reset of the arena scheme: all pool command buffers move
-   * back to the initial state. Must not overlap device execution that still
-   * uses them.
-   *
-   *@pre the pool is not null
-   */
-  void
-  reset() {
-    PF_REQUIRE(!is_null(), "command pool handle is null");
-    throw_on_failure(vkResetCommandPool(m_device, m_pool, 0));
-  }
-
-  /**
-   *@brief Queue family this pool records command buffers for
-   *
-   * A null (moved-from) pool reports family zero.
-   */
-  [[nodiscard]] constexpr std::uint32_t
-  queue_family() const PF_NOEXCEPT {
-    return m_queue_family;
-  }
-
-  /**
-   *@brief Raw Vulkan command pool handle
-   */
-  [[nodiscard]] VkCommandPool
-  native_handle() const PF_NOEXCEPT {
-    return m_pool;
-  }
-
-  /**
-   *@brief Whether this handle owns no Vulkan command pool
-   */
-  [[nodiscard]] bool
-  is_null() const PF_NOEXCEPT {
-    return m_pool == VK_NULL_HANDLE;
-  }
-
-private:
-  [[nodiscard]] static std::uint32_t
-  queue_family_of_(Queue queue) PF_NOEXCEPT {
-    PF_REQUIRE(!queue.is_null(), "queue handle is null");
-    return queue.queue_family();
-  }
-
-  VkDevice m_device{VK_NULL_HANDLE};
-  std::uint32_t m_queue_family{0};
-  VkCommandPool m_pool{VK_NULL_HANDLE};
 };
 
 }

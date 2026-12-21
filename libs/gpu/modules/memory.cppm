@@ -18,7 +18,7 @@ import PixelForge.core;
 import :device;
 import :instance;
 import :sync;
-import :types;
+import :command;
 
 export namespace pf::gpu {
 
@@ -1024,7 +1024,7 @@ copy_buffer_sync(const LogicalDevice& device,
   throw_on_failure(vkEndCommandBuffer(command));
 
   const std::uint64_t signal_value = signal.issue();
-  const Queue queue = device.queue(pool.queue_family());
+  const Queue queue{device, pool.queue_family()};
   VkSemaphore semaphore = signal.native_handle();
 
   VkTimelineSemaphoreSubmitInfo timeline_info{};

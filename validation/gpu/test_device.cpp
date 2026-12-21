@@ -142,7 +142,7 @@ PF_TEST_CASE("logical device creation and move", "[gpu]") {
   pf::gpu::LogicalDevice logical{device, *family};
   REQUIRE(logical.native_handle() != VK_NULL_HANDLE);
   REQUIRE_FALSE(logical.is_null());
-  const auto queue = logical.queue(*family);
+  const pf::gpu::Queue queue{logical, *family};
   REQUIRE_FALSE(queue.is_null());
   CHECK(queue.native_handle() != VK_NULL_HANDLE);
   CHECK(queue.queue_family() == *family);
@@ -150,14 +150,14 @@ PF_TEST_CASE("logical device creation and move", "[gpu]") {
   pf::gpu::LogicalDevice moved{std::move(logical)};
   REQUIRE(moved.native_handle() != VK_NULL_HANDLE);
   REQUIRE_FALSE(moved.is_null());
-  REQUIRE_FALSE(moved.queue(*family).is_null());
+  REQUIRE_FALSE(pf::gpu::Queue{moved, *family}.is_null());
   REQUIRE(logical.native_handle() == VK_NULL_HANDLE);
   REQUIRE(logical.is_null());
 
   logical = std::move(moved);
   REQUIRE(logical.native_handle() != VK_NULL_HANDLE);
   REQUIRE_FALSE(logical.is_null());
-  REQUIRE_FALSE(logical.queue(*family).is_null());
+  REQUIRE_FALSE(pf::gpu::Queue{logical, *family}.is_null());
   REQUIRE(moved.native_handle() == VK_NULL_HANDLE);
   REQUIRE(moved.is_null());
 }
@@ -201,7 +201,7 @@ PF_TEST_CASE("logical device creates queues via queue requests", "[gpu]") {
   REQUIRE_FALSE(logical.is_null());
   for (const auto& request : requests) {
     for (std::uint32_t index = 0; index < request.count; ++index) {
-      CHECK_FALSE(logical.queue(request.family, index).is_null());
+      CHECK_FALSE(pf::gpu::Queue{logical, request.family, index}.is_null());
     }
   }
 }
@@ -274,7 +274,7 @@ PF_TEST_CASE("command pool creation and move", "[gpu]") {
 
   pool.reset();
 
-  const pf::gpu::Queue queue = logical.queue(*family);
+  const pf::gpu::Queue queue{logical, *family};
   REQUIRE_FALSE(queue.is_null());
   CHECK(queue.queue_family() == *family);
 
