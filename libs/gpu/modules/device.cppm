@@ -9,6 +9,7 @@ export module PixelForge.gpu:device;
 
 import PixelForge.core;
 import :instance;
+import :types;
 
 export namespace pf::gpu {
 
@@ -106,6 +107,21 @@ public:
   [[nodiscard]] bool
   is_null() const PF_NOEXCEPT {
     return m_device == VK_NULL_HANDLE;
+  }
+
+  /**
+   *@brief First queue of a family on this device
+   *
+   *@param family queue family index enabled at device creation
+   *@pre this device is not null and @p family was enabled on it
+   */
+  [[nodiscard]] Queue
+  device_queue(std::uint32_t family) const PF_NOEXCEPT {
+    PF_REQUIRE(!is_null(), "logical device handle is null");
+    VkQueue queue = VK_NULL_HANDLE;
+    vkGetDeviceQueue(m_device, family, 0, &queue);
+    PF_REQUIRE(queue != VK_NULL_HANDLE, "queue handle is null");
+    return queue;
   }
 
 private:

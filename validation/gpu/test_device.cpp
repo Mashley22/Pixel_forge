@@ -134,21 +134,21 @@ PF_TEST_CASE("logical device creation and move", "[gpu]") {
   pf::gpu::LogicalDevice logical{device, *family};
   REQUIRE(logical.native_handle() != VK_NULL_HANDLE);
   REQUIRE_FALSE(logical.is_null());
-  const auto queue = pf::gpu::device_queue(logical, *family);
+  const auto queue = logical.device_queue(*family);
   REQUIRE_FALSE(queue.is_null());
   CHECK(queue.native_handle() != VK_NULL_HANDLE);
 
   pf::gpu::LogicalDevice moved{std::move(logical)};
   REQUIRE(moved.native_handle() != VK_NULL_HANDLE);
   REQUIRE_FALSE(moved.is_null());
-  REQUIRE_FALSE(pf::gpu::device_queue(moved, *family).is_null());
+  REQUIRE_FALSE(moved.device_queue(*family).is_null());
   REQUIRE(logical.native_handle() == VK_NULL_HANDLE);
   REQUIRE(logical.is_null());
 
   logical = std::move(moved);
   REQUIRE(logical.native_handle() != VK_NULL_HANDLE);
   REQUIRE_FALSE(logical.is_null());
-  REQUIRE_FALSE(pf::gpu::device_queue(logical, *family).is_null());
+  REQUIRE_FALSE(logical.device_queue(*family).is_null());
   REQUIRE(moved.native_handle() == VK_NULL_HANDLE);
   REQUIRE(moved.is_null());
 }

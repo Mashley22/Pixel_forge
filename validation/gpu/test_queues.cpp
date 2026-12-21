@@ -88,6 +88,29 @@ compute_family_is_constexpr() {
 
 static_assert(compute_family_is_constexpr());
 
+PF_TEST_CASE("queue flag bits conversion", "[gpu]") {
+  const auto check_bit = [](VkQueueFlagBits native_bit, QueueFlagBits bit) {
+    CHECK(pf::gpu::from_native(native_bit) == bit);
+    CHECK(pf::gpu::to_native(bit) == native_bit);
+  };
+
+  check_bit(VK_QUEUE_GRAPHICS_BIT, QueueFlagBits::Graphics);
+  check_bit(VK_QUEUE_COMPUTE_BIT, QueueFlagBits::Compute);
+  check_bit(VK_QUEUE_TRANSFER_BIT, QueueFlagBits::Transfer);
+  check_bit(VK_QUEUE_SPARSE_BINDING_BIT, QueueFlagBits::SparseBinding);
+  check_bit(VK_QUEUE_PROTECTED_BIT, QueueFlagBits::Protected);
+  check_bit(VK_QUEUE_VIDEO_DECODE_BIT_KHR, QueueFlagBits::VideoDecode);
+  check_bit(VK_QUEUE_VIDEO_ENCODE_BIT_KHR, QueueFlagBits::VideoEncode);
+  check_bit(VK_QUEUE_OPTICAL_FLOW_BIT_NV, QueueFlagBits::OpticalFlow);
+  check_bit(VK_QUEUE_DATA_GRAPH_BIT_ARM, QueueFlagBits::DataGraph);
+
+  const auto flags =
+      QueueFlags(QueueFlagBits::Compute) | QueueFlags(QueueFlagBits::Transfer);
+  const VkQueueFlags native_flags = VK_QUEUE_COMPUTE_BIT | VK_QUEUE_TRANSFER_BIT;
+  CHECK(pf::gpu::from_native(native_flags) == flags);
+  CHECK(pf::gpu::to_native(flags) == native_flags);
+}
+
 PF_TEST_CASE("queue family properties", "[gpu]") {
   const pf::gpu::QueueFamilyProperties defaults;
   CHECK(defaults.queue_flags() == QueueFlagBits::None);

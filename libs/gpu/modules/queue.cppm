@@ -13,7 +13,6 @@ export module PixelForge.gpu:queue;
 
 import PixelForge.core;
 import :instance;
-import :device;
 import :types;
 
 export namespace pf::gpu {
@@ -54,16 +53,6 @@ queue_families(PhysicalDevice physical, std::span<QueueFamilyProperties> out) PF
  */
 [[nodiscard]] constexpr std::optional<std::uint32_t>
 compute_queue_family(std::span<const QueueFamilyProperties> families) PF_NOEXCEPT;
-
-/**
- *@brief First queue of a family on a logical device
- *
- *@param device logical device the family was enabled on
- *@param family queue family index enabled at device creation
- *@pre @p device is not null and @p family was enabled on it
- */
-[[nodiscard]] Queue
-device_queue(const LogicalDevice& device, std::uint32_t family) PF_NOEXCEPT;
 
 } // namespace pf::gpu
 
@@ -106,15 +95,6 @@ compute_queue_family(std::span<const QueueFamilyProperties> families) PF_NOEXCEP
     }
   }
   return std::nullopt;
-}
-
-[[nodiscard]] Queue
-device_queue(const LogicalDevice& device, std::uint32_t family) PF_NOEXCEPT {
-  PF_REQUIRE(!device.is_null(), "logical device handle is null");
-  VkQueue queue = VK_NULL_HANDLE;
-  vkGetDeviceQueue(device.native_handle(), family, 0, &queue);
-  PF_REQUIRE(queue != VK_NULL_HANDLE, "queue handle is null");
-  return queue;
 }
 
 } // namespace pf::gpu
