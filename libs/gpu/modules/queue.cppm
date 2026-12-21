@@ -68,19 +68,19 @@ namespace pf::gpu {
 
 [[nodiscard]] std::uint32_t
 count_queue_families(PhysicalDevice physical) PF_NOEXCEPT {
-  PF_REQUIRE(physical.handle() != VK_NULL_HANDLE, "physical device handle is null");
+  PF_REQUIRE(!physical.is_null(), "physical device handle is null");
   std::uint32_t count = 0;
-  vkGetPhysicalDeviceQueueFamilyProperties(physical.handle(), &count, nullptr);
+  vkGetPhysicalDeviceQueueFamilyProperties(physical.native_handle(), &count, nullptr);
   return count;
 }
 
 [[nodiscard]] std::uint32_t
 queue_families(PhysicalDevice physical,
                std::span<VkQueueFamilyProperties> out) PF_NOEXCEPT {
-  PF_REQUIRE(physical.handle() != VK_NULL_HANDLE, "physical device handle is null");
+  PF_REQUIRE(!physical.is_null(), "physical device handle is null");
   PF_REQUIRE(!out.empty(), "queue family storage span is empty");
   std::uint32_t count = static_cast<std::uint32_t>(out.size());
-  vkGetPhysicalDeviceQueueFamilyProperties(physical.handle(), &count, out.data());
+  vkGetPhysicalDeviceQueueFamilyProperties(physical.native_handle(), &count, out.data());
   return count;
 }
 

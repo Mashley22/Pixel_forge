@@ -58,7 +58,7 @@ PF_TEST_CASE("queue family enumeration", "[gpu]") {
   const auto n = instance->physical_devices(devices);
   REQUIRE(n >= 1u);
 
-  const VkPhysicalDevice device = devices[0].handle();
+  const VkPhysicalDevice device = devices[0].native_handle();
   const std::uint32_t count = pf::gpu::count_queue_families(device);
   REQUIRE(count >= 1u);
 
@@ -133,8 +133,8 @@ PF_TEST_CASE("queue families require storage", "[gpu]") {
   std::vector<pf::gpu::PhysicalDevice> devices(device_count);
   REQUIRE(instance->physical_devices(devices) >= 1u);
 
-  REQUIRE_PF_REQUIRE_FAIL(
-      pf::gpu::queue_families(devices.front().handle(), std::span<VkQueueFamilyProperties>{}));
+  REQUIRE_PF_REQUIRE_FAIL(pf::gpu::queue_families(devices.front().native_handle(),
+                                                  std::span<VkQueueFamilyProperties>{}));
 }
 
 #endif
