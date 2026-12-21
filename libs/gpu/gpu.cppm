@@ -6,3 +6,4 @@ export import :queue;
 export import :device;
 export import :sync;
 export import :memory;
+export import :compute;
