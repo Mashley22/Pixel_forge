@@ -362,17 +362,257 @@ find_class(const DeviceMemoryProperties& properties,
            std::uint32_t allowed_classes = all_classes) PF_NOEXCEPT;
 
 /**
- *@brief Owning handle to a Vulkan buffer with its backing device memory
- *
- * Creates a buffer with the requested usage, allocates it through the first
- * memory class satisfying both the requested properties and the buffer's
- * memory class requirements, and binds them. The owner is singular and the
- * handle may be moved; destruction releases both objects and must not overlap
- * device execution that still uses the buffer. The buffer must not outlive
- * the logical device it was created on. A mapping is implicitly released when
- * the memory is freed on destruction.
+ *@brief Memory a resource needs: allocation size and permitted memory
+ * classes, mirroring the usable parts of VkMemoryRequirements
  */
-class GpuBuffer {
+struct MemoryRequirements {
+  std::uint64_t size_bytes{0};
+  std::uint32_t class_bits{0};
+};
+
+/**
+ *@brief Owning handle to a Vulkan device memory allocation
+ *
+ * Reserves memory through the first memory class satisfying the requested
+ * properties and class mask. The owner is singular and the handle may be
+ * moved; destruction frees the memory and must not overlap device execution
+ * that still uses it. The reservation must not outlive the logical device it
+ * was created on. A mapping is implicitly released when the memory is freed
+ * on destruction.
+ */
+class Reservation {
+public:
+  /**
+   *@brief Reservation parameters
+   */
+  struct Desc {
+    std::uint64_t size_bytes{0};
+    MemoryPropertyFlags memory{MemoryPropertyFlagBits::None};
+    std::uint32_t class_bits{all_classes};
+  };
+
+  /**
+   *@brief Reserve device memory on @p device
+   *
+   * Throws Exception when no memory class satisfies the requested properties.
+   *
+   *@pre @p device is not null and the size is positive
+   *@param device logical device to reserve memory on
+   *@param desc allocation size, required memory properties, and permitted
+   * class indices
+   */
+  explicit Reservation(const LogicalDevice& device, const Desc& desc)
+    : m_device(device.native_handle()) {
+    PF_REQUIRE(!device.is_null(), "logical device handle is null");
+    PF_REQUIRE(desc.size_bytes > 0, "reservation size is zero");
+
+    const DeviceMemoryProperties properties{device.physical()};
+    const auto class_index = find_class(properties, desc.memory, desc.class_bits);
+    if (!class_index.has_value()) {
+      throw Exception("no memory class satisfies the requested properties");
+    }
+    m_class_index = *class_index;
+    m_memory_flags = properties.memory_class(*class_index).flags();
+
+    VkMemoryAllocateInfo allocate_info{};
+    allocate_info.sType = VK_STRUCTURE_TYPE_MEMORY_ALLOCATE_INFO;
+    allocate_info.allocationSize = desc.size_bytes;
+    allocate_info.memoryTypeIndex = m_class_index;
+    throw_on_failure(vkAllocateMemory(m_device, &allocate_info, nullptr, &m_memory));
+    m_allocation_size = desc.size_bytes;
+  }
+
+  /**
+   *@brief Release the memory on destruction
+   */
+  ~Reservation() {
+    if (m_memory != VK_NULL_HANDLE) {
+      vkFreeMemory(m_device, m_memory, nullptr);
+    }
+  }
+
+  /**
+   *@brief Non-copyable: a memory allocation has a single owner
+   */
+  Reservation(const Reservation&) PF_NOEXCEPT = delete;
+
+  /**
+   *@brief Non-copyable: a memory allocation has a single owner
+   */
+  Reservation&
+  operator=(const Reservation&) PF_NOEXCEPT = delete;
+
+  /**
+   *@brief Move-construct from another reservation, leaving it empty
+   *
+   * A live mapping moves with the reservation; the new owner must unmap it.
+   */
+  Reservation(Reservation&& other) PF_NOEXCEPT
+    : m_device(other.m_device),
+      m_memory(other.m_memory),
+      m_allocation_size(other.m_allocation_size),
+      m_class_index(other.m_class_index),
+      m_memory_flags(other.m_memory_flags),
+      m_mapped(other.m_mapped) {
+    other.m_memory = VK_NULL_HANDLE;
+    other.m_allocation_size = 0;
+    other.m_memory_flags = MemoryPropertyFlags(MemoryPropertyFlagBits::None);
+    other.m_mapped = nullptr;
+  }
+
+  /**
+   *@brief Move-assign from another reservation, releasing any memory already
+   * held
+   */
+  Reservation&
+  operator=(Reservation&& other) PF_NOEXCEPT {
+    if (this != &other) {
+      if (m_memory != VK_NULL_HANDLE) {
+        vkFreeMemory(m_device, m_memory, nullptr);
+      }
+      m_device = other.m_device;
+      m_memory = other.m_memory;
+      m_allocation_size = other.m_allocation_size;
+      m_class_index = other.m_class_index;
+      m_memory_flags = other.m_memory_flags;
+      m_mapped = other.m_mapped;
+      other.m_memory = VK_NULL_HANDLE;
+      other.m_allocation_size = 0;
+      other.m_memory_flags = MemoryPropertyFlags(MemoryPropertyFlagBits::None);
+      other.m_mapped = nullptr;
+    }
+    return *this;
+  }
+
+  /**
+   *@brief Map the reserved memory for host access
+   *
+   * Maps the whole allocation and returns a span over its bytes. For memory
+   * without HostCoherent, make writes device-visible with flush() and
+   * host-visible device writes with invalidate().
+   *
+   *@pre the reservation is not null, its memory is host visible, and it is
+   * not already mapped
+   */
+  [[nodiscard]] std::span<std::byte>
+  map() {
+    PF_REQUIRE(!is_null(), "reservation handle is null");
+    PF_REQUIRE((m_memory_flags & MemoryPropertyFlags(MemoryPropertyFlagBits::HostVisible))
+                       .val() != 0,
+               "reserved memory is not host visible");
+    PF_REQUIRE(m_mapped == nullptr, "reserved memory is already mapped");
+
+    void* address = nullptr;
+    throw_on_failure(vkMapMemory(m_device, m_memory, 0, VK_WHOLE_SIZE, 0, &address));
+    m_mapped = static_cast<std::byte*>(address);
+    return std::span<std::byte>{m_mapped, static_cast<std::size_t>(m_allocation_size)};
+  }
+
+  /**
+   *@brief Unmap the reserved memory
+   *
+   *@pre the reservation is not null and its memory is mapped
+   */
+  void
+  unmap() PF_NOEXCEPT {
+    PF_REQUIRE(!is_null(), "reservation handle is null");
+    PF_REQUIRE(m_mapped != nullptr, "reserved memory is not mapped");
+    vkUnmapMemory(m_device, m_memory);
+    m_mapped = nullptr;
+  }
+
+  /**
+   *@brief Make mapped host writes available to the device
+   *
+   * Unnecessary but legal for host-coherent memory.
+   *
+   *@pre the reservation is not null and its memory is mapped
+   */
+  void
+  flush() {
+    PF_REQUIRE(m_mapped != nullptr, "reserved memory is not mapped");
+    const VkMappedMemoryRange range{
+        VK_STRUCTURE_TYPE_MAPPED_MEMORY_RANGE, nullptr, m_memory, 0, m_allocation_size};
+    throw_on_failure(vkFlushMappedMemoryRanges(m_device, 1, &range));
+  }
+
+  /**
+   *@brief Make device writes visible to the mapped host range
+   *
+   * Unnecessary but legal for host-coherent memory.
+   *
+   *@pre the reservation is not null and its memory is mapped
+   */
+  void
+  invalidate() {
+    PF_REQUIRE(m_mapped != nullptr, "reserved memory is not mapped");
+    const VkMappedMemoryRange range{
+        VK_STRUCTURE_TYPE_MAPPED_MEMORY_RANGE, nullptr, m_memory, 0, m_allocation_size};
+    throw_on_failure(vkInvalidateMappedMemoryRanges(m_device, 1, &range));
+  }
+
+  /**
+   *@brief Allocation size in bytes
+   */
+  [[nodiscard]] constexpr std::uint64_t
+  allocation_size() const PF_NOEXCEPT {
+    return m_allocation_size;
+  }
+
+  /**
+   *@brief Raw Vulkan device memory handle
+   */
+  [[nodiscard]] VkDeviceMemory
+  native_memory() const PF_NOEXCEPT {
+    return m_memory;
+  }
+
+  /**
+   *@brief Properties of the memory class the memory is reserved through
+   */
+  [[nodiscard]] constexpr MemoryPropertyFlags
+  memory_flags() const PF_NOEXCEPT {
+    return m_memory_flags;
+  }
+
+  /**
+   *@brief Index of the memory class the memory is reserved through
+   *
+   *@pre the reservation is not null
+   */
+  [[nodiscard]] std::uint32_t
+  class_index() const PF_NOEXCEPT {
+    PF_REQUIRE(!is_null(), "reservation handle is null");
+    return m_class_index;
+  }
+
+  /**
+   *@brief Whether this handle owns no memory allocation
+   */
+  [[nodiscard]] bool
+  is_null() const PF_NOEXCEPT {
+    return m_memory == VK_NULL_HANDLE;
+  }
+
+private:
+  VkDevice m_device{VK_NULL_HANDLE};
+  VkDeviceMemory m_memory{VK_NULL_HANDLE};
+  std::uint64_t m_allocation_size{0};
+  std::uint32_t m_class_index{0};
+  MemoryPropertyFlags m_memory_flags{MemoryPropertyFlagBits::None};
+  std::byte* m_mapped{nullptr};
+};
+
+/**
+ *@brief Owning handle to a Vulkan buffer
+ *
+ * Creates a buffer with the requested usage and no backing memory; bind() a
+ * Reservation before the device uses it. The owner is singular and the handle
+ * may be moved; destruction destroys the buffer and must not overlap device
+ * execution that still uses it. The buffer must not outlive the logical device
+ * it was created on.
+ */
+class Buffer {
 public:
   /**
    *@brief Buffer creation parameters
@@ -380,19 +620,17 @@ public:
   struct Desc {
     std::uint64_t size_bytes{0};
     BufferUsageFlags use{BufferUsageFlagBits::None};
-    MemoryPropertyFlags memory{MemoryPropertyFlagBits::None};
   };
 
   /**
-   *@brief Create a buffer with its backing memory on @p device
+   *@brief Create a buffer on @p device
    *
-   * Throws Exception when no memory class satisfies the requested properties.
-   *
-   *@pre @p device is not null, the size is positive, and the usage is non-empty
+   *@pre @p device is not null, the size is positive, and the usage is
+   * non-empty
    *@param device logical device to create the buffer on
-   *@param desc buffer size, device usage, and required memory properties
+   *@param desc buffer size and device usage
    */
-  explicit GpuBuffer(const LogicalDevice& device, const Desc& desc)
+  explicit Buffer(const LogicalDevice& device, const Desc& desc)
     : m_device(device.native_handle()), m_size_bytes(desc.size_bytes) {
     PF_REQUIRE(!device.is_null(), "logical device handle is null");
     PF_REQUIRE(desc.size_bytes > 0, "buffer size is zero");
@@ -404,162 +642,82 @@ public:
     buffer_info.usage = to_native(desc.use);
     throw_on_failure(vkCreateBuffer(m_device, &buffer_info, nullptr, &m_buffer));
 
-    VkMemoryRequirements requirements{};
-    vkGetBufferMemoryRequirements(m_device, m_buffer, &requirements);
-
-    const DeviceMemoryProperties properties{device.physical()};
-    const auto class_index =
-        find_class(properties, desc.memory, requirements.memoryTypeBits);
-    if (!class_index.has_value()) {
-      release_();
-      throw Exception("no memory class satisfies the requested buffer properties");
-    }
-    m_memory_flags = properties.memory_class(*class_index).flags();
-
-    VkMemoryAllocateInfo allocate_info{};
-    allocate_info.sType = VK_STRUCTURE_TYPE_MEMORY_ALLOCATE_INFO;
-    allocate_info.allocationSize = requirements.size;
-    allocate_info.memoryTypeIndex = *class_index;
-    const VkResult allocate_result =
-        vkAllocateMemory(m_device, &allocate_info, nullptr, &m_memory);
-    if (allocate_result != VK_SUCCESS) {
-      release_();
-      throw VulkanError(allocate_result, "Vulkan memory allocation failed");
-    }
-
-    const VkResult bind_result = vkBindBufferMemory(m_device, m_buffer, m_memory, 0);
-    if (bind_result != VK_SUCCESS) {
-      release_();
-      throw VulkanError(bind_result, "Vulkan buffer memory binding failed");
-    }
-    m_allocation_size = requirements.size;
+    VkMemoryRequirements native_requirements{};
+    vkGetBufferMemoryRequirements(m_device, m_buffer, &native_requirements);
+    m_requirements =
+        MemoryRequirements{native_requirements.size, native_requirements.memoryTypeBits};
   }
 
   /**
-   *@brief Release the buffer and its memory on destruction
+   *@brief Destroy the buffer on destruction
    */
-  ~GpuBuffer() { release_(); }
+  ~Buffer() {
+    if (m_buffer != VK_NULL_HANDLE) {
+      vkDestroyBuffer(m_device, m_buffer, nullptr);
+    }
+  }
 
   /**
    *@brief Non-copyable: a Vulkan buffer has a single owner
    */
-  GpuBuffer(const GpuBuffer&) PF_NOEXCEPT = delete;
+  Buffer(const Buffer&) PF_NOEXCEPT = delete;
 
   /**
    *@brief Non-copyable: a Vulkan buffer has a single owner
    */
-  GpuBuffer&
-  operator=(const GpuBuffer&) PF_NOEXCEPT = delete;
+  Buffer&
+  operator=(const Buffer&) PF_NOEXCEPT = delete;
 
   /**
    *@brief Move-construct from another buffer, leaving it empty
-   *
-   * A live mapping moves with the buffer; the new owner must unmap it.
    */
-  GpuBuffer(GpuBuffer&& other) PF_NOEXCEPT : m_device(other.m_device),
-                                             m_buffer(other.m_buffer),
-                                             m_memory(other.m_memory),
-                                             m_size_bytes(other.m_size_bytes),
-                                             m_allocation_size(other.m_allocation_size),
-                                             m_memory_flags(other.m_memory_flags),
-                                             m_mapped(other.m_mapped) {
+  Buffer(Buffer&& other) PF_NOEXCEPT : m_device(other.m_device),
+                                       m_buffer(other.m_buffer),
+                                       m_size_bytes(other.m_size_bytes),
+                                       m_requirements(other.m_requirements) {
     other.m_buffer = VK_NULL_HANDLE;
-    other.m_memory = VK_NULL_HANDLE;
     other.m_size_bytes = 0;
-    other.m_allocation_size = 0;
-    other.m_memory_flags = MemoryPropertyFlags(MemoryPropertyFlagBits::None);
-    other.m_mapped = nullptr;
+    other.m_requirements = MemoryRequirements{};
   }
 
   /**
    *@brief Move-assign from another buffer, releasing any buffer already held
    */
-  GpuBuffer&
-  operator=(GpuBuffer&& other) PF_NOEXCEPT {
+  Buffer&
+  operator=(Buffer&& other) PF_NOEXCEPT {
     if (this != &other) {
-      release_();
+      if (m_buffer != VK_NULL_HANDLE) {
+        vkDestroyBuffer(m_device, m_buffer, nullptr);
+      }
       m_device = other.m_device;
       m_buffer = other.m_buffer;
-      m_memory = other.m_memory;
       m_size_bytes = other.m_size_bytes;
-      m_allocation_size = other.m_allocation_size;
-      m_memory_flags = other.m_memory_flags;
-      m_mapped = other.m_mapped;
+      m_requirements = other.m_requirements;
       other.m_buffer = VK_NULL_HANDLE;
-      other.m_memory = VK_NULL_HANDLE;
       other.m_size_bytes = 0;
-      other.m_allocation_size = 0;
-      other.m_memory_flags = MemoryPropertyFlags(MemoryPropertyFlagBits::None);
-      other.m_mapped = nullptr;
+      other.m_requirements = MemoryRequirements{};
     }
     return *this;
   }
 
   /**
-   *@brief Map the backing memory for host access
+   *@brief Bind a reservation as this buffer's backing memory at offset zero
    *
-   * Maps the whole allocation and returns a span over the buffer's bytes.
-   * For memory without HostCoherent, make writes device-visible with flush()
-   * and host-visible device writes with invalidate().
-   *
-   *@pre the buffer is not null, its memory is host visible, and it is not
-   * already mapped
-   */
-  [[nodiscard]] std::span<std::byte>
-  map() {
-    PF_REQUIRE(!is_null(), "gpu buffer handle is null");
-    PF_REQUIRE((m_memory_flags & MemoryPropertyFlags(MemoryPropertyFlagBits::HostVisible))
-                       .val() != 0,
-               "buffer memory is not host visible");
-    PF_REQUIRE(m_mapped == nullptr, "buffer memory is already mapped");
-
-    void* address = nullptr;
-    throw_on_failure(vkMapMemory(m_device, m_memory, 0, VK_WHOLE_SIZE, 0, &address));
-    m_mapped = static_cast<std::byte*>(address);
-    return std::span<std::byte>{m_mapped, static_cast<std::size_t>(m_size_bytes)};
-  }
-
-  /**
-   *@brief Unmap the backing memory
-   *
-   *@pre the buffer is not null and its memory is mapped
+   *@pre the buffer and reservation are not null, the reservation is at least
+   * as large as the buffer requires, and its memory class is permitted for
+   * this buffer
+   *@param reservation reservation to bind
    */
   void
-  unmap() PF_NOEXCEPT {
-    PF_REQUIRE(!is_null(), "gpu buffer handle is null");
-    PF_REQUIRE(m_mapped != nullptr, "buffer memory is not mapped");
-    vkUnmapMemory(m_device, m_memory);
-    m_mapped = nullptr;
-  }
-
-  /**
-   *@brief Make mapped host writes available to the device
-   *
-   * Unnecessary but legal for host-coherent memory.
-   *
-   *@pre the buffer is not null and its memory is mapped
-   */
-  void
-  flush() {
-    PF_REQUIRE(m_mapped != nullptr, "buffer memory is not mapped");
-    const VkMappedMemoryRange range{
-        VK_STRUCTURE_TYPE_MAPPED_MEMORY_RANGE, nullptr, m_memory, 0, m_allocation_size};
-    throw_on_failure(vkFlushMappedMemoryRanges(m_device, 1, &range));
-  }
-
-  /**
-   *@brief Make device writes visible to the mapped host range
-   *
-   * Unnecessary but legal for host-coherent memory.
-   *
-   *@pre the buffer is not null and its memory is mapped
-   */
-  void
-  invalidate() {
-    PF_REQUIRE(m_mapped != nullptr, "buffer memory is not mapped");
-    const VkMappedMemoryRange range{
-        VK_STRUCTURE_TYPE_MAPPED_MEMORY_RANGE, nullptr, m_memory, 0, m_allocation_size};
-    throw_on_failure(vkInvalidateMappedMemoryRanges(m_device, 1, &range));
+  bind(const Reservation& reservation) {
+    PF_REQUIRE(!is_null(), "buffer handle is null");
+    PF_REQUIRE(!reservation.is_null(), "reservation handle is null");
+    PF_REQUIRE(reservation.allocation_size() >= m_requirements.size_bytes,
+               "reservation is smaller than the buffer requires");
+    PF_REQUIRE((m_requirements.class_bits & (1u << reservation.class_index())) != 0,
+               "reservation memory class is not permitted for this buffer");
+    throw_on_failure(
+        vkBindBufferMemory(m_device, m_buffer, reservation.native_memory(), 0));
   }
 
   /**
@@ -579,19 +737,11 @@ public:
   }
 
   /**
-   *@brief Raw Vulkan device memory handle
+   *@brief Memory the buffer needs: allocation size and permitted classes
    */
-  [[nodiscard]] VkDeviceMemory
-  native_memory() const PF_NOEXCEPT {
-    return m_memory;
-  }
-
-  /**
-   *@brief Properties of the memory class the buffer is allocated through
-   */
-  [[nodiscard]] constexpr MemoryPropertyFlags
-  memory_flags() const PF_NOEXCEPT {
-    return m_memory_flags;
+  [[nodiscard]] constexpr MemoryRequirements
+  memory_requirements() const PF_NOEXCEPT {
+    return m_requirements;
   }
 
   /**
@@ -603,25 +753,10 @@ public:
   }
 
 private:
-  void
-  release_() PF_NOEXCEPT {
-    if (m_buffer != VK_NULL_HANDLE) {
-      vkDestroyBuffer(m_device, m_buffer, nullptr);
-      m_buffer = VK_NULL_HANDLE;
-    }
-    if (m_memory != VK_NULL_HANDLE) {
-      vkFreeMemory(m_device, m_memory, nullptr);
-      m_memory = VK_NULL_HANDLE;
-    }
-  }
-
   VkDevice m_device{VK_NULL_HANDLE};
   VkBuffer m_buffer{VK_NULL_HANDLE};
-  VkDeviceMemory m_memory{VK_NULL_HANDLE};
   std::uint64_t m_size_bytes{0};
-  std::uint64_t m_allocation_size{0};
-  MemoryPropertyFlags m_memory_flags{MemoryPropertyFlagBits::None};
-  std::byte* m_mapped{nullptr};
+  MemoryRequirements m_requirements{};
 };
 
 } // namespace pf::gpu

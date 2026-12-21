@@ -14,16 +14,17 @@ import PixelForge.gpu;
 import PixelForge.core;
 
 using pf::RequireFail;
+using pf::gpu::Buffer;
 using pf::gpu::BufferUsageFlagBits;
 using pf::gpu::BufferUsageFlags;
 using pf::gpu::DeviceMemoryProperties;
-using pf::gpu::GpuBuffer;
 using pf::gpu::MemoryClass;
 using pf::gpu::MemoryHeap;
 using pf::gpu::MemoryHeapFlagBits;
 using pf::gpu::MemoryHeapFlags;
 using pf::gpu::MemoryPropertyFlagBits;
 using pf::gpu::MemoryPropertyFlags;
+using pf::gpu::Reservation;
 
 namespace {
 
@@ -415,7 +416,7 @@ PF_TEST_CASE("logical device exposes its physical device", "[gpu]") {
   CHECK(moved.physical().is_null());
 }
 
-PF_TEST_CASE("gpu buffer creation and move", "[gpu]") {
+PF_TEST_CASE("buffer creation and move", "[gpu]") {
   if (!loader_available()) {
     SKIP("no vulkan loader present");
   }
@@ -429,31 +430,32 @@ PF_TEST_CASE("gpu buffer creation and move", "[gpu]") {
     SKIP("no compute-capable vulkan device present");
   }
 
-  const GpuBuffer::Desc desc{
-      .size_bytes = 4096,
-      .use = BufferUsageFlags(BufferUsageFlagBits::StorageBuffer) |
-             BufferUsageFlags(BufferUsageFlagBits::TransferSrc) |
-             BufferUsageFlags(BufferUsageFlagBits::TransferDst),
-      .memory = MemoryPropertyFlags(MemoryPropertyFlagBits::DeviceLocal)};
-  GpuBuffer buffer{result->device, desc};
+  const Buffer::Desc desc{.size_bytes = 4096,
+                          .use = BufferUsageFlags(BufferUsageFlagBits::StorageBuffer) |
+                                 BufferUsageFlags(BufferUsageFlagBits::TransferSrc) |
+                                 BufferUsageFlags(BufferUsageFlagBits::TransferDst)};
+  Buffer buffer{result->device, desc};
   CHECK(buffer.size_bytes() == 4096);
   CHECK(buffer.native_buffer() != VK_NULL_HANDLE);
-  CHECK(buffer.native_memory() != VK_NULL_HANDLE);
   CHECK_FALSE(buffer.is_null());
-  CHECK((buffer.memory_flags() & MemoryPropertyFlags(MemoryPropertyFlagBits::DeviceLocal))
-            .val() != 0);
+  const auto requirements = buffer.memory_requirements();
+  CHECK(requirements.size_bytes >= 4096);
+  CHECK(requirements.class_bits != 0);
 
-  GpuBuffer moved{std::move(buffer)};
+  Buffer moved{std::move(buffer)};
   CHECK(moved.size_bytes() == 4096);
+  CHECK(moved.memory_requirements().size_bytes >= 4096);
   CHECK_FALSE(moved.is_null());
   CHECK(buffer.is_null());
+  CHECK(buffer.size_bytes() == 0);
+  CHECK(buffer.memory_requirements().size_bytes == 0);
 
   buffer = std::move(moved);
   CHECK_FALSE(buffer.is_null());
   CHECK(moved.is_null());
 }
 
-PF_TEST_CASE("host-visible buffer mapping round trip", "[gpu]") {
+PF_TEST_CASE("memory reservation creation and move", "[gpu]") {
   if (!loader_available()) {
     SKIP("no vulkan loader present");
   }
@@ -467,41 +469,89 @@ PF_TEST_CASE("host-visible buffer mapping round trip", "[gpu]") {
     SKIP("no compute-capable vulkan device present");
   }
 
-  const GpuBuffer::Desc desc{
+  const Reservation::Desc desc{
       .size_bytes = 256,
-      .use = BufferUsageFlags(BufferUsageFlagBits::TransferSrc) |
-             BufferUsageFlags(BufferUsageFlagBits::TransferDst),
-      .memory = MemoryPropertyFlags(MemoryPropertyFlagBits::HostVisible) |
-                MemoryPropertyFlags(MemoryPropertyFlagBits::HostCoherent)};
-  GpuBuffer buffer{result->device, desc};
-  CHECK((buffer.memory_flags() & MemoryPropertyFlags(MemoryPropertyFlagBits::HostVisible))
+      .memory = MemoryPropertyFlags(MemoryPropertyFlagBits::DeviceLocal)};
+  Reservation reservation{result->device, desc};
+  CHECK(reservation.allocation_size() == 256);
+  CHECK(reservation.native_memory() != VK_NULL_HANDLE);
+  CHECK_FALSE(reservation.is_null());
+  CHECK((reservation.memory_flags() &
+         MemoryPropertyFlags(MemoryPropertyFlagBits::DeviceLocal))
             .val() != 0);
 
-  {
-    const std::span<std::byte> bytes = buffer.map();
-    REQUIRE(bytes.size() == 256);
-    for (std::size_t i = 0; i < bytes.size(); ++i) {
-      bytes[i] = static_cast<std::byte>(i);
-    }
-    for (std::size_t i = 0; i < bytes.size(); ++i) {
-      CHECK(bytes[i] == static_cast<std::byte>(i));
-    }
-    buffer.flush();
-  }
-  buffer.unmap();
+  const DeviceMemoryProperties properties{result->physical};
+  CHECK(reservation.class_index() < properties.class_count());
 
-  {
-    const std::span<std::byte> bytes = buffer.map();
-    REQUIRE(bytes.size() == 256);
-    buffer.invalidate();
-    for (std::size_t i = 0; i < bytes.size(); ++i) {
-      CHECK(bytes[i] == static_cast<std::byte>(i));
-    }
-  }
-  buffer.unmap();
+  Reservation moved{std::move(reservation)};
+  CHECK(moved.allocation_size() == 256);
+  CHECK(moved.native_memory() != VK_NULL_HANDLE);
+  CHECK_FALSE(moved.is_null());
+  CHECK(reservation.is_null());
+  CHECK(reservation.allocation_size() == 0);
+  CHECK(reservation.memory_flags() == MemoryPropertyFlags(MemoryPropertyFlagBits::None));
+
+  reservation = std::move(moved);
+  CHECK_FALSE(reservation.is_null());
+  CHECK(moved.is_null());
 }
 
-PF_TEST_CASE("gpu buffer rejects unsatisfiable memory properties", "[gpu]") {
+PF_TEST_CASE("host-visible buffer binding and mapping round trip", "[gpu]") {
+  if (!loader_available()) {
+    SKIP("no vulkan loader present");
+  }
+  pf::gpu::LoaderGuard guard;
+
+  auto instance = make_instance();
+  REQUIRE(instance.has_value());
+
+  const auto result = make_logical_device(*instance);
+  if (!result.has_value()) {
+    SKIP("no compute-capable vulkan device present");
+  }
+
+  // Deliberately not a power of two: the driver may pad the allocation past
+  // the requested size, so the mapping and flush ranges must cover the whole
+  // reservation, not the buffer's bytes.
+  const Buffer::Desc buffer_desc{.size_bytes = 100,
+                                 .use =
+                                     BufferUsageFlags(BufferUsageFlagBits::TransferSrc) |
+                                     BufferUsageFlags(BufferUsageFlagBits::TransferDst)};
+  Buffer buffer{result->device, buffer_desc};
+
+  const auto requirements = buffer.memory_requirements();
+  const Reservation::Desc memory_desc{
+      .size_bytes = requirements.size_bytes,
+      .memory = MemoryPropertyFlags(MemoryPropertyFlagBits::HostVisible) |
+                MemoryPropertyFlags(MemoryPropertyFlagBits::HostCoherent),
+      .class_bits = requirements.class_bits};
+  Reservation memory{result->device, memory_desc};
+  CHECK((memory.memory_flags() & MemoryPropertyFlags(MemoryPropertyFlagBits::HostVisible))
+            .val() != 0);
+  buffer.bind(memory);
+
+  {
+    const std::span<std::byte> bytes = memory.map();
+    REQUIRE(bytes.size() >= 100);
+    for (std::size_t i = 0; i < buffer.size_bytes(); ++i) {
+      bytes[i] = static_cast<std::byte>(i);
+    }
+    memory.flush();
+  }
+  memory.unmap();
+
+  {
+    const std::span<std::byte> bytes = memory.map();
+    REQUIRE(bytes.size() >= 100);
+    memory.invalidate();
+    for (std::size_t i = 0; i < buffer.size_bytes(); ++i) {
+      CHECK(bytes[i] == static_cast<std::byte>(i));
+    }
+  }
+  memory.unmap();
+}
+
+PF_TEST_CASE("memory reservation rejects unsatisfiable properties", "[gpu]") {
   if (!loader_available()) {
     SKIP("no vulkan loader present");
   }
@@ -516,17 +566,22 @@ PF_TEST_CASE("gpu buffer rejects unsatisfiable memory properties", "[gpu]") {
   }
 
   // Spec: no memory class may be both protected and host visible.
-  const GpuBuffer::Desc desc{
+  const Reservation::Desc protected_desc{
       .size_bytes = 256,
-      .use = BufferUsageFlags(BufferUsageFlagBits::StorageBuffer),
       .memory = MemoryPropertyFlags(MemoryPropertyFlagBits::Protected) |
                 MemoryPropertyFlags(MemoryPropertyFlagBits::HostVisible)};
-  REQUIRE_THROWS_AS((GpuBuffer{result->device, desc}), pf::Exception);
+  REQUIRE_THROWS_AS((Reservation{result->device, protected_desc}), pf::Exception);
+
+  const Reservation::Desc unpermitted_desc{
+      .size_bytes = 256,
+      .memory = MemoryPropertyFlags(MemoryPropertyFlagBits::DeviceLocal),
+      .class_bits = 0};
+  REQUIRE_THROWS_AS((Reservation{result->device, unpermitted_desc}), pf::Exception);
 }
 
 #ifdef PIXELFORGE_REQUIRE_THROWS_ON_FAILURE
 
-PF_TEST_CASE("gpu buffer requires valid construction and mapping", "[gpu]") {
+PF_TEST_CASE("buffers and reservations require valid construction and binding", "[gpu]") {
   if (!loader_available()) {
     SKIP("no vulkan loader present");
   }
@@ -540,32 +595,56 @@ PF_TEST_CASE("gpu buffer requires valid construction and mapping", "[gpu]") {
     SKIP("no compute-capable vulkan device present");
   }
 
-  const GpuBuffer::Desc valid{
-      .size_bytes = 256,
-      .use = BufferUsageFlags(BufferUsageFlagBits::StorageBuffer),
-      .memory = MemoryPropertyFlags(MemoryPropertyFlagBits::DeviceLocal)};
+  const Buffer::Desc valid_buffer{
+      .size_bytes = 256, .use = BufferUsageFlags(BufferUsageFlagBits::StorageBuffer)};
 
   pf::gpu::LogicalDevice owner{std::move(result->device)};
-  REQUIRE_PF_REQUIRE_FAIL((GpuBuffer{result->device, valid}));
-
-  REQUIRE_PF_REQUIRE_FAIL((GpuBuffer{
-      owner,
-      GpuBuffer::Desc{.size_bytes = 0, .use = valid.use, .memory = valid.memory}}));
+  REQUIRE_PF_REQUIRE_FAIL((Buffer{result->device, valid_buffer}));
   REQUIRE_PF_REQUIRE_FAIL(
-      (GpuBuffer{owner,
-                 GpuBuffer::Desc{.size_bytes = 256,
-                                 .use = BufferUsageFlags(BufferUsageFlagBits::None),
-                                 .memory = valid.memory}}));
+      (Buffer{owner, Buffer::Desc{.size_bytes = 0, .use = valid_buffer.use}}));
+  REQUIRE_PF_REQUIRE_FAIL(
+      (Buffer{owner,
+              Buffer::Desc{.size_bytes = 256,
+                           .use = BufferUsageFlags(BufferUsageFlagBits::None)}}));
 
-  GpuBuffer device_local{owner, valid};
+  const Reservation::Desc valid_memory{
+      .size_bytes = 256,
+      .memory = MemoryPropertyFlags(MemoryPropertyFlagBits::DeviceLocal)};
+  REQUIRE_PF_REQUIRE_FAIL((Reservation{result->device, valid_memory}));
+  REQUIRE_PF_REQUIRE_FAIL((Reservation{
+      owner, Reservation::Desc{.size_bytes = 0, .memory = valid_memory.memory}}));
+
+  Buffer buffer{owner, valid_buffer};
+  const auto requirements = buffer.memory_requirements();
+  Reservation good{owner,
+                   Reservation::Desc{
+                       .size_bytes = requirements.size_bytes,
+                       .memory = MemoryPropertyFlags(MemoryPropertyFlagBits::DeviceLocal),
+                       .class_bits = requirements.class_bits}};
+  Reservation moved_from{std::move(good)};
+  REQUIRE_PF_REQUIRE_FAIL(buffer.bind(good));
+  REQUIRE_PF_REQUIRE_FAIL(good.class_index());
+
+  Buffer moved_buffer{std::move(buffer)};
+  REQUIRE_PF_REQUIRE_FAIL(buffer.bind(moved_from));
+
+  const Buffer::Desc big_buffer{
+      .size_bytes = 8192, .use = BufferUsageFlags(BufferUsageFlagBits::StorageBuffer)};
+  Buffer big{owner, big_buffer};
+  Reservation small{owner, valid_memory};
+  REQUIRE_PF_REQUIRE_FAIL(big.bind(small));
+
+  const Reservation::Desc device_local_desc{
+      .size_bytes = 256,
+      .memory = MemoryPropertyFlags(MemoryPropertyFlagBits::DeviceLocal)};
+  Reservation device_local{owner, device_local_desc};
   REQUIRE_PF_REQUIRE_FAIL(device_local.map());
 
-  const GpuBuffer::Desc host_visible_desc{
+  const Reservation::Desc host_visible_desc{
       .size_bytes = 256,
-      .use = BufferUsageFlags(BufferUsageFlagBits::TransferSrc),
       .memory = MemoryPropertyFlags(MemoryPropertyFlagBits::HostVisible) |
                 MemoryPropertyFlags(MemoryPropertyFlagBits::HostCoherent)};
-  GpuBuffer host_visible{owner, host_visible_desc};
+  Reservation host_visible{owner, host_visible_desc};
   REQUIRE_PF_REQUIRE_FAIL(host_visible.flush());
   (void) host_visible.map();
   REQUIRE_PF_REQUIRE_FAIL(host_visible.map());
@@ -577,7 +656,7 @@ PF_TEST_CASE("gpu buffer requires valid construction and mapping", "[gpu]") {
 
 #endif
 
-PF_TEST_CASE("gpu buffer move carries a live mapping", "[gpu]") {
+PF_TEST_CASE("reservation move carries a live mapping", "[gpu]") {
   if (!loader_available()) {
     SKIP("no vulkan loader present");
   }
@@ -591,21 +670,20 @@ PF_TEST_CASE("gpu buffer move carries a live mapping", "[gpu]") {
     SKIP("no compute-capable vulkan device present");
   }
 
-  const GpuBuffer::Desc desc{
+  const Reservation::Desc desc{
       .size_bytes = 256,
-      .use = BufferUsageFlags(BufferUsageFlagBits::TransferSrc),
       .memory = MemoryPropertyFlags(MemoryPropertyFlagBits::HostVisible) |
                 MemoryPropertyFlags(MemoryPropertyFlagBits::HostCoherent)};
-  GpuBuffer buffer{result->device, desc};
-  const std::span<std::byte> bytes = buffer.map();
+  Reservation reservation{result->device, desc};
+  const std::span<std::byte> bytes = reservation.map();
   for (std::size_t i = 0; i < bytes.size(); ++i) {
     bytes[i] = static_cast<std::byte>(255 - i);
   }
 
-  GpuBuffer moved{std::move(buffer)};
-  CHECK(buffer.is_null());
-  CHECK(buffer.size_bytes() == 0);
-  CHECK(buffer.memory_flags() == MemoryPropertyFlags(MemoryPropertyFlagBits::None));
+  Reservation moved{std::move(reservation)};
+  CHECK(reservation.is_null());
+  CHECK(reservation.allocation_size() == 0);
+  CHECK(reservation.memory_flags() == MemoryPropertyFlags(MemoryPropertyFlagBits::None));
   moved.unmap();
 
   const std::span<std::byte> reread = moved.map();
@@ -615,38 +693,7 @@ PF_TEST_CASE("gpu buffer move carries a live mapping", "[gpu]") {
   // Leaves the mapping live: destruction implicitly releases it.
 }
 
-PF_TEST_CASE("gpu buffer flush covers padded allocations", "[gpu]") {
-  if (!loader_available()) {
-    SKIP("no vulkan loader present");
-  }
-  pf::gpu::LoaderGuard guard;
-
-  auto instance = make_instance();
-  REQUIRE(instance.has_value());
-
-  const auto result = make_logical_device(*instance);
-  if (!result.has_value()) {
-    SKIP("no compute-capable vulkan device present");
-  }
-
-  // Deliberately not a power of two: the allocation the driver reports is
-  // expected to be padded past this size, so flush/invalidate ranges must
-  // cover the whole allocation, not the requested size.
-  const GpuBuffer::Desc desc{
-      .size_bytes = 100,
-      .use = BufferUsageFlags(BufferUsageFlagBits::TransferSrc) |
-             BufferUsageFlags(BufferUsageFlagBits::TransferDst),
-      .memory = MemoryPropertyFlags(MemoryPropertyFlagBits::HostVisible) |
-                MemoryPropertyFlags(MemoryPropertyFlagBits::HostCoherent)};
-  GpuBuffer buffer{result->device, desc};
-  const std::span<std::byte> bytes = buffer.map();
-  REQUIRE(bytes.size() == 100);
-  buffer.flush();
-  buffer.invalidate();
-  buffer.unmap();
-}
-
-PF_TEST_CASE("gpu buffer flush on non-coherent memory", "[gpu]") {
+PF_TEST_CASE("buffer flush on non-coherent memory", "[gpu]") {
   if (!loader_available()) {
     SKIP("no vulkan loader present");
   }
@@ -677,21 +724,29 @@ PF_TEST_CASE("gpu buffer flush on non-coherent memory", "[gpu]") {
     SKIP("no host-visible non-coherent memory class");
   }
 
-  const GpuBuffer::Desc desc{
-      .size_bytes = 100,
-      .use = BufferUsageFlags(BufferUsageFlagBits::TransferSrc) |
-             BufferUsageFlags(BufferUsageFlagBits::TransferDst),
-      .memory = MemoryPropertyFlags(MemoryPropertyFlagBits::HostVisible)};
-  GpuBuffer buffer{result->device, desc};
-  const std::span<std::byte> bytes = buffer.map();
-  REQUIRE(bytes.size() == 100);
-  for (std::size_t i = 0; i < bytes.size(); ++i) {
+  const Buffer::Desc buffer_desc{.size_bytes = 100,
+                                 .use =
+                                     BufferUsageFlags(BufferUsageFlagBits::TransferSrc) |
+                                     BufferUsageFlags(BufferUsageFlagBits::TransferDst)};
+  Buffer buffer{result->device, buffer_desc};
+
+  const auto requirements = buffer.memory_requirements();
+  const Reservation::Desc memory_desc{
+      .size_bytes = requirements.size_bytes,
+      .memory = MemoryPropertyFlags(MemoryPropertyFlagBits::HostVisible),
+      .class_bits = requirements.class_bits};
+  Reservation memory{result->device, memory_desc};
+  buffer.bind(memory);
+
+  const std::span<std::byte> bytes = memory.map();
+  REQUIRE(bytes.size() >= 100);
+  for (std::size_t i = 0; i < buffer.size_bytes(); ++i) {
     bytes[i] = static_cast<std::byte>(i);
   }
-  buffer.flush();
-  buffer.invalidate();
-  for (std::size_t i = 0; i < bytes.size(); ++i) {
+  memory.flush();
+  memory.invalidate();
+  for (std::size_t i = 0; i < buffer.size_bytes(); ++i) {
     CHECK(bytes[i] == static_cast<std::byte>(i));
   }
-  buffer.unmap();
+  memory.unmap();
 }
