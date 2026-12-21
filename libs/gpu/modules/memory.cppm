@@ -17,6 +17,7 @@ export module PixelForge.gpu:memory;
 import PixelForge.core;
 import :device;
 import :instance;
+import :sync;
 import :types;
 
 export namespace pf::gpu {
@@ -892,18 +893,24 @@ private:
  *
  * Writes @p bytes into the staging buffer's mapping, then submits one
  * one-shot command buffer from @p pool that copies the staging buffer into
- * @p destination, waiting for the queue to finish before returning. The
- * caller owns @p staging and its backing memory and may reuse them across
- * calls.
+ * @p destination, signaling @p signal at @p signal_value when the copy
+ * completes and waiting for that value before returning. Only this
+ * submission is waited on, not everything else the queue is running, and
+ * the caller may reuse or unmap @p staging as soon as the call returns.
+ * The caller owns @p staging and its backing memory and may reuse them
+ * across calls.
  *
  *@pre @p device is not null, @p pool is not null and was created from @p
- * device, @p staging is not null, is host mapped, was created with
- * TransferSrc usage, and is at least as large as @p bytes,
+ * device, @p signal is not null, @p signal_value is greater than every
+ * value ever signaled on @p signal, @p staging is not null, is host mapped,
+ * was created with TransferSrc usage, and is at least as large as @p bytes,
  * @p destination is not null, has bound memory covering its size, and was
  * created with TransferDst usage, and @p bytes is non-empty and no larger
  * than the destination buffer
  *@param device logical device to transfer through
  *@param pool command pool to record the staging copy with
+ *@param signal timeline semaphore the copy signals on completion
+ *@param signal_value value @p signal reaches when the copy completes
  *@param staging caller-owned, host-mapped staging buffer to write @p bytes
  * into
  *@param destination device buffer to write into
@@ -912,6 +919,8 @@ private:
 void
 upload(const LogicalDevice& device,
        const CommandPool& pool,
+       const TimelineSemaphore& signal,
+       std::uint64_t signal_value,
        Buffer& staging,
        const Buffer& destination,
        pf::BufferView bytes);
@@ -920,18 +929,24 @@ upload(const LogicalDevice& device,
  *@brief Copy bytes out of a device buffer through @p staging
  *
  * Submits one one-shot command buffer from @p pool that copies @p source
- * into the staging buffer, waits for the queue to finish, and copies @p
- * out.size() of the staging mapping into @p out. The caller owns @p staging
+ * into the staging buffer, signaling @p signal at @p signal_value when the
+ * copy completes and waiting for that value before copying @p out.size()
+ * of the staging mapping into @p out. Only this submission is waited on,
+ * not everything else the queue is running, and the caller may reuse or
+ * unmap @p staging as soon as the call returns. The caller owns @p staging
  * and its backing memory and may reuse them across calls.
  *
  *@pre @p device is not null, @p pool is not null and was created from @p
- * device, @p staging is not null, is host mapped, was created with
- * TransferDst usage, and is at least as large as @p out,
+ * device, @p signal is not null, @p signal_value is greater than every
+ * value ever signaled on @p signal, @p staging is not null, is host mapped,
+ * was created with TransferDst usage, and is at least as large as @p out,
  * @p source is not null, has bound memory covering its size, and was
  * created with TransferSrc usage, and @p out is non-empty and no larger
  * than the source buffer
  *@param device logical device to transfer through
  *@param pool command pool to record the staging copy with
+ *@param signal timeline semaphore the copy signals on completion
+ *@param signal_value value @p signal reaches when the copy completes
  *@param staging caller-owned, host-mapped staging buffer to read @p out
  * from
  *@param source device buffer to read from
@@ -940,6 +955,8 @@ upload(const LogicalDevice& device,
 void
 download(const LogicalDevice& device,
          const CommandPool& pool,
+         const TimelineSemaphore& signal,
+         std::uint64_t signal_value,
          Buffer& staging,
          const Buffer& source,
          pf::Buffer out);
@@ -983,6 +1000,8 @@ namespace {
 void
 copy_buffer_sync(const LogicalDevice& device,
                  const CommandPool& pool,
+                 const TimelineSemaphore& signal,
+                 std::uint64_t signal_value,
                  VkBuffer source,
                  VkBuffer destination,
                  std::uint64_t size_bytes) {
@@ -1005,12 +1024,23 @@ copy_buffer_sync(const LogicalDevice& device,
   throw_on_failure(vkEndCommandBuffer(command));
 
   const Queue queue = device.queue(pool.queue_family());
+  VkSemaphore semaphore = signal.native_handle();
+
+  VkTimelineSemaphoreSubmitInfo timeline_info{};
+  timeline_info.sType = VK_STRUCTURE_TYPE_TIMELINE_SEMAPHORE_SUBMIT_INFO;
+  timeline_info.signalSemaphoreValueCount = 1;
+  timeline_info.pSignalSemaphoreValues = &signal_value;
+
   VkSubmitInfo submit_info{};
   submit_info.sType = VK_STRUCTURE_TYPE_SUBMIT_INFO;
+  submit_info.pNext = &timeline_info;
   submit_info.commandBufferCount = 1;
   submit_info.pCommandBuffers = &command;
+  submit_info.signalSemaphoreCount = 1;
+  submit_info.pSignalSemaphores = &semaphore;
   throw_on_failure(vkQueueSubmit(queue.native_handle(), 1, &submit_info, VK_NULL_HANDLE));
-  throw_on_failure(vkQueueWaitIdle(queue.native_handle()));
+
+  signal.wait(signal_value);
 
   vkFreeCommandBuffers(device.native_handle(), pool.native_handle(), 1, &command);
 }
@@ -1020,11 +1050,14 @@ copy_buffer_sync(const LogicalDevice& device,
 void
 upload(const LogicalDevice& device,
        const CommandPool& pool,
+       const TimelineSemaphore& signal,
+       std::uint64_t signal_value,
        Buffer& staging,
        const Buffer& destination,
        pf::BufferView bytes) {
   PF_REQUIRE(!device.is_null(), "logical device handle is null");
   PF_REQUIRE(!pool.is_null(), "command pool handle is null");
+  PF_REQUIRE(!signal.is_null(), "timeline semaphore handle is null");
   PF_REQUIRE(!destination.is_null(), "destination buffer handle is null");
   PF_REQUIRE(destination.is_bound(), "destination buffer is not bound to memory");
   PF_REQUIRE(bytes.size != 0, "upload payload is empty");
@@ -1045,18 +1078,26 @@ upload(const LogicalDevice& device,
   std::memcpy(staging.host_mapping().data, bytes.data, bytes.size);
   staging.flush();
 
-  copy_buffer_sync(
-      device, pool, staging.native_buffer(), destination.native_buffer(), bytes.size);
+  copy_buffer_sync(device,
+                   pool,
+                   signal,
+                   signal_value,
+                   staging.native_buffer(),
+                   destination.native_buffer(),
+                   bytes.size);
 }
 
 void
 download(const LogicalDevice& device,
          const CommandPool& pool,
+         const TimelineSemaphore& signal,
+         std::uint64_t signal_value,
          Buffer& staging,
          const Buffer& source,
          pf::Buffer out) {
   PF_REQUIRE(!device.is_null(), "logical device handle is null");
   PF_REQUIRE(!pool.is_null(), "command pool handle is null");
+  PF_REQUIRE(!signal.is_null(), "timeline semaphore handle is null");
   PF_REQUIRE(!source.is_null(), "source buffer handle is null");
   PF_REQUIRE(source.is_bound(), "source buffer is not bound to memory");
   PF_REQUIRE(out.size != 0, "download storage is empty");
@@ -1073,8 +1114,13 @@ download(const LogicalDevice& device,
   PF_REQUIRE(static_cast<std::uint64_t>(out.size) <= staging.size_bytes(),
              "download storage is larger than the staging buffer");
 
-  copy_buffer_sync(
-      device, pool, source.native_buffer(), staging.native_buffer(), out.size);
+  copy_buffer_sync(device,
+                   pool,
+                   signal,
+                   signal_value,
+                   source.native_buffer(),
+                   staging.native_buffer(),
+                   out.size);
 
   staging.invalidate();
   std::memcpy(out.data, staging.host_mapping().data, out.size);
