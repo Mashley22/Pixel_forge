@@ -111,8 +111,10 @@ reviewable. Phases 1–3 are additive; Phase 4 removes the old implementation.
 - [ ] **1.2** Add `libs/audio/modules/device.cppm`: `DeviceConfig` (format,
       channels, sample rate, period, user data, callbacks) and RAII `Device`
       over `ma_device_init` / `ma_device_start` / `ma_device_stop` /
-      `ma_device_uninit`. Provide a static callback trampoline that forwards
-      to a caller-supplied function pointer plus user data.
+      `ma_device_uninit`. The caller's callback and user data are passed
+      straight to miniaudio; a null callback is replaced by a private no-op
+      so starting a device is always safe. Phase 4 passes an `Engine` static
+      handler plus `this` through the same config.
       *Verify:* `is_started`, `sample_rate`, `channels` accessors tested with
       the null device; start/stop/uninit in that order.
 - [ ] **1.3** Cover master volume via `ma_device_set_master_volume` /
