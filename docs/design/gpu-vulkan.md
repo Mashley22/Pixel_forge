@@ -31,13 +31,10 @@ abstraction.
   `mmap`, so the GPU layer uses Alloc only where page-backed host staging
   is warranted; early phases bootstrap against `Core`, `Mem`, and `Log`
   alone.
-- **Kernel compiler: clang.** Kernels are written in **OpenCL C** (a
-  C-shaped subset) and compiled **offline by the project's own clang**
-  through its SPIR-V backend, using `vulkan` in the target triple to emit
-  Vulkan-flavoured SPIR-V. The *same source* also compiles as plain
-  C++ for the CPU implementation behind a small shim header — one kernel
-  source, two implementations, no new compiler dependency. See
-  "Kernel languages".
+- **Kernel source language: deferred.** Kernels reach the API as SPIR-V
+  bytes, and `.spv` artifacts are checked in, so no kernel compiler is a
+  build or CI dependency. The source-language and toolchain decision is
+  deliberately deferred. See "Kernel source language".
 - **Command buffers** come from an arena-reset pool reset per frame.
 
 ## Dependencies
@@ -48,11 +45,9 @@ abstraction.
 | `extern/SDL` (SDL3) | Zlib | Window, `VkSurface` creation, input, event loop. |
 | Vulkan headers | — | `find_package(Vulkan)` for headers only; **never link `libvulkan`** — volk loads it at runtime. |
 
-The kernel toolchain is clang itself — already a project requirement — so
-no shading-language dependency is added at all. `tools/compile_kernels.sh`
-invokes clang with the SPIR-V `vulkan` triple (see "Kernel languages" for
-the exact invocation) and checks in the resulting `.spv` artifacts,
-keeping the runtime dependency surface at exactly volk + SDL3.
+No kernel compiler is part of the build at all: `.spv` artifacts are
+checked in (see "Kernel source language" for the deferred toolchain
+decision), keeping the dependency surface at exactly volk + SDL3.
 
 CMake wiring:
 
@@ -104,62 +99,14 @@ Conventions that carry over from the rest of the library:
   are emitted through the existing logging layer, reusing the Job-based
   collection the fast backend already provides.
 
-## Kernel languages
+## Kernel source language
 
-**Decision: kernels are written in OpenCL C and compiled to Vulkan SPIR-V
-by clang's SPIR-V backend**, which has been an official (non-experimental)
-LLVM target since 2025 and supports `vulkan` as the OS component of the
-target triple. This was chosen over the alternatives because:
-
-- clang is already the project's required compiler — **zero new toolchain
-  dependencies**;
-- the same `.cl` source compiles as plain C++ (with a small shim header)
-  for the CPU-side `Cpu_fn`, so both `Kernel` implementations come from
-  one file;
-- no new kernel language for engine developers to learn — OpenCL C is a
-  small, well-documented extension of C99 that matches the
-  "compute-kernel subset" restriction anyway (no recursion, no dynamic
-  allocation, restricted pointers).
-
-Exact invocation (per the LLVM SPIR-V target guide):
-
-```sh
-# GPU side: OpenCL C -> Vulkan compute SPIR-V, checked in as an artifact
-clang --target=spirv64-unknown-vulkan1.3 -O kernels/blur.cl -o blur.spv
-
-# CPU side: the same source, compiled as the host implementation
-# (work-item builtins resolve through the shim header)
-clang++ -std=c++26 -I libs/gpu/include -c kernels/blur.cl -o blur_cpu.o
-```
-
-The triple's OS component fixes the SPIR-V dialect to the Vulkan runtime
-(`vulkan1.2` → SPIR-V 1.5, `vulkan1.3` → SPIR-V 1.6); subarchitecture
-suffixes (`spirv64v1.3`) pin versions explicitly when needed.
-
-`tools/compile_kernels.sh` wraps both invocations; `.spv` artifacts are
-checked in so builds never require a Vulkan-capable clang at configure
-time.
-
-Considered alternatives (kept for context, not adopted):
-
-| Path | Why not adopted |
-|---|---|
-| **clspv** (Google; OpenCL C → Vulkan SPIR-V, production-grade) | Same source language, but adds a second compiler toolchain; kept as the **fallback** if clang's `vulkan` path lacks a feature we need. |
-| **Slang** | Requires adopting a new kernel language; its CPU target is still preliminary. |
-| **SYCL / AdaptiveCpp** | Drags in a full alternative toolchain and runtime that competes with this engine's own graph/executor design. |
-| **GLSL + glslangValidator** | GLSL is a worse source language (no pointers) *and* a worse target; clang makes it unnecessary. |
-| **lavapipe** | Not a compiler — but retained in the testing plan: the same `.spv` binary runs on the CPU via software Vulkan for correctness parity. |
-
-Consequences for the `Kernel` record:
-
-- The record holds SPIR-V bytes; it does not care which front end produced
-  them — a hand-written GLSL kernel or a clspv artifact would load the
-  same way if ever needed.
-- The dual-implementation structure (`Cpu_fn` + SPIR-V) stays; both sides
-  are generated from one `.cl` file by the two clang invocations above.
-- If clang's `vulkan` triple proves insufficient for a needed kernel
-  feature, the fallback is clspv with no API changes — only the build script
-  differs.
+**Decision: deferred.** The `Kernel` record holds SPIR-V bytes and does not
+care which front end produced them, so the source-language and toolchain
+choice does not affect the API shape. Until it is made, `.spv` artifacts
+are checked in and no kernel compiler is a build or CI dependency. How
+the CPU implementation (`Cpu_fn`) and the SPIR-V module are kept
+equivalent is part of the deferred decision.
 
 ## Unified compute
 
@@ -228,10 +175,9 @@ struct Kernel {
 - The **CPU implementation** receives a chunk: a `Cpu_context` carrying
   typed spans over the (host-resident) buffer ranges plus the element
   subrange. It fits the `Job` payload model.
-- The **GPU implementation** is the SPIR-V produced by clang from the same
-  `.cl` source; element ranges arrive as push constants, buffer bindings
-  come from the node's buffer list. No dispatch code exists outside the
-  executor.
+- The **GPU implementation** is the SPIR-V module; element ranges arrive
+  as push constants, buffer bindings come from the node's buffer list.
+  No dispatch code exists outside the executor.
 - A kernel with `cpu == nullptr` and no SPIR-V is a precondition failure;
   a kernel with only one of the two restricts placement to that side.
 
@@ -312,7 +258,7 @@ Per `run()`:
 
 Single-threaded bring-up does not require the job executor: with workers =
 1, CPU nodes run inline at their dependency point. The full split path
-lands with the executor (phase 5 below).
+lands with the executor (phase 4 below).
 
 ## Phasing
 
@@ -322,21 +268,18 @@ by anything earlier.
 1. **Vendoring + bootstrap** — submodules, CMake wiring, volk init,
    instance creation, physical-device selection. First test: enumerate a
    device under `PIXELFORGE_GPU_TEST`.
-2. **Kernel toolchain** — `tools/compile_kernels.sh` with both clang
-   invocations; first `.cl` kernel producing a checked-in `.spv` plus its
-   C++-compiled CPU twin.
-3. **Headless compute** — device-local buffer, upload, compute dispatch on
-   the phase-2 SPIR-V module, readback, assert results in Catch2. No SDL
-   involved. This forces `loader`, `device`, `memory`, and
+2. **Headless compute** — device-local buffer, upload, compute dispatch
+   on a checked-in SPIR-V module, readback, assert results in Catch2. No
+   SDL involved. This forces `loader`, `device`, `memory`, and
    `compute/kernel` into existence.
-4. **Presentation** — SDL3 window, `VkSurface`, swapchain, basic frame
+3. **Presentation** — SDL3 window, `VkSurface`, swapchain, basic frame
    loop with correct acquire/present sync. `surface` module.
-5. **Job executor** (CPU side, independent of Vulkan) — the deferred job
+4. **Job executor** (CPU side, independent of Vulkan) — the deferred job
    scheduler. Required before any split; already a known TODO.
-6. **Signals + graph** — `Signal`, hazard tracking, single-placement
+5. **Signals + graph** — `Signal`, hazard tracking, single-placement
    nodes (`cpu` / `gpu`), residency transfers.
-7. **`auto_` placement + splits** — cost hints, split expansion, joins.
-8. **Calibration** — executor observes timing via GPU timestamps and job
+6. **`auto_` placement + splits** — cost hints, split expansion, joins.
+7. **Calibration** — executor observes timing via GPU timestamps and job
    completion, feeds placement decisions.
 
 ## Testing
@@ -356,9 +299,13 @@ by anything earlier.
 
 1. **Job executor home** — core (it is CPU infrastructure) with the GPU
    executor consuming it, matching the existing `Job` record location?
-   Under consideration; the single remaining open decision. Everything
-   else in this document is settled: dependencies (volk + SDL3), layer
-   placement (`pf::gpu` above Alloc), kernel compiler (clang SPIR-V,
-   `vulkan` triple), command buffers (arena-reset per frame), and staging
-   memory (`pf::mem` arenas for small copies, `pf::alloc::Reservation`
-   for page-backed staging where large uploads warrant it).
+   Under consideration.
+2. **Kernel source language and toolchain** — deferred by choice; the
+   API is toolchain-agnostic (SPIR-V bytes, checked-in artifacts), so the
+   decision only has to land before real kernels are written.
+
+Everything else in this document is settled: dependencies (volk + SDL3),
+layer placement (`pf::gpu` above Alloc), command buffers (arena-reset per
+frame), and staging memory (`pf::mem` arenas for small copies,
+`pf::alloc::Reservation` for page-backed staging where large uploads
+warrant it).
