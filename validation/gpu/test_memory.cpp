@@ -917,6 +917,25 @@ PF_TEST_CASE("upload and download require valid arguments", "[gpu]") {
       Buffer::Desc{.size_bytes = 256,
                    .use = BufferUsageFlags(BufferUsageFlagBits::TransferSrc)}};
   REQUIRE_PF_REQUIRE_FAIL(upload(owner, pool, unbound_staging, buffer, payload));
+  Buffer unbound_download_staging{
+      owner,
+      Buffer::Desc{.size_bytes = 256,
+                   .use = BufferUsageFlags(BufferUsageFlagBits::TransferDst)}};
+  REQUIRE_PF_REQUIRE_FAIL(
+      download(owner, pool, unbound_download_staging, buffer, storage));
+
+  Buffer unbound_destination{
+      owner,
+      Buffer::Desc{.size_bytes = 256,
+                   .use = BufferUsageFlags(BufferUsageFlagBits::TransferDst)}};
+  REQUIRE_PF_REQUIRE_FAIL(
+      upload(owner, pool, upload_staging, unbound_destination, payload));
+  Buffer unbound_source{
+      owner,
+      Buffer::Desc{.size_bytes = 256,
+                   .use = BufferUsageFlags(BufferUsageFlagBits::TransferSrc)}};
+  REQUIRE_PF_REQUIRE_FAIL(
+      download(owner, pool, download_staging, unbound_source, storage));
 
   CommandPool moved_pool{std::move(pool)};
   REQUIRE_PF_REQUIRE_FAIL(upload(owner, pool, upload_staging, buffer, payload));

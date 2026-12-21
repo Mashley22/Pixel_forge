@@ -974,6 +974,7 @@ upload(const LogicalDevice& device,
   PF_REQUIRE(!device.is_null(), "logical device handle is null");
   PF_REQUIRE(!pool.is_null(), "command pool handle is null");
   PF_REQUIRE(!destination.is_null(), "destination buffer handle is null");
+  PF_REQUIRE(destination.is_bound(), "destination buffer is not bound to memory");
   PF_REQUIRE(!bytes.empty(), "upload payload is empty");
   PF_REQUIRE(static_cast<std::uint64_t>(bytes.size()) <= destination.size_bytes(),
              "upload payload is larger than the destination buffer");
@@ -1007,6 +1008,7 @@ download(const LogicalDevice& device,
   PF_REQUIRE(!device.is_null(), "logical device handle is null");
   PF_REQUIRE(!pool.is_null(), "command pool handle is null");
   PF_REQUIRE(!source.is_null(), "source buffer handle is null");
+  PF_REQUIRE(source.is_bound(), "source buffer is not bound to memory");
   PF_REQUIRE(!out.empty(), "download storage is empty");
   PF_REQUIRE(static_cast<std::uint64_t>(out.size()) <= source.size_bytes(),
              "download storage is larger than the source buffer");
