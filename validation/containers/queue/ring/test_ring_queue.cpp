@@ -144,14 +144,14 @@ PF_TEST_CASE("lifetimes", "[containers][RingQueue]") {
 
       {
         pf_vh::LifeTimeTracker::OpInfo opInfo = {
-            .id = 0, .type = pf_vh::LifeTimeTracker::OpType::DEFAULT_CONSTRUCT};
+            .id = 0, .type = pf_vh::LifeTimeTracker::OpType::DefaultConstruct};
         REQUIRE(pf_vh::LifeTimeTracker::opLogs().at(M_p_buf)[0] == opInfo);
       }
 
       REQUIRE(queue.try_pop().has_value());
       {
         pf_vh::LifeTimeTracker::OpInfo opInfo = {
-            .id = 0, .type = pf_vh::LifeTimeTracker::OpType::DESTRUCT};
+            .id = 0, .type = pf_vh::LifeTimeTracker::OpType::Destruct};
         REQUIRE(pf_vh::LifeTimeTracker::opLogs().at(M_p_buf)[1] == opInfo);
       }
     }
@@ -175,7 +175,7 @@ PF_TEST_CASE("lifetimes", "[containers][RingQueue]") {
           REQUIRE(queue.try_emplace().has_value());
           REQUIRE(pf_vh::LifeTimeTracker::opLogs().at(&M_p_buf[i]).size() == 2 * j + 1);
           REQUIRE(pf_vh::LifeTimeTracker::opLogs().at(&M_p_buf[i]).back().type ==
-                  pf_vh::LifeTimeTracker::OpType::DEFAULT_CONSTRUCT);
+                  pf_vh::LifeTimeTracker::OpType::DefaultConstruct);
           REQUIRE(queue.size() == i + 1);
         }
 
@@ -186,7 +186,7 @@ PF_TEST_CASE("lifetimes", "[containers][RingQueue]") {
           REQUIRE(queue.try_pop().has_value());
           REQUIRE(pf_vh::LifeTimeTracker::opLogs().at(&M_p_buf[i]).size() == 2 * j + 2);
           REQUIRE(pf_vh::LifeTimeTracker::opLogs().at(&M_p_buf[i]).back().type ==
-                  pf_vh::LifeTimeTracker::OpType::DESTRUCT);
+                  pf_vh::LifeTimeTracker::OpType::Destruct);
         }
 
         REQUIRE(queue.empty());
@@ -207,12 +207,12 @@ PF_TEST_CASE("lifetimes", "[containers][RingQueue]") {
           REQUIRE(queue.try_emplace().has_value());
           REQUIRE(pf_vh::LifeTimeTracker::opLogs().at(&M_p_buf[i]).size() == 2 * j + 1);
           REQUIRE(pf_vh::LifeTimeTracker::opLogs().at(&M_p_buf[i]).back().type ==
-                  pf_vh::LifeTimeTracker::OpType::DEFAULT_CONSTRUCT);
+                  pf_vh::LifeTimeTracker::OpType::DefaultConstruct);
 
           REQUIRE(queue.try_pop().has_value());
           REQUIRE(pf_vh::LifeTimeTracker::opLogs().at(&M_p_buf[i]).size() == 2 * j + 2);
           REQUIRE(pf_vh::LifeTimeTracker::opLogs().at(&M_p_buf[i]).back().type ==
-                  pf_vh::LifeTimeTracker::OpType::DESTRUCT);
+                  pf_vh::LifeTimeTracker::OpType::Destruct);
         }
 
         REQUIRE(queue.empty());
@@ -258,18 +258,18 @@ PF_TEST_CASE("force ops destroy replaced elements", "[containers][RingQueue]") {
     REQUIRE(queue.size() == BUF_SIZE);
     REQUIRE(pf_vh::LifeTimeTracker::opLogs().at(&M_p_buf[0]).size() == 3);
     REQUIRE(pf_vh::LifeTimeTracker::opLogs().at(&M_p_buf[0])[1].type ==
-            pf_vh::LifeTimeTracker::OpType::DESTRUCT);
+            pf_vh::LifeTimeTracker::OpType::Destruct);
     REQUIRE(pf_vh::LifeTimeTracker::opLogs().at(&M_p_buf[0]).back().type ==
-            pf_vh::LifeTimeTracker::OpType::CONSTRUCT);
+            pf_vh::LifeTimeTracker::OpType::Construct);
 
     pf_vh::LifeTimeTracker val{1};
     queue.force_push(std::move(val));
     REQUIRE(queue.size() == BUF_SIZE);
     REQUIRE(pf_vh::LifeTimeTracker::opLogs().at(&M_p_buf[1]).size() == 3);
     REQUIRE(pf_vh::LifeTimeTracker::opLogs().at(&M_p_buf[1])[1].type ==
-            pf_vh::LifeTimeTracker::OpType::DESTRUCT);
+            pf_vh::LifeTimeTracker::OpType::Destruct);
     REQUIRE(pf_vh::LifeTimeTracker::opLogs().at(&M_p_buf[1]).back().type ==
-            pf_vh::LifeTimeTracker::OpType::MOVE_CONSTRUCT);
+            pf_vh::LifeTimeTracker::OpType::MoveConstruct);
 
     for (std::size_t i = 2; i < BUF_SIZE; i++) {
       REQUIRE(pf_vh::LifeTimeTracker::opLogs().at(&M_p_buf[i]).size() == 1);
@@ -371,10 +371,10 @@ PF_TEST_CASE("move assignment", "[containers][RingQueue]") {
 
     REQUIRE(pf_vh::LifeTimeTracker::opLogs().at(&M_p_buf[0]).size() == 2);
     REQUIRE(pf_vh::LifeTimeTracker::opLogs().at(&M_p_buf[0]).back().type ==
-            pf_vh::LifeTimeTracker::OpType::DESTRUCT);
+            pf_vh::LifeTimeTracker::OpType::Destruct);
     REQUIRE(pf_vh::LifeTimeTracker::opLogs().at(&M_p_buf[1]).size() == 2);
     REQUIRE(pf_vh::LifeTimeTracker::opLogs().at(&M_p_buf[1]).back().type ==
-            pf_vh::LifeTimeTracker::OpType::DESTRUCT);
+            pf_vh::LifeTimeTracker::OpType::Destruct);
     REQUIRE(pf_vh::LifeTimeTracker::opLogs().at(&M_p_buf2[0]).size() == 1);
   }
 }
@@ -479,7 +479,7 @@ PF_TEST_CASE("copy assignment", "[containers][RingQueue]") {
 
       REQUIRE(pf_vh::LifeTimeTracker::opLogs().at(&M_p_buf2[0]).size() == 2);
       REQUIRE(pf_vh::LifeTimeTracker::opLogs().at(&M_p_buf2[0]).back().type ==
-              pf_vh::LifeTimeTracker::OpType::DESTRUCT);
+              pf_vh::LifeTimeTracker::OpType::Destruct);
     }
 
     for (std::size_t i = 0; i < BUF_SIZE; i++) {

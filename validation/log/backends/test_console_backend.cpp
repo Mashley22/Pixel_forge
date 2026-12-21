@@ -37,7 +37,7 @@ PF_TEST_CASE("ConsoleBackend satisfies Backend_c", "[log][console]") {
 PF_TEST_CASE("ConsoleBackend format_line", "[log][console]") {
 
   SECTION("renders timestamp, level, id and message") {
-    const Record rec = makeRecord(Level::ERROR, "boom");
+    const Record rec = makeRecord(Level::Error, "boom");
     std::array<char, ConsoleBackend::line_buf_size> buf{};
     const std::size_t n = ConsoleBackend::format_line(rec, buf);
 
@@ -61,22 +61,22 @@ PF_TEST_CASE("ConsoleBackend format_line", "[log][console]") {
     std::array<char, ConsoleBackend::line_buf_size> buf{};
 
     const std::size_t dbgLen =
-        ConsoleBackend::format_line(makeRecord(Level::DEBUG, "x"), buf);
+        ConsoleBackend::format_line(makeRecord(Level::Debug, "x"), buf);
     REQUIRE(std::string_view(buf.data(), dbgLen).find("[DBG]") != std::string_view::npos);
 
     const std::size_t warnLen =
-        ConsoleBackend::format_line(makeRecord(Level::WARNING, "x"), buf);
+        ConsoleBackend::format_line(makeRecord(Level::Warning, "x"), buf);
     REQUIRE(std::string_view(buf.data(), warnLen).find("[WRN]") !=
             std::string_view::npos);
 
     const std::size_t infLen =
-        ConsoleBackend::format_line(makeRecord(Level::INFO, "x"), buf);
+        ConsoleBackend::format_line(makeRecord(Level::Info, "x"), buf);
     REQUIRE(std::string_view(buf.data(), infLen).find("[INF]") != std::string_view::npos);
   }
 
   SECTION("long messages report the truncated size") {
     const std::string longMsg(LONG_MSG_LEN, 'x');
-    const Record rec = makeRecord(Level::INFO, longMsg);
+    const Record rec = makeRecord(Level::Info, longMsg);
 
     std::array<char, 64> smallBuf{};
     const std::size_t n = ConsoleBackend::format_line(rec, smallBuf);
@@ -103,7 +103,7 @@ PF_TEST_CASE("ConsoleBackend log is line-atomic under concurrency", "[log][conso
       threads.emplace_back([t] {
         for (int i = 0; i < PER_THREAD; i++) {
           ConsoleBackend logger;
-          logger.log(makeRecord(Level::DEBUG, THREAD_MSGS[t]));
+          logger.log(makeRecord(Level::Debug, THREAD_MSGS[t]));
         }
       });
     }

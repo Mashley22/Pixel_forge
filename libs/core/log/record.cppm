@@ -13,11 +13,11 @@ export module PixelForge.core:log.record;
 export namespace pf::log {
 
 #define PF_DEFAULT_LOG_LEVEL_LIST          \
-  PF_LOG_LEVEL_X_MACRO(TRACE, 0, "TRC")    \
-  PF_LOG_LEVEL_X_MACRO(DEBUG, 10, "DBG")   \
-  PF_LOG_LEVEL_X_MACRO(INFO, 20, "INF")    \
-  PF_LOG_LEVEL_X_MACRO(WARNING, 30, "WRN") \
-  PF_LOG_LEVEL_X_MACRO(ERROR, 40, "ERR")
+  PF_LOG_LEVEL_X_MACRO(Trace, 0, "TRC")    \
+  PF_LOG_LEVEL_X_MACRO(Debug, 10, "DBG")   \
+  PF_LOG_LEVEL_X_MACRO(Info, 20, "INF")    \
+  PF_LOG_LEVEL_X_MACRO(Warning, 30, "WRN") \
+  PF_LOG_LEVEL_X_MACRO(Error, 40, "ERR")
 
 using level_t = std::uint8_t;
 
@@ -94,7 +94,7 @@ min_level_of(Backend& backend) PF_NOEXCEPT {
   } else if constexpr (requires { static_cast<Level>(Backend::min_level()); }) {
     return static_cast<Level>(Backend::min_level());
   } else {
-    return Level::TRACE;
+    return Level::Trace;
   }
 }
 

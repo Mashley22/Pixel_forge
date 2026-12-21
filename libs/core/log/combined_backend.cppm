@@ -44,11 +44,11 @@ struct CombinedBackend {
    * @brief Minimum level any stored backend accepts
    *
    * Folds the per-backend thresholds; a backend without a threshold makes
-   * the combined minimum @ref Level::TRACE.
+   * the combined minimum @ref Level::Trace.
    */
   [[nodiscard]] Level
   min_level() {
-    Level result = Level::TRACE;
+    Level result = Level::Trace;
     bool initialized = false;
     const auto fold = [&result, &initialized](auto& backend) {
       const Level backend_level = detail::min_level_of(backend);

@@ -46,23 +46,23 @@ static_assert(sizeof(time_point_t) == sizeof(std::uint64_t));
 PF_TEST_EXPORT
 struct Header {
   enum class Status : std::uint8_t {
-    LAST_IN_BLOCK = std::uint8_t{0b001},
-    FIRST_FRAGMENT = std::uint8_t{0b010},
-    LAST_FRAGMENT = std::uint8_t{0b100},
+    LastInBlock = std::uint8_t{0b001},
+    FirstFragment = std::uint8_t{0b010},
+    LastFragment = std::uint8_t{0b100},
   };
   static constexpr Status single = static_cast<Status>(0b111);
 
   [[nodiscard]] constexpr bool
   is_last() const {
     return (static_cast<std::uint8_t>(status) &
-            static_cast<std::uint8_t>(Status::LAST_IN_BLOCK)) != 0;
+            static_cast<std::uint8_t>(Status::LastInBlock)) != 0;
   }
 
   time_point_t time{};
   std::uint64_t seq{};
   std::uint32_t id{};
   std::uint16_t size{0};
-  Level level{Level::DEBUG};
+  Level level{Level::Debug};
   Status status{single};
 };
 
@@ -214,7 +214,7 @@ public:
       m_impl.impl.tail->status = static_cast<Header::Status>(
           static_cast<unsigned>(
               pf::Flag<Header::Status>(m_impl.impl.tail->status).val()) &
-          ~static_cast<unsigned>(Header::Status::LAST_IN_BLOCK));
+          ~static_cast<unsigned>(Header::Status::LastInBlock));
     }
 
     m_impl.impl.tail = new_payload;

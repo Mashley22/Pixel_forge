@@ -37,13 +37,13 @@ namespace meta {
  *
  *@return the parsed value
  */
+// NOLINTBEGIN(bugprone-exception-escape) - consteval failures are compile errors
 export template <std::integral T,
                  std::size_t BaseT = DEFAULT_BASE,
                  const std::string_view& TDigitSet = digit_set_upper>
 [[nodiscard]]
 consteval T
-str_to_int(std::string_view sv)
-    PF_NOEXCEPT { // NOLINT, you gotta be a dumbass for this to throw
+str_to_int(std::string_view sv) PF_NOEXCEPT {
 
   T ret_val = 0;
   std::size_t multiplier = 1;
@@ -75,6 +75,7 @@ str_to_int(std::string_view sv)
     }
   }
 }
+// NOLINTEND(bugprone-exception-escape)
 
 }
 

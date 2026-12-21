@@ -4,7 +4,7 @@ module;
 #include <string_view>
 
 #ifdef PIXELFORGE_TEST
-#include <print>
+#include <cstdio>
 #endif
 
 #include <PixelForge/core/macros.hpp>
@@ -15,9 +15,10 @@ import :require;
 import :utils.strcpy;
 
 #ifdef PIXELFORGE_TEST
-#define DEBUG_PRINT(err_msg)     \
-  do {                           \
-    std::println("{}", err_msg); \
+#define DEBUG_PRINT(err_msg)            \
+  do {                                  \
+    (void) std::fputs(err_msg, stdout); \
+    (void) std::fputc('\n', stdout);    \
   } while (0)
 #else
 #define DEBUG_PRINT(err_str)
@@ -58,6 +59,13 @@ public:
   Exception() PF_NOEXCEPT = delete;
 
   virtual constexpr ~Exception() PF_NOEXCEPT = default;
+
+  constexpr Exception(const Exception&) = default;
+  constexpr Exception&
+  operator=(const Exception&) = default;
+  constexpr Exception(Exception&&) = default;
+  constexpr Exception&
+  operator=(Exception&&) = default;
 
   /**
    *@brief Stores @p str truncated to the buffer size as the message

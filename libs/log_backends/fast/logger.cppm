@@ -171,7 +171,7 @@ public:
    */
   // public configuration member, mirrors ConsoleBackend::min_level
   // NOLINTNEXTLINE(cppcoreguidelines-non-private-member-variables-in-classes)
-  Level min_level{Level::TRACE};
+  Level min_level{Level::Trace};
 
   // no flush: the current block's records are dropped, the queue is drained
   // by the queue destructor
@@ -228,12 +228,12 @@ public:
       fragment.msg = std::string_view{pos, chunk};
 
       unsigned bits = static_cast<unsigned>(
-          pf::Flag<Header::Status>(Header::Status::LAST_IN_BLOCK).val());
+          pf::Flag<Header::Status>(Header::Status::LastInBlock).val());
       if (first_fragment) {
-        bits |= pf::Flag<Header::Status>(Header::Status::FIRST_FRAGMENT).val();
+        bits |= pf::Flag<Header::Status>(Header::Status::FirstFragment).val();
       }
       if (left == chunk) {
-        bits |= pf::Flag<Header::Status>(Header::Status::LAST_FRAGMENT).val();
+        bits |= pf::Flag<Header::Status>(Header::Status::LastFragment).val();
       }
 
       const size_type written =

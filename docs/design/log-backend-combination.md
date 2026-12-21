@@ -15,7 +15,7 @@ there is no single place to centralise level filtering.
 `ConsoleBackend` gains an instance member:
 
 ```cpp
-Level min_level{Level::TRACE};
+Level min_level{Level::Trace};
 ```
 
 `log()` returns immediately when `record.level < min_level`, before any
@@ -29,7 +29,7 @@ its backends by reference:
 
 ```cpp
 ConsoleBackend console_a;
-console_a.min_level = Level::ERROR;
+console_a.min_level = Level::Error;
 ConsoleBackend console_b;
 
 pf::log::CombinedBackend combined(console_a, console_b);
