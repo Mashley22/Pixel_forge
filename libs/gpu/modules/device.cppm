@@ -205,6 +205,8 @@ public:
   /**
    *@brief Queue at the given index of a family enabled at device creation
    *
+   * The returned queue remembers @p family.
+   *
    *@param family queue family index enabled at device creation
    *@param index queue index within that family
    *@pre this device is not null and the family/index were enabled at creation
@@ -215,7 +217,7 @@ public:
     VkQueue handle = VK_NULL_HANDLE;
     vkGetDeviceQueue(m_device, family, index, &handle);
     PF_REQUIRE(handle != VK_NULL_HANDLE, "queue handle is null");
-    return handle;
+    return Queue{handle, family};
   }
 
 private:
@@ -260,6 +262,16 @@ public:
     create_info.queueFamilyIndex = m_queue_family;
     throw_on_failure(vkCreateCommandPool(m_device, &create_info, nullptr, &m_pool));
   }
+
+  /**
+   *@brief Create a command pool for the family of @p queue on @p device
+   *
+   *@pre @p device is not null and @p queue is not null
+   *@param device logical device to create the pool on
+   *@param queue queue whose family the pool records command buffers for
+   */
+  explicit CommandPool(const LogicalDevice& device, Queue queue)
+    : CommandPool(device, queue_family_of_(queue)) {}
 
   /**
    *@brief Destroy the pool on destruction
@@ -351,6 +363,12 @@ public:
   }
 
 private:
+  [[nodiscard]] static std::uint32_t
+  queue_family_of_(Queue queue) PF_NOEXCEPT {
+    PF_REQUIRE(!queue.is_null(), "queue handle is null");
+    return queue.queue_family();
+  }
+
   VkDevice m_device{VK_NULL_HANDLE};
   std::uint32_t m_queue_family{0};
   VkCommandPool m_pool{VK_NULL_HANDLE};

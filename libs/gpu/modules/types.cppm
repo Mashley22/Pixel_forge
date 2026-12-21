@@ -92,16 +92,28 @@ private:
 };
 
 /**
- *@brief Non-owning handle to a device queue
+ *@brief Non-owning handle to a device queue and the family it belongs to
  */
 class Queue {
 public:
   constexpr Queue() PF_NOEXCEPT = default;
-  explicit(false) constexpr Queue(VkQueue handle) PF_NOEXCEPT : m_handle(handle) {}
+  constexpr Queue(VkQueue handle, std::uint32_t queue_family) PF_NOEXCEPT
+    : m_handle(handle),
+      m_queue_family(queue_family) {}
 
   [[nodiscard]] constexpr VkQueue
   native_handle() const PF_NOEXCEPT {
     return m_handle;
+  }
+
+  /**
+   *@brief Queue family this queue belongs to
+   *
+   * A null (default-constructed) queue reports family zero.
+   */
+  [[nodiscard]] constexpr std::uint32_t
+  queue_family() const PF_NOEXCEPT {
+    return m_queue_family;
   }
 
   [[nodiscard]] constexpr bool
@@ -111,6 +123,7 @@ public:
 
 private:
   VkQueue m_handle{VK_NULL_HANDLE};
+  std::uint32_t m_queue_family{0};
 };
 
 } // namespace pf::gpu
