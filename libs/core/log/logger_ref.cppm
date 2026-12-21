@@ -27,10 +27,13 @@ export namespace pf::log {
  * allocating. The referenced logger must outlive the LoggerRef.
  *
  * A wrapped backend may expose `min_level` as an instance or static member
- * or as an instance or static member function. Records below that threshold
- * are skipped before reaching the backend, and the formatting helpers skip
- * formatting when the requested level is below it. Backends without a
- * threshold always pass level filtering (equivalent to `Level::Trace`).
+ * or as an instance or static member function. The threshold is captured when
+ * the LoggerRef is constructed; `min_level()` and `should_log()` keep that
+ * value even if the backend's threshold later changes. Construct a new
+ * LoggerRef to observe a new threshold. Backends without a threshold always
+ * pass level filtering (equivalent to `Level::Trace`). Records below the
+ * captured threshold are skipped before reaching the backend, and formatting
+ * helpers skip formatting for them too.
  * Formatting helpers use a fixed stack buffer and never allocate; messages
  * are truncated to @ref message_buf_size. Empty formatted messages are not
  * dispatched.
@@ -46,20 +49,15 @@ public:
   // NOLINTNEXTLINE(cppcoreguidelines-explicit-constructor,misc-explicit-constructor)
   LoggerRef(Backend& backend PF_LIFETIMEBOUND) PF_NOEXCEPT
     : m_object(&backend),
-      m_log([](void* object, const Record& record) {
-        if constexpr (detail::has_min_level_v<Backend>) {
-          if (record.level < detail::min_level_of(*static_cast<Backend*>(object))) {
-            return;
-          }
-        }
+      m_log([](void* object, const Record& record, Level min_level) {
+        if (record.level < min_level) return;
         static_cast<Backend*>(object)->log(record);
       }),
-      m_min_level(detail::has_min_level_v<Backend> ? &read_min_level_<Backend>
-                                                   : nullptr) {}
+      m_min_level(detail::min_level_of(backend)) {}
 
   [[nodiscard]] Level
   min_level() const PF_NOEXCEPT {
-    return m_min_level != nullptr ? m_min_level(m_object) : Level::Trace;
+    return m_min_level;
   }
 
   [[nodiscard]] bool
@@ -69,7 +67,7 @@ public:
 
   void
   log(const Record& record) const {
-    m_log(m_object, record);
+    m_log(m_object, record, m_min_level);
   }
 
   template <class... Args>
@@ -87,7 +85,8 @@ public:
           Record{.time = std::chrono::system_clock::now(),
                  .level = level,
                  .id = current_thread_id_(),
-                 .msg = std::string_view{buffer.data(), written}});
+                 .msg = std::string_view{buffer.data(), written}},
+          m_min_level);
   }
 
   template <class... Args>
@@ -121,12 +120,6 @@ public:
   }
 
 private:
-  template <class Backend>
-  static Level
-  read_min_level_(void* object) PF_NOEXCEPT {
-    return detail::min_level_of(*static_cast<Backend*>(object));
-  }
-
   [[nodiscard]] static log_identifier
   current_thread_id_() PF_NOEXCEPT {
     static std::atomic<unsigned> next_id{1};
@@ -136,8 +129,8 @@ private:
   }
 
   void* m_object;
-  void (*m_log)(void*, const Record&);
-  Level (*m_min_level)(void*);
+  void (*m_log)(void*, const Record&, Level);
+  Level m_min_level;
 };
 
 static_assert(Backend_c<LoggerRef>, "LoggerRef must satisfy Backend_c");

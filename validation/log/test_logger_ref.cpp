@@ -145,9 +145,10 @@ PF_TEST_CASE("LoggerRef skips records below the referenced min_level",
   REQUIRE(backend.last.msg == "emitted 2");
 
   backend.min_level = pf::log::Level::Error;
-  REQUIRE(logger.min_level() == pf::log::Level::Error);
-  logger.warning("filtered again");
-  logger.log(pf::log::Record{
+  pf::log::LoggerRef updated = backend;
+  REQUIRE(updated.min_level() == pf::log::Level::Error);
+  updated.warning("filtered again");
+  updated.log(pf::log::Record{
       .time = std::chrono::system_clock::now(),
       .level = pf::log::Level::Warning,
       .id = 7,
@@ -170,8 +171,9 @@ PF_TEST_CASE("LoggerRef supports static and method min_level forms",
   REQUIRE(method_logger.min_level() == pf::log::Level::Error);
   method_logger.warning("skip");
   method_backend.threshold = pf::log::Level::Info;
-  REQUIRE(method_logger.min_level() == pf::log::Level::Info);
-  method_logger.info("keep");
+  pf::log::LoggerRef updated_method_logger = method_backend;
+  REQUIRE(updated_method_logger.min_level() == pf::log::Level::Info);
+  updated_method_logger.info("keep");
   REQUIRE(method_backend.calls == 1);
 
   NoThresholdBackend no_threshold;
@@ -211,7 +213,35 @@ PF_TEST_CASE("LoggerRef over CombinedBackend folds min_level", "[log][logger_ref
   a.min_level = pf::log::Level::Error;
   b.min_level = pf::log::Level::Warning;
   REQUIRE(combined.min_level() == pf::log::Level::Warning);
-  logger.warning("only b");
+  pf::log::LoggerRef updated = combined;
+  REQUIRE(updated.min_level() == pf::log::Level::Warning);
+  updated.warning("only b");
   REQUIRE(a.calls == 1);
   REQUIRE(b.calls == 1);
+}
+
+PF_TEST_CASE("LoggerRef captures min_level at construction", "[log][logger_ref]") {
+  CaptureBackend backend;
+  backend.min_level = pf::log::Level::Warning;
+  pf::log::LoggerRef original = backend;
+  REQUIRE(original.min_level() == pf::log::Level::Warning);
+
+  backend.min_level = pf::log::Level::Info;
+  REQUIRE(original.min_level() == pf::log::Level::Warning);
+  REQUIRE(!original.should_log(pf::log::Level::Info));
+
+  pf::log::LoggerRef updated = backend;
+  REQUIRE(updated.min_level() == pf::log::Level::Info);
+  REQUIRE(updated.should_log(pf::log::Level::Info));
+
+  const pf::log::Record info_record{
+      .time = std::chrono::system_clock::now(),
+      .level = pf::log::Level::Info,
+      .id = 7,
+      .msg = "direct",
+  };
+  original.log(info_record);
+  REQUIRE(backend.calls == 0);
+  updated.log(info_record);
+  REQUIRE(backend.calls == 1);
 }
