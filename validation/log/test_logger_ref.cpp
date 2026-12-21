@@ -233,4 +233,15 @@ PF_TEST_CASE("LoggerRef captures min_level at construction", "[log][logger_ref]"
   pf::log::LoggerRef updated = backend;
   REQUIRE(updated.min_level() == pf::log::Level::Info);
   REQUIRE(updated.should_log(pf::log::Level::Info));
+
+  const pf::log::Record info_record{
+      .time = std::chrono::system_clock::now(),
+      .level = pf::log::Level::Info,
+      .id = 7,
+      .msg = "direct",
+  };
+  original.log(info_record);
+  REQUIRE(backend.calls == 0);
+  updated.log(info_record);
+  REQUIRE(backend.calls == 1);
 }

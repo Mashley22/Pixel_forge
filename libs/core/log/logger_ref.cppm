@@ -32,8 +32,8 @@ export namespace pf::log {
  * value even if the backend's threshold later changes. Construct a new
  * LoggerRef to observe a new threshold. Backends without a threshold always
  * pass level filtering (equivalent to `Level::Trace`). Records below the
- * backend's threshold are skipped before reaching it, and formatting helpers
- * skip formatting when the requested level is below the captured threshold.
+ * captured threshold are skipped before reaching the backend, and formatting
+ * helpers skip formatting for them too.
  * Formatting helpers use a fixed stack buffer and never allocate; messages
  * are truncated to @ref message_buf_size. Empty formatted messages are not
  * dispatched.
@@ -49,12 +49,8 @@ public:
   // NOLINTNEXTLINE(cppcoreguidelines-explicit-constructor,misc-explicit-constructor)
   LoggerRef(Backend& backend) PF_NOEXCEPT
     : m_object(&backend),
-      m_log([](void* object, const Record& record) {
-        if constexpr (detail::has_min_level_v<Backend>) {
-          if (record.level < detail::min_level_of(*static_cast<Backend*>(object))) {
-            return;
-          }
-        }
+      m_log([](void* object, const Record& record, Level min_level) {
+        if (record.level < min_level) return;
         static_cast<Backend*>(object)->log(record);
       }),
       m_min_level(detail::min_level_of(backend)) {}
@@ -71,7 +67,7 @@ public:
 
   void
   log(const Record& record) const {
-    m_log(m_object, record);
+    m_log(m_object, record, m_min_level);
   }
 
   template <class... Args>
@@ -89,7 +85,8 @@ public:
           Record{.time = std::chrono::system_clock::now(),
                  .level = level,
                  .id = current_thread_id_(),
-                 .msg = std::string_view{buffer.data(), written}});
+                 .msg = std::string_view{buffer.data(), written}},
+          m_min_level);
   }
 
   template <class... Args>
@@ -132,7 +129,7 @@ private:
   }
 
   void* m_object;
-  void (*m_log)(void*, const Record&);
+  void (*m_log)(void*, const Record&, Level);
   Level m_min_level;
 };
 
