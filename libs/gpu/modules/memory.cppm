@@ -380,23 +380,25 @@ find_class(const DeviceMemoryProperties& properties,
            std::uint32_t allowed_classes = all_classes) PF_NOEXCEPT;
 
 /**
- *@brief Memory a resource needs: allocation size and permitted memory
- * classes, mirroring the usable parts of VkMemoryRequirements
+ *@brief Memory a resource needs: allocation size, permitted memory classes,
+ * and binding offset alignment, mirroring the usable parts of
+ * VkMemoryRequirements
  */
 struct MemoryRequirements {
   std::uint64_t size_bytes{0};
   std::uint32_t class_index_bits{0};
+  std::uint64_t alignment_bytes{1};
 };
 
 /**
  *@brief Owning handle to a Vulkan device memory allocation
  *
  * Reserves memory through the first memory class satisfying the requested
- * properties and class mask. The owner is singular and the handle may be
- * moved; destruction frees the memory and must not overlap device execution
- * that still uses it. The reservation must not outlive the logical device it
- * was created on. A mapping is implicitly released when the memory is freed
- * on destruction.
+ * properties and class mask, or through a class selected by the caller. The
+ * owner is singular and the handle may be moved; destruction frees the memory
+ * and must not overlap device execution that still uses it. The reservation
+ * must not outlive the logical device it was created on. Once bound to a
+ * Buffer, host access is provided by that Buffer's map().
  */
 class Reservation {
 public:
@@ -430,13 +432,28 @@ public:
       throw Exception("no memory class satisfies the requested properties");
     }
     m_class = *found;
+    allocate_(desc.size_bytes, m_class.index());
+  }
 
-    VkMemoryAllocateInfo allocate_info{};
-    allocate_info.sType = VK_STRUCTURE_TYPE_MEMORY_ALLOCATE_INFO;
-    allocate_info.allocationSize = desc.size_bytes;
-    allocate_info.memoryTypeIndex = m_class.index();
-    throw_on_failure(vkAllocateMemory(m_device, &allocate_info, nullptr, &m_memory));
-    m_allocation_size = desc.size_bytes;
+  /**
+   *@brief Reserve device memory through a caller-selected memory class
+   *
+   * Skips property matching when the memory class is already known, for
+   * example from find_class() using a buffer's permitted class bits.
+   *
+   *@pre @p device is not null, @p size_bytes is positive, and @p memory_class
+   * comes from @p device's DeviceMemoryProperties or find_class()
+   *@param device logical device to reserve memory on
+   *@param memory_class class to allocate through
+   *@param size_bytes allocation size in bytes
+   */
+  explicit Reservation(const LogicalDevice& device,
+                       const MemoryClass& memory_class,
+                       std::uint64_t size_bytes)
+    : m_device(device.native_handle()), m_class(memory_class) {
+    PF_REQUIRE(!device.is_null(), "logical device handle is null");
+    PF_REQUIRE(size_bytes > 0, "reservation size is zero");
+    allocate_(size_bytes, memory_class.index());
   }
 
   /**
@@ -461,19 +478,15 @@ public:
 
   /**
    *@brief Move-construct from another reservation, leaving it empty
-   *
-   * A live mapping moves with the reservation; the new owner must unmap it.
    */
   Reservation(Reservation&& other) PF_NOEXCEPT
     : m_device(other.m_device),
       m_memory(other.m_memory),
       m_allocation_size(other.m_allocation_size),
-      m_class(other.m_class),
-      m_mapped(other.m_mapped) {
+      m_class(other.m_class) {
     other.m_memory = VK_NULL_HANDLE;
     other.m_allocation_size = 0;
     other.m_class = MemoryClass{};
-    other.m_mapped = nullptr;
   }
 
   /**
@@ -490,81 +503,11 @@ public:
       m_memory = other.m_memory;
       m_allocation_size = other.m_allocation_size;
       m_class = other.m_class;
-      m_mapped = other.m_mapped;
       other.m_memory = VK_NULL_HANDLE;
       other.m_allocation_size = 0;
       other.m_class = MemoryClass{};
-      other.m_mapped = nullptr;
     }
     return *this;
-  }
-
-  /**
-   *@brief Map the reserved memory for host access
-   *
-   * Maps the whole allocation and returns a span over its bytes. For memory
-   * without HostCoherent, make writes device-visible with flush() and
-   * host-visible device writes with invalidate().
-   *
-   *@pre the reservation is not null, its memory is host visible, and it is
-   * not already mapped
-   */
-  [[nodiscard]] std::span<std::byte>
-  map() {
-    PF_REQUIRE(!is_null(), "reservation handle is null");
-    PF_REQUIRE(
-        (m_class.flags() & MemoryPropertyFlagBits::HostVisible)
-                .val() != 0,
-        "reserved memory is not host visible");
-    PF_REQUIRE(m_mapped == nullptr, "reserved memory is already mapped");
-
-    void* address = nullptr;
-    throw_on_failure(vkMapMemory(m_device, m_memory, 0, VK_WHOLE_SIZE, 0, &address));
-    m_mapped = static_cast<std::byte*>(address);
-    return std::span<std::byte>{m_mapped, static_cast<std::size_t>(m_allocation_size)};
-  }
-
-  /**
-   *@brief Unmap the reserved memory
-   *
-   *@pre the reservation is not null and its memory is mapped
-   */
-  void
-  unmap() PF_NOEXCEPT {
-    PF_REQUIRE(!is_null(), "reservation handle is null");
-    PF_REQUIRE(m_mapped != nullptr, "reserved memory is not mapped");
-    vkUnmapMemory(m_device, m_memory);
-    m_mapped = nullptr;
-  }
-
-  /**
-   *@brief Make mapped host writes available to the device
-   *
-   * Unnecessary but legal for host-coherent memory.
-   *
-   *@pre the reservation is not null and its memory is mapped
-   */
-  void
-  flush() {
-    PF_REQUIRE(m_mapped != nullptr, "reserved memory is not mapped");
-    const VkMappedMemoryRange range{
-        VK_STRUCTURE_TYPE_MAPPED_MEMORY_RANGE, nullptr, m_memory, 0, m_allocation_size};
-    throw_on_failure(vkFlushMappedMemoryRanges(m_device, 1, &range));
-  }
-
-  /**
-   *@brief Make device writes visible to the mapped host range
-   *
-   * Unnecessary but legal for host-coherent memory.
-   *
-   *@pre the reservation is not null and its memory is mapped
-   */
-  void
-  invalidate() {
-    PF_REQUIRE(m_mapped != nullptr, "reserved memory is not mapped");
-    const VkMappedMemoryRange range{
-        VK_STRUCTURE_TYPE_MAPPED_MEMORY_RANGE, nullptr, m_memory, 0, m_allocation_size};
-    throw_on_failure(vkInvalidateMappedMemoryRanges(m_device, 1, &range));
   }
 
   /**
@@ -603,21 +546,32 @@ public:
   }
 
 private:
+  void
+  allocate_(std::uint64_t size_bytes, std::uint32_t class_index) {
+    VkMemoryAllocateInfo allocate_info{};
+    allocate_info.sType = VK_STRUCTURE_TYPE_MEMORY_ALLOCATE_INFO;
+    allocate_info.allocationSize = size_bytes;
+    allocate_info.memoryTypeIndex = class_index;
+    throw_on_failure(vkAllocateMemory(m_device, &allocate_info, nullptr, &m_memory));
+    m_allocation_size = size_bytes;
+  }
+
   VkDevice m_device{VK_NULL_HANDLE};
   VkDeviceMemory m_memory{VK_NULL_HANDLE};
   std::uint64_t m_allocation_size{0};
   MemoryClass m_class{};
-  std::byte* m_mapped{nullptr};
 };
 
 /**
  *@brief Owning handle to a Vulkan buffer
  *
  * Creates a buffer with the requested usage and no backing memory; bind() a
- * Reservation before the device uses it. The owner is singular and the handle
- * may be moved; destruction destroys the buffer and must not overlap device
- * execution that still uses it. The buffer must not outlive the logical device
- * it was created on.
+ * Reservation before the device uses it. bind() records the device memory
+ * handle for is_bound() and map(), but ownership stays with the Reservation,
+ * which must outlive the buffer. The owner is singular and the handle may be
+ * moved, carrying a live mapping to the new owner; destruction destroys the
+ * buffer and must not overlap device execution that still uses it. The buffer
+ * must not outlive the logical device it was created on.
  */
 class Buffer {
 public:
@@ -651,8 +605,9 @@ public:
 
     VkMemoryRequirements native_requirements{};
     vkGetBufferMemoryRequirements(m_device, m_buffer, &native_requirements);
-    m_requirements =
-        MemoryRequirements{native_requirements.size, native_requirements.memoryTypeBits};
+    m_requirements = MemoryRequirements{native_requirements.size,
+                                        native_requirements.memoryTypeBits,
+                                        native_requirements.alignment};
   }
 
   /**
@@ -680,10 +635,18 @@ public:
    */
   Buffer(Buffer&& other) PF_NOEXCEPT : m_device(other.m_device),
                                        m_buffer(other.m_buffer),
+                                       m_memory(other.m_memory),
+                                       m_mapped(other.m_mapped),
+                                       m_offset(other.m_offset),
+                                       m_memory_class(other.m_memory_class),
                                        m_size_bytes(other.m_size_bytes),
                                        m_use(other.m_use),
                                        m_requirements(other.m_requirements) {
     other.m_buffer = VK_NULL_HANDLE;
+    other.m_memory = VK_NULL_HANDLE;
+    other.m_mapped = nullptr;
+    other.m_offset = 0;
+    other.m_memory_class = MemoryClass{};
     other.m_size_bytes = 0;
     other.m_use = BufferUsageFlags(BufferUsageFlagBits::None);
     other.m_requirements = MemoryRequirements{};
@@ -700,10 +663,18 @@ public:
       }
       m_device = other.m_device;
       m_buffer = other.m_buffer;
+      m_memory = other.m_memory;
+      m_mapped = other.m_mapped;
+      m_offset = other.m_offset;
+      m_memory_class = other.m_memory_class;
       m_size_bytes = other.m_size_bytes;
       m_use = other.m_use;
       m_requirements = other.m_requirements;
       other.m_buffer = VK_NULL_HANDLE;
+      other.m_memory = VK_NULL_HANDLE;
+      other.m_mapped = nullptr;
+      other.m_offset = 0;
+      other.m_memory_class = MemoryClass{};
       other.m_size_bytes = 0;
       other.m_use = BufferUsageFlags(BufferUsageFlagBits::None);
       other.m_requirements = MemoryRequirements{};
@@ -712,24 +683,117 @@ public:
   }
 
   /**
-   *@brief Bind a reservation as this buffer's backing memory at offset zero
+   *@brief Bind a region of a reservation as this buffer's backing memory
    *
-   *@pre the buffer and reservation are not null, the reservation is at least
-   * as large as the buffer requires, and its memory class is permitted for
-   * this buffer
+   * A Vulkan buffer can be bound only once; is_bound() reports whether this
+   * buffer has already been bound. map() covers this region only.
+   *
+   *@pre the buffer is not already bound, the buffer and reservation are not
+   * null, @p offset_bytes is aligned to the buffer's memory requirements,
+   * the region fits in the reservation, and the reservation's memory class
+   * is permitted for this buffer
    *@param reservation reservation to bind
+   *@param offset_bytes offset into the reservation where the buffer starts
    */
   void
-  bind(const Reservation& reservation) {
+  bind(const Reservation& reservation, std::uint64_t offset_bytes = 0) {
+    PF_REQUIRE(!is_bound(), "buffer is already bound to memory");
     PF_REQUIRE(!is_null(), "buffer handle is null");
     PF_REQUIRE(!reservation.is_null(), "reservation handle is null");
-    PF_REQUIRE(reservation.allocation_size() >= m_requirements.size_bytes,
-               "reservation is smaller than the buffer requires");
-    PF_REQUIRE((m_requirements.class_index_bits &
-                (1u << reservation.memory_class().index())) != 0,
+    PF_REQUIRE(offset_bytes <= reservation.allocation_size(),
+               "buffer offset exceeds the reservation");
+    PF_REQUIRE(m_requirements.size_bytes <= reservation.allocation_size() - offset_bytes,
+               "buffer does not fit in the reservation at this offset");
+    PF_REQUIRE(offset_bytes % m_requirements.alignment_bytes == 0,
+               "buffer offset is not aligned to its memory requirements");
+    const MemoryClass memory_class = reservation.memory_class();
+    PF_REQUIRE((m_requirements.class_index_bits & (1u << memory_class.index())) != 0,
                "reservation memory class is not permitted for this buffer");
+    throw_on_failure(vkBindBufferMemory(
+        m_device, m_buffer, reservation.native_memory(), offset_bytes));
+    m_memory = reservation.native_memory();
+    m_offset = offset_bytes;
+    m_memory_class = memory_class;
+  }
+
+  /**
+   *@brief Whether bind() has attached device memory to this buffer
+   *
+   * The recorded handle is non-owning; the Reservation that supplied it must
+   * outlive this buffer, which also holds the mapping state.
+   */
+  [[nodiscard]] bool
+  is_bound() const PF_NOEXCEPT {
+    return m_memory != VK_NULL_HANDLE;
+  }
+
+  /**
+   *@brief Map the buffer's region of the bound memory for host access
+   *
+   * Returns a view over just the buffer's bytes, excluding any padding in the
+   * reservation. For memory without HostCoherent, make writes device-visible
+   * with flush() and host-visible device writes with invalidate().
+   *
+   *@pre the buffer is bound, its memory is host visible, and it is not
+   * already mapped
+   */
+  [[nodiscard]] pf::Buffer
+  map() {
+    PF_REQUIRE(is_bound(), "buffer is not bound to memory");
+    PF_REQUIRE((m_memory_class.flags() &
+                MemoryPropertyFlags(MemoryPropertyFlagBits::HostVisible))
+                       .val() != 0,
+               "bound memory is not host visible");
+    PF_REQUIRE(m_mapped == nullptr, "buffer memory is already mapped");
+
+    void* address = nullptr;
     throw_on_failure(
-        vkBindBufferMemory(m_device, m_buffer, reservation.native_memory(), 0));
+        vkMapMemory(m_device, m_memory, m_offset, m_size_bytes, 0, &address));
+    m_mapped = static_cast<std::byte*>(address);
+    return pf::Buffer{.data = m_mapped, .size = static_cast<std::size_t>(m_size_bytes)};
+  }
+
+  /**
+   *@brief Unmap the bound memory
+   *
+   *@pre the buffer is bound and its memory is mapped
+   */
+  void
+  unmap() PF_NOEXCEPT {
+    PF_REQUIRE(is_bound(), "buffer is not bound to memory");
+    PF_REQUIRE(m_mapped != nullptr, "buffer memory is not mapped");
+    vkUnmapMemory(m_device, m_memory);
+    m_mapped = nullptr;
+  }
+
+  /**
+   *@brief Make mapped host writes available to the device
+   *
+   * Unnecessary but legal for host-coherent memory.
+   *
+   *@pre the buffer memory is mapped
+   */
+  void
+  flush() {
+    PF_REQUIRE(m_mapped != nullptr, "buffer memory is not mapped");
+    const VkMappedMemoryRange range{
+        VK_STRUCTURE_TYPE_MAPPED_MEMORY_RANGE, nullptr, m_memory, m_offset, m_size_bytes};
+    throw_on_failure(vkFlushMappedMemoryRanges(m_device, 1, &range));
+  }
+
+  /**
+   *@brief Make device writes visible to the mapped host range
+   *
+   * Unnecessary but legal for host-coherent memory.
+   *
+   *@pre the buffer memory is mapped
+   */
+  void
+  invalidate() {
+    PF_REQUIRE(m_mapped != nullptr, "buffer memory is not mapped");
+    const VkMappedMemoryRange range{
+        VK_STRUCTURE_TYPE_MAPPED_MEMORY_RANGE, nullptr, m_memory, m_offset, m_size_bytes};
+    throw_on_failure(vkInvalidateMappedMemoryRanges(m_device, 1, &range));
   }
 
   /**
@@ -775,56 +839,69 @@ public:
 private:
   VkDevice m_device{VK_NULL_HANDLE};
   VkBuffer m_buffer{VK_NULL_HANDLE};
+  VkDeviceMemory m_memory{VK_NULL_HANDLE};
+  std::byte* m_mapped{nullptr};
+  std::uint64_t m_offset{0};
+  MemoryClass m_memory_class{};
   std::uint64_t m_size_bytes{0};
   BufferUsageFlags m_use{BufferUsageFlagBits::None};
   MemoryRequirements m_requirements{};
 };
 
 /**
- *@brief Copy @p bytes into a device buffer through host-visible staging
+ *@brief Copy @p bytes into a device buffer through @p staging
  *
- * Reserves host-visible memory, writes @p bytes into it, and submits one
+ * Writes @p bytes into the staging buffer's mapping, then submits one
  * one-shot command buffer from @p pool that copies the staging buffer into
  * @p destination, waiting for the queue to finish before returning. The
- * staging memory is per call; the graph/executor will own reusable staging
- * later.
+ * caller owns @p staging and its backing memory and may reuse them across
+ * calls.
  *
  *@pre @p device is not null, @p pool is not null and was created from @p
- * device, @p destination is not null, has bound memory covering its size,
- * and was created with TransferDst usage, and @p bytes is non-empty and no
- * larger than the destination buffer
+ * device, @p staging is not null, is bound to host-visible memory, was
+ * created with TransferSrc usage, and is at least as large as @p bytes,
+ * @p destination is not null, has bound memory covering its size, and was
+ * created with TransferDst usage, and @p bytes is non-empty and no larger
+ * than the destination buffer
  *@param device logical device to transfer through
  *@param pool command pool to record the staging copy with
+ *@param staging caller-owned, bound, host-visible staging buffer to write
+ * @p bytes into
  *@param destination device buffer to write into
  *@param bytes payload to copy into @p destination
  */
 void
 upload(const LogicalDevice& device,
        const CommandPool& pool,
+       Buffer& staging,
        const Buffer& destination,
        std::span<const std::byte> bytes);
 
 /**
- *@brief Copy bytes out of a device buffer through host-visible staging
+ *@brief Copy bytes out of a device buffer through @p staging
  *
  * Submits one one-shot command buffer from @p pool that copies @p source
- * into a freshly reserved host-visible staging buffer, waits for the queue
- * to finish, and copies @p size_bytes() of the staging mapping into @p out.
- * The staging memory is per call; the graph/executor will own reusable
- * staging later.
+ * into the staging buffer, waits for the queue to finish, and copies @p
+ * out.size() of the staging mapping into @p out. The caller owns @p staging
+ * and its backing memory and may reuse them across calls.
  *
  *@pre @p device is not null, @p pool is not null and was created from @p
- * device, @p source is not null, has bound memory covering its size, and
- * was created with TransferSrc usage, and @p out is non-empty and no larger
+ * device, @p staging is not null, is bound to host-visible memory, was
+ * created with TransferDst usage, and is at least as large as @p out,
+ * @p source is not null, has bound memory covering its size, and was
+ * created with TransferSrc usage, and @p out is non-empty and no larger
  * than the source buffer
  *@param device logical device to transfer through
  *@param pool command pool to record the staging copy with
+ *@param staging caller-owned, bound, host-visible staging buffer to read
+ * @p out from
  *@param source device buffer to read from
  *@param out storage filled with the buffer's bytes
  */
 void
 download(const LogicalDevice& device,
          const CommandPool& pool,
+         Buffer& staging,
          const Buffer& source,
          std::span<std::byte> out);
 
@@ -849,35 +926,6 @@ find_class(const DeviceMemoryProperties& properties,
 }
 
 namespace {
-
-/// Staging buffer with host-visible memory bound, ready to map
-struct StagingTransfer {
-  Buffer buffer;
-  Reservation memory;
-};
-
-[[nodiscard]] StagingTransfer
-make_staging_transfer(const LogicalDevice& device,
-                      BufferUsageFlagBits use,
-                      std::uint64_t size_bytes) {
-  Buffer buffer{device,
-                Buffer::Desc{.size_bytes = size_bytes, .use = BufferUsageFlags(use)}};
-  const auto requirements = buffer.memory_requirements();
-  Reservation memory{
-      device,
-      Reservation::Desc{.size_bytes = requirements.size_bytes,
-                        .memory =
-                            MemoryPropertyFlags(MemoryPropertyFlagBits::HostVisible),
-                        .class_index_bits = requirements.class_index_bits}};
-  buffer.bind(memory);
-  return StagingTransfer{std::move(buffer), std::move(memory)};
-}
-
-[[nodiscard]] bool
-is_host_coherent(const Reservation& memory) PF_NOEXCEPT {
-  return (memory.memory_class().flags() & 
-      MemoryPropertyFlagBits::HostCoherent).val() != 0;
-}
 
 /// Record, submit, and wait out a whole-buffer copy in one command buffer
 void
@@ -920,6 +968,7 @@ copy_buffer_sync(const LogicalDevice& device,
 void
 upload(const LogicalDevice& device,
        const CommandPool& pool,
+       Buffer& staging,
        const Buffer& destination,
        std::span<const std::byte> bytes) {
   PF_REQUIRE(!device.is_null(), "logical device handle is null");
@@ -932,27 +981,27 @@ upload(const LogicalDevice& device,
       (destination.usage() & BufferUsageFlags(BufferUsageFlagBits::TransferDst)).val() !=
           0,
       "destination buffer is not created with transfer destination usage");
+  PF_REQUIRE(!staging.is_null(), "staging buffer handle is null");
+  PF_REQUIRE(staging.is_bound(), "staging buffer is not bound to memory");
+  PF_REQUIRE(
+      (staging.usage() & BufferUsageFlags(BufferUsageFlagBits::TransferSrc)).val() != 0,
+      "staging buffer is not created with transfer source usage");
+  PF_REQUIRE(static_cast<std::uint64_t>(bytes.size()) <= staging.size_bytes(),
+             "upload payload is larger than the staging buffer");
 
-  StagingTransfer staging =
-      make_staging_transfer(device, BufferUsageFlagBits::TransferSrc, bytes.size());
+  const pf::Buffer mapped = staging.map();
+  std::memcpy(mapped.data, bytes.data(), bytes.size());
+  staging.flush();
+  staging.unmap();
 
-  const std::span<std::byte> mapped = staging.memory.map();
-  std::memcpy(mapped.data(), bytes.data(), bytes.size());
-  if (!is_host_coherent(staging.memory)) {
-    staging.memory.flush();
-  }
-  staging.memory.unmap();
-
-  copy_buffer_sync(device,
-                       pool,
-                       staging.buffer.native_buffer(),
-                       destination.native_buffer(),
-                       bytes.size());
+  copy_buffer_sync(
+      device, pool, staging.native_buffer(), destination.native_buffer(), bytes.size());
 }
 
 void
 download(const LogicalDevice& device,
          const CommandPool& pool,
+         Buffer& staging,
          const Buffer& source,
          std::span<std::byte> out) {
   PF_REQUIRE(!device.is_null(), "logical device handle is null");
@@ -964,19 +1013,21 @@ download(const LogicalDevice& device,
   PF_REQUIRE(
       (source.usage() & BufferUsageFlags(BufferUsageFlagBits::TransferSrc)).val() != 0,
       "source buffer is not created with transfer source usage");
-
-  StagingTransfer staging =
-      make_staging_transfer(device, BufferUsageFlagBits::TransferDst, out.size());
+  PF_REQUIRE(!staging.is_null(), "staging buffer handle is null");
+  PF_REQUIRE(staging.is_bound(), "staging buffer is not bound to memory");
+  PF_REQUIRE(
+      (staging.usage() & BufferUsageFlags(BufferUsageFlagBits::TransferDst)).val() != 0,
+      "staging buffer is not created with transfer destination usage");
+  PF_REQUIRE(static_cast<std::uint64_t>(out.size()) <= staging.size_bytes(),
+             "download storage is larger than the staging buffer");
 
   copy_buffer_sync(
-      device, pool, source.native_buffer(), staging.buffer.native_buffer(), out.size());
+      device, pool, source.native_buffer(), staging.native_buffer(), out.size());
 
-  const std::span<std::byte> mapped = staging.memory.map();
-  if (!is_host_coherent(staging.memory)) {
-    staging.memory.invalidate();
-  }
-  std::memcpy(out.data(), mapped.data(), out.size());
-  staging.memory.unmap();
+  const pf::Buffer mapped = staging.map();
+  staging.invalidate();
+  std::memcpy(out.data(), mapped.data, out.size());
+  staging.unmap();
 }
 
 } // namespace pf::gpu
