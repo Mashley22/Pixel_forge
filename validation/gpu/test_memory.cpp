@@ -13,12 +13,12 @@ import PixelForge.core;
 
 using pf::RequireFail;
 using pf::gpu::DeviceMemoryProperties;
+using pf::gpu::MemoryClass;
 using pf::gpu::MemoryHeap;
 using pf::gpu::MemoryHeapFlagBits;
 using pf::gpu::MemoryHeapFlags;
 using pf::gpu::MemoryPropertyFlagBits;
 using pf::gpu::MemoryPropertyFlags;
-using pf::gpu::MemoryType;
 
 namespace {
 
@@ -61,27 +61,27 @@ first_physical_device(const pf::gpu::Instance& instance) {
 } // namespace
 
 constexpr bool
-find_type_is_constexpr() {
-  const std::array<MemoryType, 2> types{
-      MemoryType{MemoryPropertyFlags(MemoryPropertyFlagBits::DeviceLocal), 0},
-      MemoryType{MemoryPropertyFlags(MemoryPropertyFlagBits::HostVisible), 1}};
+find_class_is_constexpr() {
+  const std::array<MemoryClass, 2> classes{
+      MemoryClass{MemoryPropertyFlags(MemoryPropertyFlagBits::DeviceLocal), 0},
+      MemoryClass{MemoryPropertyFlags(MemoryPropertyFlagBits::HostVisible), 1}};
   const std::array<MemoryHeap, 2> heaps{
       MemoryHeap{std::uint64_t{1} << 20,
                  MemoryHeapFlags(MemoryHeapFlagBits::DeviceLocal)},
       MemoryHeap{std::uint64_t{1} << 22, MemoryHeapFlags(MemoryHeapFlagBits::None)}};
-  const DeviceMemoryProperties properties{types, heaps};
+  const DeviceMemoryProperties properties{classes, heaps};
 
-  const auto device_local = pf::gpu::find_type(
+  const auto device_local = pf::gpu::find_class(
       properties, MemoryPropertyFlags(MemoryPropertyFlagBits::DeviceLocal));
-  const auto host_coherent = pf::gpu::find_type(
+  const auto host_coherent = pf::gpu::find_class(
       properties, MemoryPropertyFlags(MemoryPropertyFlagBits::HostCoherent));
 
   return device_local.has_value() && *device_local == 0u && !host_coherent.has_value();
 }
 
-static_assert(find_type_is_constexpr());
+static_assert(find_class_is_constexpr());
 
-static_assert(DeviceMemoryProperties{}.type_count() == 0);
+static_assert(DeviceMemoryProperties{}.class_count() == 0);
 static_assert(DeviceMemoryProperties{}.heap_count() == 0);
 
 PF_TEST_CASE("memory property bit conversion", "[gpu]") {
@@ -129,10 +129,10 @@ PF_TEST_CASE("memory heap bit conversion", "[gpu]") {
   CHECK(pf::gpu::to_native(flags) == native_flags);
 }
 
-PF_TEST_CASE("memory type and heap values", "[gpu]") {
-  const MemoryType default_type{};
-  CHECK(default_type.flags() == MemoryPropertyFlagBits::None);
-  CHECK(default_type.heap_index() == 0);
+PF_TEST_CASE("memory class and heap values", "[gpu]") {
+  const MemoryClass default_class{};
+  CHECK(default_class.flags() == MemoryPropertyFlagBits::None);
+  CHECK(default_class.heap_index() == 0);
 
   const MemoryHeap default_heap{};
   CHECK(default_heap.size_bytes() == 0);
@@ -140,9 +140,9 @@ PF_TEST_CASE("memory type and heap values", "[gpu]") {
 
   const auto property_flags = MemoryPropertyFlags(MemoryPropertyFlagBits::DeviceLocal) |
                               MemoryPropertyFlags(MemoryPropertyFlagBits::HostVisible);
-  const MemoryType type{property_flags, 1};
-  CHECK(type.flags() == property_flags);
-  CHECK(type.heap_index() == 1);
+  const MemoryClass memory_class{property_flags, 1};
+  CHECK(memory_class.flags() == property_flags);
+  CHECK(memory_class.heap_index() == 1);
 
   const auto heap_flags = MemoryHeapFlags(MemoryHeapFlagBits::DeviceLocal);
   const MemoryHeap heap{4096, heap_flags};
@@ -150,41 +150,41 @@ PF_TEST_CASE("memory type and heap values", "[gpu]") {
   CHECK(heap.flags() == heap_flags);
 }
 
-PF_TEST_CASE("find memory type on synthetic properties", "[gpu]") {
+PF_TEST_CASE("find memory class on synthetic properties", "[gpu]") {
   const DeviceMemoryProperties empty{};
   CHECK_FALSE(
-      pf::gpu::find_type(empty, MemoryPropertyFlags(MemoryPropertyFlagBits::HostVisible))
+      pf::gpu::find_class(empty, MemoryPropertyFlags(MemoryPropertyFlagBits::HostVisible))
           .has_value());
 
   const auto device_local_and_visible =
       MemoryPropertyFlags(MemoryPropertyFlagBits::DeviceLocal) |
       MemoryPropertyFlags(MemoryPropertyFlagBits::HostVisible);
-  const std::array<MemoryType, 3> types{
-      MemoryType{device_local_and_visible, 0},
-      MemoryType{MemoryPropertyFlags(MemoryPropertyFlagBits::DeviceLocal), 0},
-      MemoryType{MemoryPropertyFlags(MemoryPropertyFlagBits::HostVisible) |
-                     MemoryPropertyFlags(MemoryPropertyFlagBits::HostCoherent),
-                 1}};
+  const std::array<MemoryClass, 3> classes{
+      MemoryClass{device_local_and_visible, 0},
+      MemoryClass{MemoryPropertyFlags(MemoryPropertyFlagBits::DeviceLocal), 0},
+      MemoryClass{MemoryPropertyFlags(MemoryPropertyFlagBits::HostVisible) |
+                      MemoryPropertyFlags(MemoryPropertyFlagBits::HostCoherent),
+                  1}};
   const std::array<MemoryHeap, 2> heaps{
       MemoryHeap{std::uint64_t{1} << 20,
                  MemoryHeapFlags(MemoryHeapFlagBits::DeviceLocal)},
       MemoryHeap{std::uint64_t{1} << 22, MemoryHeapFlags(MemoryHeapFlagBits::None)}};
-  const DeviceMemoryProperties properties{types, heaps};
+  const DeviceMemoryProperties properties{classes, heaps};
 
-  const auto superset = pf::gpu::find_type(
+  const auto superset = pf::gpu::find_class(
       properties, MemoryPropertyFlags(MemoryPropertyFlagBits::DeviceLocal));
   REQUIRE(superset.has_value());
   CHECK(*superset == 0u);
 
-  const auto exact_late = pf::gpu::find_type(
+  const auto exact_late = pf::gpu::find_class(
       properties, MemoryPropertyFlags(MemoryPropertyFlagBits::HostCoherent));
   REQUIRE(exact_late.has_value());
   CHECK(*exact_late == 2u);
 
-  const auto any_type =
-      pf::gpu::find_type(properties, MemoryPropertyFlags(MemoryPropertyFlagBits::None));
-  REQUIRE(any_type.has_value());
-  CHECK(*any_type == 0u);
+  const auto any_class =
+      pf::gpu::find_class(properties, MemoryPropertyFlags(MemoryPropertyFlagBits::None));
+  REQUIRE(any_class.has_value());
+  CHECK(*any_class == 0u);
 }
 
 #ifdef PIXELFORGE_REQUIRE_THROWS_ON_FAILURE
@@ -194,20 +194,21 @@ PF_TEST_CASE("memory properties require a physical device handle", "[gpu]") {
 }
 
 PF_TEST_CASE("device memory properties bounds", "[gpu]") {
-  const std::array<MemoryType, 1> types{
-      MemoryType{MemoryPropertyFlags(MemoryPropertyFlagBits::HostVisible), 0}};
+  const std::array<MemoryClass, 1> classes{
+      MemoryClass{MemoryPropertyFlags(MemoryPropertyFlagBits::HostVisible), 0}};
   const std::array<MemoryHeap, 1> heaps{
       MemoryHeap{4096, MemoryHeapFlags(MemoryHeapFlagBits::None)}};
-  const DeviceMemoryProperties properties{types, heaps};
+  const DeviceMemoryProperties properties{classes, heaps};
 
-  REQUIRE_PF_REQUIRE_FAIL(properties.type(properties.type_count()));
+  REQUIRE_PF_REQUIRE_FAIL(properties.memory_class(properties.class_count()));
   REQUIRE_PF_REQUIRE_FAIL(properties.heap(properties.heap_count()));
 
-  const std::array<MemoryType, DeviceMemoryProperties::max_types + 1> too_many_types{};
-  REQUIRE_PF_REQUIRE_FAIL((DeviceMemoryProperties{too_many_types, heaps}));
+  const std::array<MemoryClass, DeviceMemoryProperties::max_classes + 1>
+      too_many_classes{};
+  REQUIRE_PF_REQUIRE_FAIL((DeviceMemoryProperties{too_many_classes, heaps}));
 
   const std::array<MemoryHeap, DeviceMemoryProperties::max_heaps + 1> too_many_heaps{};
-  REQUIRE_PF_REQUIRE_FAIL((DeviceMemoryProperties{types, too_many_heaps}));
+  REQUIRE_PF_REQUIRE_FAIL((DeviceMemoryProperties{classes, too_many_heaps}));
 }
 
 #endif
@@ -228,18 +229,18 @@ PF_TEST_CASE("memory properties enumeration", "[gpu]") {
 
   const DeviceMemoryProperties properties{*physical};
 
-  REQUIRE(properties.type_count() >= 1u);
+  REQUIRE(properties.class_count() >= 1u);
   REQUIRE(properties.heap_count() >= 1u);
 
-  for (std::uint32_t i = 0; i < properties.type_count(); ++i) {
-    CHECK(properties.type(i).heap_index() < properties.heap_count());
+  for (std::uint32_t i = 0; i < properties.class_count(); ++i) {
+    CHECK(properties.memory_class(i).heap_index() < properties.heap_count());
   }
   for (std::uint32_t i = 0; i < properties.heap_count(); ++i) {
     CHECK(properties.heap(i).size_bytes() > 0);
   }
 }
 
-PF_TEST_CASE("find memory type by required properties", "[gpu]") {
+PF_TEST_CASE("find memory class by required properties", "[gpu]") {
   if (!loader_available()) {
     SKIP("no vulkan loader present");
   }
@@ -255,19 +256,19 @@ PF_TEST_CASE("find memory type by required properties", "[gpu]") {
 
   const DeviceMemoryProperties properties{*physical};
 
-  const auto host_visible = pf::gpu::find_type(
+  const auto host_visible = pf::gpu::find_class(
       properties, MemoryPropertyFlags(MemoryPropertyFlagBits::HostVisible));
   REQUIRE(host_visible.has_value());
-  const auto found_flags = properties.type(*host_visible).flags();
+  const auto found_flags = properties.memory_class(*host_visible).flags();
   CHECK((found_flags & MemoryPropertyFlags(MemoryPropertyFlagBits::HostVisible)) ==
         MemoryPropertyFlags(MemoryPropertyFlagBits::HostVisible));
 
   const auto host_coherent =
-      pf::gpu::find_type(properties,
-                         MemoryPropertyFlags(MemoryPropertyFlagBits::HostVisible) |
-                             MemoryPropertyFlags(MemoryPropertyFlagBits::HostCoherent));
+      pf::gpu::find_class(properties,
+                          MemoryPropertyFlags(MemoryPropertyFlagBits::HostVisible) |
+                              MemoryPropertyFlags(MemoryPropertyFlagBits::HostCoherent));
   if (host_coherent.has_value()) {
-    const auto coherent_flags = properties.type(*host_coherent).flags();
+    const auto coherent_flags = properties.memory_class(*host_coherent).flags();
     CHECK((coherent_flags & MemoryPropertyFlags(MemoryPropertyFlagBits::HostCoherent)) ==
           MemoryPropertyFlags(MemoryPropertyFlagBits::HostCoherent));
   }

@@ -19,7 +19,7 @@ import :types;
 export namespace pf::gpu {
 
 /**
- *@brief Memory location and caching properties of a memory type
+ *@brief Memory location and caching properties of a memory class
  */
 // NOLINTNEXTLINE(performance-enum-size) — mirrors the 32-bit VkMemoryPropertyFlags
 enum class MemoryPropertyFlagBits : std::uint32_t {
@@ -109,14 +109,14 @@ to_native(MemoryHeapFlags flags) PF_NOEXCEPT {
 }
 
 /**
- *@brief A memory type: the properties of an allocation placed through it and
+ *@brief A memory class: the properties of an allocation placed through it and
  * the heap it allocates from, mirroring VkMemoryType
  */
-class MemoryType {
+class MemoryClass {
 public:
-  constexpr MemoryType() PF_NOEXCEPT : m_flags(MemoryPropertyFlagBits::None) {}
+  constexpr MemoryClass() PF_NOEXCEPT : m_flags(MemoryPropertyFlagBits::None) {}
 
-  constexpr MemoryType(MemoryPropertyFlags flags, std::uint32_t heap_index) PF_NOEXCEPT
+  constexpr MemoryClass(MemoryPropertyFlags flags, std::uint32_t heap_index) PF_NOEXCEPT
     : m_flags(flags),
       m_heap_index(heap_index) {}
 
@@ -163,18 +163,18 @@ private:
 };
 
 /**
- *@brief Memory types and heaps of a physical device, mirroring
+ *@brief Memory classes and heaps of a physical device, mirroring
  * VkPhysicalDeviceMemoryProperties into fixed-capacity caller storage
  */
 class DeviceMemoryProperties {
 public:
-  static constexpr std::size_t max_types = VK_MAX_MEMORY_TYPES;
+  static constexpr std::size_t max_classes = VK_MAX_MEMORY_TYPES;
   static constexpr std::size_t max_heaps = VK_MAX_MEMORY_HEAPS;
 
   constexpr DeviceMemoryProperties() PF_NOEXCEPT = default;
 
   /**
-   *@brief Query the memory types and heaps of a physical device
+   *@brief Query the memory classes and heaps of a physical device
    *
    *@pre @p physical is not null
    *@param physical physical device to query
@@ -185,14 +185,14 @@ public:
     VkPhysicalDeviceMemoryProperties native{};
     vkGetPhysicalDeviceMemoryProperties(physical.native_handle(), &native);
 
-    const auto type_count =
-        std::min(native.memoryTypeCount, static_cast<std::uint32_t>(max_types));
+    const auto class_count =
+        std::min(native.memoryTypeCount, static_cast<std::uint32_t>(max_classes));
     const auto heap_count =
         std::min(native.memoryHeapCount, static_cast<std::uint32_t>(max_heaps));
 
-    std::array<MemoryType, max_types> types{};
-    for (std::uint32_t i = 0; i < type_count; ++i) {
-      types[i] = MemoryType{
+    std::array<MemoryClass, max_classes> classes{};
+    for (std::uint32_t i = 0; i < class_count; ++i) {
+      classes[i] = MemoryClass{
           MemoryPropertyFlags(from_native(static_cast<VkMemoryPropertyFlagBits>(
               native.memoryTypes[i].propertyFlags))),
           native.memoryTypes[i].heapIndex};
@@ -203,23 +203,24 @@ public:
                             MemoryHeapFlags(from_native(static_cast<VkMemoryHeapFlagBits>(
                                 native.memoryHeaps[i].flags)))};
     }
-    *this = DeviceMemoryProperties{std::span<const MemoryType>{types.data(), type_count},
-                                   std::span<const MemoryHeap>{heaps.data(), heap_count}};
+    *this =
+        DeviceMemoryProperties{std::span<const MemoryClass>{classes.data(), class_count},
+                               std::span<const MemoryHeap>{heaps.data(), heap_count}};
   }
 
   /**
-   *@brief Build from the first entries of the given types and heaps
+   *@brief Build from the first entries of the given classes and heaps
    *
-   *@pre @p types and @p heaps fit within max_types and max_heaps
+   *@pre @p classes and @p heaps fit within max_classes and max_heaps
    */
-  constexpr DeviceMemoryProperties(std::span<const MemoryType> types,
+  constexpr DeviceMemoryProperties(std::span<const MemoryClass> classes,
                                    std::span<const MemoryHeap> heaps) PF_NOEXCEPT
-    : m_type_count(static_cast<std::uint32_t>(types.size())),
+    : m_class_count(static_cast<std::uint32_t>(classes.size())),
       m_heap_count(static_cast<std::uint32_t>(heaps.size())) {
-    PF_REQUIRE(types.size() <= max_types, "too many memory types");
+    PF_REQUIRE(classes.size() <= max_classes, "too many memory classes");
     PF_REQUIRE(heaps.size() <= max_heaps, "too many memory heaps");
-    for (std::size_t i = 0; i < types.size(); ++i) {
-      m_types[i] = types[i];
+    for (std::size_t i = 0; i < classes.size(); ++i) {
+      m_classes[i] = classes[i];
     }
     for (std::size_t i = 0; i < heaps.size(); ++i) {
       m_heaps[i] = heaps[i];
@@ -227,19 +228,19 @@ public:
   }
 
   [[nodiscard]] constexpr std::uint32_t
-  type_count() const PF_NOEXCEPT {
-    return m_type_count;
+  class_count() const PF_NOEXCEPT {
+    return m_class_count;
   }
 
   /**
    *@brief Memory type at @p index
    *
-   *@pre @p index is less than type_count()
+   *@pre @p index is less than class_count()
    */
-  [[nodiscard]] constexpr MemoryType
-  type(std::uint32_t index) const PF_NOEXCEPT {
-    PF_REQUIRE(index < m_type_count, "memory type index out of range");
-    return m_types[index];
+  [[nodiscard]] constexpr MemoryClass
+  memory_class(std::uint32_t index) const PF_NOEXCEPT {
+    PF_REQUIRE(index < m_class_count, "memory class index out of range");
+    return m_classes[index];
   }
 
   [[nodiscard]] constexpr std::uint32_t
@@ -259,36 +260,36 @@ public:
   }
 
 private:
-  std::uint32_t m_type_count{0};
+  std::uint32_t m_class_count{0};
   std::uint32_t m_heap_count{0};
-  std::array<MemoryType, max_types> m_types{};
+  std::array<MemoryClass, max_classes> m_classes{};
   std::array<MemoryHeap, max_heaps> m_heaps{};
 };
 
 /**
- *@brief First memory type whose properties include all of @p required, if any
+ *@brief First memory class whose properties include all of @p required, if any
  *
- * Returns the first index whose type flags are a superset of @p required;
- * returns std::nullopt when no type satisfies them.
+ * Returns the first index whose class flags are a superset of @p required;
+ * returns std::nullopt when no class satisfies them.
  *
  *@param properties memory properties to search
- *@param required property bits every candidate type must have
- *@return index of the first matching memory type, or std::nullopt when no
- * type satisfies @p required
+ *@param required property bits every candidate class must have
+ *@return index of the first matching memory class, or std::nullopt when no
+ * class satisfies @p required
  */
 [[nodiscard]] constexpr std::optional<std::uint32_t>
-find_type(const DeviceMemoryProperties& properties,
-          MemoryPropertyFlags required) PF_NOEXCEPT;
+find_class(const DeviceMemoryProperties& properties,
+           MemoryPropertyFlags required) PF_NOEXCEPT;
 
 } // namespace pf::gpu
 
 namespace pf::gpu {
 
 [[nodiscard]] constexpr std::optional<std::uint32_t>
-find_type(const DeviceMemoryProperties& properties,
-          MemoryPropertyFlags required) PF_NOEXCEPT {
-  for (std::uint32_t i = 0; i < properties.type_count(); ++i) {
-    const auto flags = properties.type(i).flags() & required;
+find_class(const DeviceMemoryProperties& properties,
+           MemoryPropertyFlags required) PF_NOEXCEPT {
+  for (std::uint32_t i = 0; i < properties.class_count(); ++i) {
+    const auto flags = properties.memory_class(i).flags() & required;
     if (flags == required) {
       return i;
     }
