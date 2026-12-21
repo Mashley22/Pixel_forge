@@ -7,7 +7,7 @@ Early-stage (v0.0.1) C++26 engine/library project built on **C++ named modules**
 - CMake ≥ 3.28 (C++26 modules support)
 - Ninja
 - A compiler with C++26 named-module support — clang by default (`base` presets), gcc variants also provided
-- Submodules fetched with `git submodule update --init` (`extern/catch2`; `extern/benchpp` is a personal fork)
+- Submodules fetched with `git submodule update --init` (`extern/catch2`, `extern/volk`, `extern/miniaudio`; `extern/benchpp` is a personal fork)
 
 ## Building & testing
 
@@ -24,6 +24,7 @@ CMake options (`options/*.cmake`):
 
 - `PIXELFORGE_TEST` — build the unit tests (`validation/`)
 - `PIXELFORGE_GPU_TEST` — build the GPU (Vulkan) layer and its validation tests; **on by default** and requires the Vulkan SDK headers at configure time (pass `-DPIXELFORGE_GPU_TEST=OFF` to skip); the GPU tests `SKIP()` when no Vulkan loader or device is present
+- `PIXELFORGE_AUDIO_TEST` — build the audio (miniaudio) layer and its validation tests; **on by default**; the audio tests run without an output device
 - `PIXELFORGE_PERF_VAL` — build the performance validations (`perf_val/`); implies `PIXELFORGE_TEST`, and is a `FATAL_ERROR` unless aggressive optimisations are on
 - `PIXELFORGE_AGGRESSIVE_OPTIMISATIONS` — `-O3` with LTO/IPO when supported
 - `PIXELFORGE_SANITIZE_ADDRESS` — build with AddressSanitizer and UndefinedBehaviorSanitizer (`asan_validation` preset)

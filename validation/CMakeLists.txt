@@ -29,3 +29,7 @@ add_subdirectory(alloc)
 if(PIXELFORGE_GPU_TEST)
   add_subdirectory(gpu)
 endif()
+
+if(PIXELFORGE_AUDIO_TEST)
+  add_subdirectory(audio)
+endif()
