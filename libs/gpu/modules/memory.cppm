@@ -4,8 +4,10 @@ module;
 #include <array>
 #include <cstddef>
 #include <cstdint>
+#include <cstring>
 #include <optional>
 #include <span>
+#include <utility>
 
 #include <PixelForge/core/macros.hpp>
 #include <volk.h>
@@ -610,7 +612,7 @@ public:
    *@param desc buffer size and device usage
    */
   explicit Buffer(const LogicalDevice& device, const Desc& desc)
-    : m_device(device.native_handle()), m_size_bytes(desc.size_bytes) {
+    : m_device(device.native_handle()), m_size_bytes(desc.size_bytes), m_use(desc.use) {
     PF_REQUIRE(!device.is_null(), "logical device handle is null");
     PF_REQUIRE(desc.size_bytes > 0, "buffer size is zero");
     PF_REQUIRE(desc.use.val() != 0, "buffer usage is empty");
@@ -658,6 +660,7 @@ public:
                                        m_offset(other.m_offset),
                                        m_memory_class(other.m_memory_class),
                                        m_size_bytes(other.m_size_bytes),
+                                       m_use(other.m_use),
                                        m_requirements(other.m_requirements) {
     other.m_buffer = VK_NULL_HANDLE;
     other.m_memory = VK_NULL_HANDLE;
@@ -665,6 +668,7 @@ public:
     other.m_offset = 0;
     other.m_memory_class = MemoryClass{};
     other.m_size_bytes = 0;
+    other.m_use = BufferUsageFlags(BufferUsageFlagBits::None);
     other.m_requirements = MemoryRequirements{};
   }
 
@@ -684,6 +688,7 @@ public:
       m_offset = other.m_offset;
       m_memory_class = other.m_memory_class;
       m_size_bytes = other.m_size_bytes;
+      m_use = other.m_use;
       m_requirements = other.m_requirements;
       other.m_buffer = VK_NULL_HANDLE;
       other.m_memory = VK_NULL_HANDLE;
@@ -691,6 +696,7 @@ public:
       other.m_offset = 0;
       other.m_memory_class = MemoryClass{};
       other.m_size_bytes = 0;
+      other.m_use = BufferUsageFlags(BufferUsageFlagBits::None);
       other.m_requirements = MemoryRequirements{};
     }
     return *this;
@@ -781,6 +787,25 @@ public:
   }
 
   /**
+   *@brief Whether this buffer has a live host mapping
+   */
+  [[nodiscard]] bool
+  is_host_mapped() const PF_NOEXCEPT {
+    return m_mapped != nullptr;
+  }
+
+  /**
+   *@brief The live host mapping of this buffer
+   *
+   *@pre the buffer is host mapped
+   */
+  [[nodiscard]] pf::Buffer
+  host_mapping() const {
+    PF_REQUIRE(is_host_mapped(), "buffer is not host mapped");
+    return pf::Buffer{.data = m_mapped, .size = static_cast<std::size_t>(m_size_bytes)};
+  }
+
+  /**
    *@brief Make mapped host writes available to the device
    *
    * Unnecessary but legal for host-coherent memory.
@@ -819,6 +844,14 @@ public:
   }
 
   /**
+   *@brief Device usage this buffer was created with
+   */
+  [[nodiscard]] constexpr BufferUsageFlags
+  usage() const PF_NOEXCEPT {
+    return m_use;
+  }
+
+  /**
    *@brief Raw Vulkan buffer handle
    */
   [[nodiscard]] VkBuffer
@@ -850,8 +883,66 @@ private:
   std::uint64_t m_offset{0};
   MemoryClass m_memory_class{};
   std::uint64_t m_size_bytes{0};
+  BufferUsageFlags m_use{BufferUsageFlagBits::None};
   MemoryRequirements m_requirements{};
 };
+
+/**
+ *@brief Copy @p bytes into a device buffer through @p staging
+ *
+ * Writes @p bytes into the staging buffer's mapping, then submits one
+ * one-shot command buffer from @p pool that copies the staging buffer into
+ * @p destination, waiting for the queue to finish before returning. The
+ * caller owns @p staging and its backing memory and may reuse them across
+ * calls.
+ *
+ *@pre @p device is not null, @p pool is not null and was created from @p
+ * device, @p staging is not null, is host mapped, was created with
+ * TransferSrc usage, and is at least as large as @p bytes,
+ * @p destination is not null, has bound memory covering its size, and was
+ * created with TransferDst usage, and @p bytes is non-empty and no larger
+ * than the destination buffer
+ *@param device logical device to transfer through
+ *@param pool command pool to record the staging copy with
+ *@param staging caller-owned, host-mapped staging buffer to write @p bytes
+ * into
+ *@param destination device buffer to write into
+ *@param bytes payload to copy into @p destination
+ */
+void
+upload(const LogicalDevice& device,
+       const CommandPool& pool,
+       Buffer& staging,
+       const Buffer& destination,
+       pf::BufferView bytes);
+
+/**
+ *@brief Copy bytes out of a device buffer through @p staging
+ *
+ * Submits one one-shot command buffer from @p pool that copies @p source
+ * into the staging buffer, waits for the queue to finish, and copies @p
+ * out.size() of the staging mapping into @p out. The caller owns @p staging
+ * and its backing memory and may reuse them across calls.
+ *
+ *@pre @p device is not null, @p pool is not null and was created from @p
+ * device, @p staging is not null, is host mapped, was created with
+ * TransferDst usage, and is at least as large as @p out,
+ * @p source is not null, has bound memory covering its size, and was
+ * created with TransferSrc usage, and @p out is non-empty and no larger
+ * than the source buffer
+ *@param device logical device to transfer through
+ *@param pool command pool to record the staging copy with
+ *@param staging caller-owned, host-mapped staging buffer to read @p out
+ * from
+ *@param source device buffer to read from
+ *@param out storage filled with the buffer's bytes
+ */
+void
+download(const LogicalDevice& device,
+         const CommandPool& pool,
+         Buffer& staging,
+         const Buffer& source,
+         pf::Buffer out);
 
 } // namespace pf::gpu
 
@@ -884,6 +975,109 @@ find_class(const DeviceMemoryProperties& properties,
     }
   }
   return std::nullopt;
+}
+
+namespace {
+
+/// Record, submit, and wait out a whole-buffer copy in one command buffer
+void
+copy_buffer_sync(const LogicalDevice& device,
+                 const CommandPool& pool,
+                 VkBuffer source,
+                 VkBuffer destination,
+                 std::uint64_t size_bytes) {
+  VkCommandBufferAllocateInfo allocate_info{};
+  allocate_info.sType = VK_STRUCTURE_TYPE_COMMAND_BUFFER_ALLOCATE_INFO;
+  allocate_info.commandPool = pool.native_handle();
+  allocate_info.level = VK_COMMAND_BUFFER_LEVEL_PRIMARY;
+  allocate_info.commandBufferCount = 1;
+  VkCommandBuffer command = VK_NULL_HANDLE;
+  throw_on_failure(
+      vkAllocateCommandBuffers(device.native_handle(), &allocate_info, &command));
+
+  VkCommandBufferBeginInfo begin_info{};
+  begin_info.sType = VK_STRUCTURE_TYPE_COMMAND_BUFFER_BEGIN_INFO;
+  begin_info.flags = VK_COMMAND_BUFFER_USAGE_ONE_TIME_SUBMIT_BIT;
+  throw_on_failure(vkBeginCommandBuffer(command, &begin_info));
+
+  const VkBufferCopy region{0, 0, size_bytes};
+  vkCmdCopyBuffer(command, source, destination, 1, &region);
+  throw_on_failure(vkEndCommandBuffer(command));
+
+  const Queue queue = device.queue(pool.queue_family());
+  VkSubmitInfo submit_info{};
+  submit_info.sType = VK_STRUCTURE_TYPE_SUBMIT_INFO;
+  submit_info.commandBufferCount = 1;
+  submit_info.pCommandBuffers = &command;
+  throw_on_failure(vkQueueSubmit(queue.native_handle(), 1, &submit_info, VK_NULL_HANDLE));
+  throw_on_failure(vkQueueWaitIdle(queue.native_handle()));
+
+  vkFreeCommandBuffers(device.native_handle(), pool.native_handle(), 1, &command);
+}
+
+} // namespace
+
+void
+upload(const LogicalDevice& device,
+       const CommandPool& pool,
+       Buffer& staging,
+       const Buffer& destination,
+       pf::BufferView bytes) {
+  PF_REQUIRE(!device.is_null(), "logical device handle is null");
+  PF_REQUIRE(!pool.is_null(), "command pool handle is null");
+  PF_REQUIRE(!destination.is_null(), "destination buffer handle is null");
+  PF_REQUIRE(destination.is_bound(), "destination buffer is not bound to memory");
+  PF_REQUIRE(bytes.size != 0, "upload payload is empty");
+  PF_REQUIRE(static_cast<std::uint64_t>(bytes.size) <= destination.size_bytes(),
+             "upload payload is larger than the destination buffer");
+  PF_REQUIRE(
+      (destination.usage() & BufferUsageFlags(BufferUsageFlagBits::TransferDst)).val() !=
+          0,
+      "destination buffer is not created with transfer destination usage");
+  PF_REQUIRE(!staging.is_null(), "staging buffer handle is null");
+  PF_REQUIRE(staging.is_host_mapped(), "staging buffer is not host mapped");
+  PF_REQUIRE(
+      (staging.usage() & BufferUsageFlags(BufferUsageFlagBits::TransferSrc)).val() != 0,
+      "staging buffer is not created with transfer source usage");
+  PF_REQUIRE(static_cast<std::uint64_t>(bytes.size) <= staging.size_bytes(),
+             "upload payload is larger than the staging buffer");
+
+  std::memcpy(staging.host_mapping().data, bytes.data, bytes.size);
+  staging.flush();
+
+  copy_buffer_sync(
+      device, pool, staging.native_buffer(), destination.native_buffer(), bytes.size);
+}
+
+void
+download(const LogicalDevice& device,
+         const CommandPool& pool,
+         Buffer& staging,
+         const Buffer& source,
+         pf::Buffer out) {
+  PF_REQUIRE(!device.is_null(), "logical device handle is null");
+  PF_REQUIRE(!pool.is_null(), "command pool handle is null");
+  PF_REQUIRE(!source.is_null(), "source buffer handle is null");
+  PF_REQUIRE(source.is_bound(), "source buffer is not bound to memory");
+  PF_REQUIRE(out.size != 0, "download storage is empty");
+  PF_REQUIRE(static_cast<std::uint64_t>(out.size) <= source.size_bytes(),
+             "download storage is larger than the source buffer");
+  PF_REQUIRE(
+      (source.usage() & BufferUsageFlags(BufferUsageFlagBits::TransferSrc)).val() != 0,
+      "source buffer is not created with transfer source usage");
+  PF_REQUIRE(!staging.is_null(), "staging buffer handle is null");
+  PF_REQUIRE(staging.is_host_mapped(), "staging buffer is not host mapped");
+  PF_REQUIRE(
+      (staging.usage() & BufferUsageFlags(BufferUsageFlagBits::TransferDst)).val() != 0,
+      "staging buffer is not created with transfer destination usage");
+  PF_REQUIRE(static_cast<std::uint64_t>(out.size) <= staging.size_bytes(),
+             "download storage is larger than the staging buffer");
+
+  copy_buffer_sync(
+      device, pool, source.native_buffer(), staging.native_buffer(), out.size);
+
+  staging.invalidate();
+  std::memcpy(out.data, staging.host_mapping().data, out.size);
 }
 
 } // namespace pf::gpu
