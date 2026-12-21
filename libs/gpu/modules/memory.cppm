@@ -368,7 +368,9 @@ find_class(const DeviceMemoryProperties& properties,
  * memory class satisfying both the requested properties and the buffer's
  * memory class requirements, and binds them. The owner is singular and the
  * handle may be moved; destruction releases both objects and must not overlap
- * device execution that still uses the buffer.
+ * device execution that still uses the buffer. The buffer must not outlive
+ * the logical device it was created on. A mapping is implicitly released when
+ * the memory is freed on destruction.
  */
 class GpuBuffer {
 public:
@@ -463,6 +465,9 @@ public:
                                              m_mapped(other.m_mapped) {
     other.m_buffer = VK_NULL_HANDLE;
     other.m_memory = VK_NULL_HANDLE;
+    other.m_size_bytes = 0;
+    other.m_allocation_size = 0;
+    other.m_memory_flags = MemoryPropertyFlags(MemoryPropertyFlagBits::None);
     other.m_mapped = nullptr;
   }
 
@@ -482,6 +487,9 @@ public:
       m_mapped = other.m_mapped;
       other.m_buffer = VK_NULL_HANDLE;
       other.m_memory = VK_NULL_HANDLE;
+      other.m_size_bytes = 0;
+      other.m_allocation_size = 0;
+      other.m_memory_flags = MemoryPropertyFlags(MemoryPropertyFlagBits::None);
       other.m_mapped = nullptr;
     }
     return *this;
@@ -535,7 +543,7 @@ public:
   flush() {
     PF_REQUIRE(m_mapped != nullptr, "buffer memory is not mapped");
     const VkMappedMemoryRange range{
-        VK_STRUCTURE_TYPE_MAPPED_MEMORY_RANGE, nullptr, m_memory, 0, m_size_bytes};
+        VK_STRUCTURE_TYPE_MAPPED_MEMORY_RANGE, nullptr, m_memory, 0, m_allocation_size};
     throw_on_failure(vkFlushMappedMemoryRanges(m_device, 1, &range));
   }
 
@@ -550,7 +558,7 @@ public:
   invalidate() {
     PF_REQUIRE(m_mapped != nullptr, "buffer memory is not mapped");
     const VkMappedMemoryRange range{
-        VK_STRUCTURE_TYPE_MAPPED_MEMORY_RANGE, nullptr, m_memory, 0, m_size_bytes};
+        VK_STRUCTURE_TYPE_MAPPED_MEMORY_RANGE, nullptr, m_memory, 0, m_allocation_size};
     throw_on_failure(vkInvalidateMappedMemoryRanges(m_device, 1, &range));
   }
 

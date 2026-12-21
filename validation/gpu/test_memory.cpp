@@ -408,6 +408,11 @@ PF_TEST_CASE("logical device exposes its physical device", "[gpu]") {
   CHECK(moved.physical().native_handle() == result->physical.native_handle());
   CHECK(result->device.is_null());
   CHECK(result->device.physical().is_null());
+
+  result->device = std::move(moved);
+  CHECK(result->device.physical().native_handle() == result->physical.native_handle());
+  CHECK(moved.is_null());
+  CHECK(moved.physical().is_null());
 }
 
 PF_TEST_CASE("gpu buffer creation and move", "[gpu]") {
@@ -571,3 +576,122 @@ PF_TEST_CASE("gpu buffer requires valid construction and mapping", "[gpu]") {
 }
 
 #endif
+
+PF_TEST_CASE("gpu buffer move carries a live mapping", "[gpu]") {
+  if (!loader_available()) {
+    SKIP("no vulkan loader present");
+  }
+  pf::gpu::LoaderGuard guard;
+
+  auto instance = make_instance();
+  REQUIRE(instance.has_value());
+
+  const auto result = make_logical_device(*instance);
+  if (!result.has_value()) {
+    SKIP("no compute-capable vulkan device present");
+  }
+
+  const GpuBuffer::Desc desc{
+      .size_bytes = 256,
+      .use = BufferUsageFlags(BufferUsageFlagBits::TransferSrc),
+      .memory = MemoryPropertyFlags(MemoryPropertyFlagBits::HostVisible) |
+                MemoryPropertyFlags(MemoryPropertyFlagBits::HostCoherent)};
+  GpuBuffer buffer{result->device, desc};
+  const std::span<std::byte> bytes = buffer.map();
+  for (std::size_t i = 0; i < bytes.size(); ++i) {
+    bytes[i] = static_cast<std::byte>(255 - i);
+  }
+
+  GpuBuffer moved{std::move(buffer)};
+  CHECK(buffer.is_null());
+  CHECK(buffer.size_bytes() == 0);
+  CHECK(buffer.memory_flags() == MemoryPropertyFlags(MemoryPropertyFlagBits::None));
+  moved.unmap();
+
+  const std::span<std::byte> reread = moved.map();
+  for (std::size_t i = 0; i < reread.size(); ++i) {
+    CHECK(reread[i] == static_cast<std::byte>(255 - i));
+  }
+  // Leaves the mapping live: destruction implicitly releases it.
+}
+
+PF_TEST_CASE("gpu buffer flush covers padded allocations", "[gpu]") {
+  if (!loader_available()) {
+    SKIP("no vulkan loader present");
+  }
+  pf::gpu::LoaderGuard guard;
+
+  auto instance = make_instance();
+  REQUIRE(instance.has_value());
+
+  const auto result = make_logical_device(*instance);
+  if (!result.has_value()) {
+    SKIP("no compute-capable vulkan device present");
+  }
+
+  // Deliberately not a power of two: the allocation the driver reports is
+  // expected to be padded past this size, so flush/invalidate ranges must
+  // cover the whole allocation, not the requested size.
+  const GpuBuffer::Desc desc{
+      .size_bytes = 100,
+      .use = BufferUsageFlags(BufferUsageFlagBits::TransferSrc) |
+             BufferUsageFlags(BufferUsageFlagBits::TransferDst),
+      .memory = MemoryPropertyFlags(MemoryPropertyFlagBits::HostVisible) |
+                MemoryPropertyFlags(MemoryPropertyFlagBits::HostCoherent)};
+  GpuBuffer buffer{result->device, desc};
+  const std::span<std::byte> bytes = buffer.map();
+  REQUIRE(bytes.size() == 100);
+  buffer.flush();
+  buffer.invalidate();
+  buffer.unmap();
+}
+
+PF_TEST_CASE("gpu buffer flush on non-coherent memory", "[gpu]") {
+  if (!loader_available()) {
+    SKIP("no vulkan loader present");
+  }
+  pf::gpu::LoaderGuard guard;
+
+  auto instance = make_instance();
+  REQUIRE(instance.has_value());
+
+  const auto result = make_logical_device(*instance);
+  if (!result.has_value()) {
+    SKIP("no compute-capable vulkan device present");
+  }
+
+  const DeviceMemoryProperties properties{result->physical};
+  bool has_non_coherent = false;
+  for (std::uint32_t i = 0; i < properties.class_count(); ++i) {
+    const auto flags = properties.memory_class(i).flags();
+    const auto visible =
+        (flags & MemoryPropertyFlags(MemoryPropertyFlagBits::HostVisible)).val() != 0;
+    const auto coherent =
+        (flags & MemoryPropertyFlags(MemoryPropertyFlagBits::HostCoherent)).val() != 0;
+    if (visible && !coherent) {
+      has_non_coherent = true;
+      break;
+    }
+  }
+  if (!has_non_coherent) {
+    SKIP("no host-visible non-coherent memory class");
+  }
+
+  const GpuBuffer::Desc desc{
+      .size_bytes = 100,
+      .use = BufferUsageFlags(BufferUsageFlagBits::TransferSrc) |
+             BufferUsageFlags(BufferUsageFlagBits::TransferDst),
+      .memory = MemoryPropertyFlags(MemoryPropertyFlagBits::HostVisible)};
+  GpuBuffer buffer{result->device, desc};
+  const std::span<std::byte> bytes = buffer.map();
+  REQUIRE(bytes.size() == 100);
+  for (std::size_t i = 0; i < bytes.size(); ++i) {
+    bytes[i] = static_cast<std::byte>(i);
+  }
+  buffer.flush();
+  buffer.invalidate();
+  for (std::size_t i = 0; i < bytes.size(); ++i) {
+    CHECK(bytes[i] == static_cast<std::byte>(i));
+  }
+  buffer.unmap();
+}
