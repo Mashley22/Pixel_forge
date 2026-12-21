@@ -42,3 +42,9 @@ add_executable(test_audio_low_level_smoke
 )
 
 add_audio_unit_test(test_audio_low_level_smoke)
+
+add_executable(test_audio_device
+  test_device.cpp
+)
+
+add_audio_unit_test(test_audio_device)
