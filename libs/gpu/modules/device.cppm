@@ -26,6 +26,14 @@ struct QueueRequest {
 };
 
 /**
+ *@brief Invalid queue requests passed to LogicalDevice
+ */
+class QueueRequestError : public Exception {
+public:
+  explicit QueueRequestError(const char* what) PF_NOEXCEPT : Exception(what) {}
+};
+
+/**
  *@brief Owning handle to a Vulkan logical device
  *
  * Creates a device with no features or extensions enabled and the requested
@@ -60,8 +68,9 @@ public:
                          std::span<const QueueRequest> requests) {
     PF_REQUIRE(!physical.is_null(), "physical device handle is null");
     PF_REQUIRE(!requests.empty(), "queue request list is empty");
-    PF_REQUIRE(requests.size() <= QueueFamilyProperties::max_count,
-               "too many queue families requested");
+    if (requests.size() > QueueFamilyProperties::max_count) {
+      throw QueueRequestError("too many queue families requested");
+    }
 
     std::array<QueueFamilyProperties, QueueFamilyProperties::max_count> families{};
     const auto family_count = queue_families(physical, families);
@@ -74,17 +83,20 @@ public:
     for (std::size_t i = 0; i < requests.size(); ++i) {
       const auto family = requests[i].family;
       const auto count = requests[i].count;
+      for (std::size_t j = 0; j < i; ++j) {
+        if (requests[j].family == family) {
+          throw QueueRequestError("duplicate queue family");
+        }
+      }
       PF_REQUIRE(static_cast<std::size_t>(family) < family_count &&
                      static_cast<std::size_t>(family) < families.size(),
                  "queue family index is out of range");
       PF_REQUIRE(count >= 1, "queue count must be at least one");
+      if (priority_offset + count > priorities.size()) {
+        throw QueueRequestError("too many queues requested");
+      }
       PF_REQUIRE(count <= families[family].queue_count(),
                  "queue count exceeds the family's capacity");
-      PF_REQUIRE(priority_offset + count <= priorities.size(),
-                 "too many queues requested");
-      for (std::size_t j = 0; j < i; ++j) {
-        PF_REQUIRE(requests[j].family != family, "duplicate queue family");
-      }
 
       auto& info = queue_infos[i];
       info.sType = VK_STRUCTURE_TYPE_DEVICE_QUEUE_CREATE_INFO;

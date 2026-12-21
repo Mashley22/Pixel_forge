@@ -205,6 +205,38 @@ PF_TEST_CASE("logical device creates queues via queue requests", "[gpu]") {
   }
 }
 
+PF_TEST_CASE("logical device throws on duplicate or excessive queue requests", "[gpu]") {
+  if (!loader_available()) {
+    SKIP("no vulkan loader present");
+  }
+  pf::gpu::LoaderGuard guard;
+
+  auto instance = make_instance();
+  REQUIRE(instance.has_value());
+
+  const std::uint32_t count = instance->count_physical_devices();
+  if (count == 0) {
+    SKIP("no vulkan device present");
+  }
+
+  std::vector<pf::gpu::PhysicalDevice> devices(count);
+  REQUIRE(instance->physical_devices(devices) >= 1u);
+  const pf::gpu::PhysicalDevice physical = devices.front();
+
+  const std::vector<pf::gpu::QueueRequest> duplicates{{0u, 1u}, {0u, 1u}};
+  REQUIRE_THROWS_AS((pf::gpu::LogicalDevice{physical, duplicates}),
+                    pf::gpu::QueueRequestError);
+
+  const std::vector<pf::gpu::QueueRequest> too_many_queues{{0u, 1000u}};
+  REQUIRE_THROWS_AS((pf::gpu::LogicalDevice{physical, too_many_queues}),
+                    pf::gpu::QueueRequestError);
+
+  const std::vector<pf::gpu::QueueRequest> too_many_families(
+      33, pf::gpu::QueueRequest{0u, 1u});
+  REQUIRE_THROWS_AS((pf::gpu::LogicalDevice{physical, too_many_families}),
+                    pf::gpu::QueueRequestError);
+}
+
 #ifdef PIXELFORGE_REQUIRE_THROWS_ON_FAILURE
 
 PF_TEST_CASE("logical device requires a physical device", "[gpu]") {
@@ -232,17 +264,11 @@ PF_TEST_CASE("logical device rejects invalid queue requests", "[gpu]") {
   REQUIRE_PF_REQUIRE_FAIL(
       (pf::gpu::LogicalDevice{physical, std::span<const pf::gpu::QueueRequest>{}}));
 
-  const std::vector<pf::gpu::QueueRequest> duplicates{{0u, 1u}, {0u, 1u}};
-  REQUIRE_PF_REQUIRE_FAIL((pf::gpu::LogicalDevice{physical, duplicates}));
-
   const std::vector<pf::gpu::QueueRequest> out_of_range{{1000u, 1u}};
   REQUIRE_PF_REQUIRE_FAIL((pf::gpu::LogicalDevice{physical, out_of_range}));
 
   const std::vector<pf::gpu::QueueRequest> zero_count{{0u, 0u}};
   REQUIRE_PF_REQUIRE_FAIL((pf::gpu::LogicalDevice{physical, zero_count}));
-
-  const std::vector<pf::gpu::QueueRequest> too_many{{0u, 1000u}};
-  REQUIRE_PF_REQUIRE_FAIL((pf::gpu::LogicalDevice{physical, too_many}));
 }
 
 #endif
