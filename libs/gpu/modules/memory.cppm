@@ -180,6 +180,14 @@ to_native(BufferUsageFlags flags) PF_NOEXCEPT {
 }
 
 /**
+ *@brief Buffer creation parameters
+ */
+struct BufferDesc {
+  std::uint64_t size_bytes{0};
+  BufferUsageFlags use{BufferUsageFlagBits::None};
+};
+
+/**
  *@brief A memory class: the properties of an allocation placed through it,
  * the heap it allocates from, and its index in the owning device's class
  * list, mirroring VkMemoryType
@@ -388,6 +396,8 @@ struct MemoryRequirements {
   std::uint64_t alignment_bytes{1};
 };
 
+class Buffer;
+
 /**
  *@brief Owning handle to a Vulkan device memory allocation
  *
@@ -536,6 +546,21 @@ public:
   }
 
   /**
+   *@brief Create a buffer bound to a region of this reservation
+   *
+   *@pre this reservation and @p device are not null, and @p device is the
+   * one this reservation was created on
+   *@param device logical device that owns this reservation
+   *@param desc size and usage of the buffer to create; it must fit in the
+   * reservation at @p offset_bytes
+   *@param offset_bytes offset into this reservation where the buffer starts
+   */
+  [[nodiscard]] Buffer
+  commit(const LogicalDevice& device,
+         const BufferDesc& desc,
+         std::uint64_t offset_bytes = 0);
+
+  /**
    *@brief Whether this handle owns no memory allocation
    */
   [[nodiscard]] bool
@@ -573,13 +598,8 @@ private:
  */
 class Buffer {
 public:
-  /**
-   *@brief Buffer creation parameters
-   */
-  struct Desc {
-    std::uint64_t size_bytes{0};
-    BufferUsageFlags use{BufferUsageFlagBits::None};
-  };
+  // NOLINTNEXTLINE(readability-identifier-naming) — preserves Buffer::Desc
+  using Desc = BufferDesc;
 
   /**
    *@brief Create a buffer on @p device
@@ -836,6 +856,19 @@ private:
 } // namespace pf::gpu
 
 namespace pf::gpu {
+
+Buffer
+Reservation::commit(const LogicalDevice& device,
+                    const BufferDesc& desc,
+                    std::uint64_t offset_bytes) {
+  PF_REQUIRE(!is_null(), "reservation handle is null");
+  PF_REQUIRE(!device.is_null(), "logical device handle is null");
+  PF_REQUIRE(device.native_handle() == m_device,
+             "logical device does not own this reservation");
+  Buffer buffer{device, desc};
+  buffer.bind(*this, offset_bytes);
+  return buffer;
+}
 
 [[nodiscard]] constexpr std::optional<MemoryClass>
 find_class(const DeviceMemoryProperties& properties,

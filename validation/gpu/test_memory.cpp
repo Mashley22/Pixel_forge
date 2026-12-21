@@ -627,6 +627,60 @@ PF_TEST_CASE("buffer binds and maps at an offset into a reservation", "[gpu]") {
   buffer.unmap();
 }
 
+PF_TEST_CASE("reservation commits a bound buffer", "[gpu]") {
+  if (!loader_available()) {
+    SKIP("no vulkan loader present");
+  }
+  pf::gpu::LoaderGuard guard;
+
+  auto instance = make_instance();
+  REQUIRE(instance.has_value());
+
+  const auto result = make_logical_device(*instance);
+  if (!result.has_value()) {
+    SKIP("no compute-capable vulkan device present");
+  }
+
+  const Buffer::Desc buffer_desc{.size_bytes = 100,
+                                 .use =
+                                     BufferUsageFlags(BufferUsageFlagBits::TransferSrc) |
+                                     BufferUsageFlags(BufferUsageFlagBits::TransferDst)};
+  Buffer probe{result->device, buffer_desc};
+  const auto requirements = probe.memory_requirements();
+  const std::uint64_t offset = requirements.alignment_bytes;
+  const Reservation::Desc memory_desc{
+      .size_bytes = offset + requirements.size_bytes + requirements.alignment_bytes,
+      .memory = MemoryPropertyFlags(MemoryPropertyFlagBits::HostVisible) |
+                MemoryPropertyFlags(MemoryPropertyFlagBits::HostCoherent),
+      .class_index_bits = requirements.class_index_bits};
+  Reservation memory{result->device, memory_desc};
+
+  Buffer committed = memory.commit(result->device, buffer_desc, offset);
+  REQUIRE(committed.is_bound());
+  CHECK(committed.size_bytes() == 100);
+
+  const pf::Buffer bytes = committed.map();
+  REQUIRE(bytes.size == 100);
+  for (std::size_t i = 0; i < bytes.size; ++i) {
+    bytes.data[i] = static_cast<std::byte>(i);
+  }
+  committed.flush();
+  committed.invalidate();
+  for (std::size_t i = 0; i < bytes.size; ++i) {
+    CHECK(bytes.data[i] == static_cast<std::byte>(i));
+  }
+  committed.unmap();
+
+  Reservation whole{result->device,
+                    Reservation::Desc{.size_bytes = requirements.size_bytes,
+                                      .memory = MemoryPropertyFlags(
+                                          MemoryPropertyFlagBits::DeviceLocal),
+                                      .class_index_bits = requirements.class_index_bits}};
+  Buffer at_zero = whole.commit(result->device, buffer_desc);
+  CHECK(at_zero.is_bound());
+  CHECK(at_zero.size_bytes() == 100);
+}
+
 PF_TEST_CASE("host-visible buffer binding and mapping round trip", "[gpu]") {
   if (!loader_available()) {
     SKIP("no vulkan loader present");
@@ -763,6 +817,7 @@ PF_TEST_CASE("buffers and reservations require valid construction and binding", 
   REQUIRE_PF_REQUIRE_FAIL(buffer.bind(good));
   CHECK_FALSE(buffer.is_bound());
   REQUIRE_PF_REQUIRE_FAIL(good.memory_class());
+  REQUIRE_PF_REQUIRE_FAIL(good.commit(owner, valid_buffer));
 
   Buffer moved_buffer{std::move(buffer)};
   REQUIRE_PF_REQUIRE_FAIL(buffer.bind(moved_from));
