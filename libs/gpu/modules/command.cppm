@@ -1,0 +1,333 @@
+module;
+
+#include <array>
+#include <concepts>
+#include <cstddef>
+#include <cstdint>
+#include <span>
+#include <type_traits>
+#include <utility>
+
+#include <PixelForge/core/macros.hpp>
+#include <volk.h>
+
+export module PixelForge.gpu:command;
+
+import PixelForge.core;
+import :instance;
+import :device;
+
+export namespace pf::gpu {
+
+/**
+ *@brief Non-owning handle to a device queue and the family it belongs to
+ */
+class Queue {
+public:
+  constexpr Queue() PF_NOEXCEPT = default;
+  constexpr Queue(VkQueue handle, std::uint32_t queue_family) PF_NOEXCEPT
+    : m_handle(handle),
+      m_queue_family(queue_family) {}
+
+  /**
+   *@brief Queue at the given index of a family enabled at device creation
+   *
+   * The returned queue remembers @p family.
+   *
+   *@param family queue family index enabled at device creation
+   *@param index queue index within that family
+   *@pre this device is not null and the family/index were enabled at creation
+   */
+  Queue(const LogicalDevice& device, std::uint32_t family, std::uint32_t index = 0)
+    : m_queue_family(family) {
+    PF_REQUIRE(!device.is_null(), "logical device handle is null");
+    VkQueue handle = VK_NULL_HANDLE;
+    vkGetDeviceQueue(device.native_handle(), family, index, &handle);
+    if (handle == VK_NULL_HANDLE) {
+      throw VulkanError{VK_ERROR_UNKNOWN, "queue handle is null"};
+    }
+    m_handle = handle;
+  }
+
+  [[nodiscard]] constexpr VkQueue
+  native_handle() const PF_NOEXCEPT {
+    return m_handle;
+  }
+
+  /**
+   *@brief Queue family this queue belongs to
+   *
+   * A null (default-constructed) queue reports family zero.
+   */
+  [[nodiscard]] constexpr std::uint32_t
+  queue_family() const PF_NOEXCEPT {
+    return m_queue_family;
+  }
+
+  [[nodiscard]] constexpr bool
+  is_null() const PF_NOEXCEPT {
+    return m_handle == VK_NULL_HANDLE;
+  }
+
+private:
+  VkQueue m_handle{VK_NULL_HANDLE};
+  std::uint32_t m_queue_family{0};
+};
+
+/**
+ *@brief Owning handle to a Vulkan command pool
+ *
+ * Creates a pool for the given queue family with no flags: command buffers
+ * are reclaimed with reset(), matching the arena-reset-per-frame decision.
+ * The owner is singular and the handle may be moved; destruction destroys
+ * the pool and must not overlap device execution that still uses its
+ * command buffers. The pool must not outlive the logical device it was
+ * created on.
+ */
+class CommandPool {
+public:
+  /**
+   *@brief Create a command pool for @p queue_family on @p device
+   *
+   * The family does not need to have been enabled at device creation, but
+   * command buffers from this pool must be submitted to a queue of that
+   * family (see LogicalDevice::queue).
+   *
+   *@pre @p device is not null and @p queue_family indexes one of the
+   * physical device's queue families
+   *@param device logical device to create the pool on
+   *@param queue_family queue family the pool records command buffers for
+   */
+  explicit CommandPool(const LogicalDevice& device, std::uint32_t queue_family)
+    : m_device(device.native_handle()), m_queue_family(queue_family) {
+    PF_REQUIRE(!device.is_null(), "logical device handle is null");
+    PF_REQUIRE(queue_family < count_queue_families(device.physical()),
+               "queue family index is out of range");
+
+    VkCommandPoolCreateInfo create_info{};
+    create_info.sType = VK_STRUCTURE_TYPE_COMMAND_POOL_CREATE_INFO;
+    create_info.queueFamilyIndex = m_queue_family;
+    throw_on_failure(vkCreateCommandPool(m_device, &create_info, nullptr, &m_pool));
+  }
+
+  /**
+   *@brief Create a command pool for the family of @p queue on @p device
+   *
+   *@pre @p device is not null and @p queue is not null
+   *@param device logical device to create the pool on
+   *@param queue queue whose family the pool records command buffers for
+   */
+  explicit CommandPool(const LogicalDevice& device, Queue queue)
+    : CommandPool(device, queue_family_of_(queue)) {}
+
+  /**
+   *@brief Destroy the pool on destruction
+   */
+  ~CommandPool() {
+    if (m_pool != VK_NULL_HANDLE) {
+      vkDestroyCommandPool(m_device, m_pool, nullptr);
+    }
+  }
+
+  /**
+   *@brief Non-copyable: a Vulkan command pool has a single owner
+   */
+  CommandPool(const CommandPool&) PF_NOEXCEPT = delete;
+
+  /**
+   *@brief Non-copyable: a Vulkan command pool has a single owner
+   */
+  CommandPool&
+  operator=(const CommandPool&) PF_NOEXCEPT = delete;
+
+  /**
+   *@brief Move-construct from another pool, leaving it empty
+   */
+  CommandPool(CommandPool&& other) PF_NOEXCEPT : m_device(other.m_device),
+                                                 m_queue_family(other.m_queue_family),
+                                                 m_pool(other.m_pool) {
+    other.m_queue_family = 0;
+    other.m_pool = VK_NULL_HANDLE;
+  }
+
+  /**
+   *@brief Move-assign from another pool, releasing any pool already held
+   */
+  CommandPool&
+  operator=(CommandPool&& other) PF_NOEXCEPT {
+    if (this != &other) {
+      if (m_pool != VK_NULL_HANDLE) {
+        vkDestroyCommandPool(m_device, m_pool, nullptr);
+      }
+      m_device = other.m_device;
+      m_queue_family = other.m_queue_family;
+      m_pool = other.m_pool;
+      other.m_queue_family = 0;
+      other.m_pool = VK_NULL_HANDLE;
+    }
+    return *this;
+  }
+
+  /**
+   *@brief Reclaim every command buffer allocated from this pool
+   *
+   * The per-frame reset of the arena scheme: all pool command buffers move
+   * back to the initial state. Must not overlap device execution that still
+   * uses them.
+   *
+   *@pre the pool is not null
+   */
+  void
+  reset() {
+    PF_REQUIRE(!is_null(), "command pool handle is null");
+    throw_on_failure(vkResetCommandPool(m_device, m_pool, 0));
+  }
+
+  /**
+   *@brief Queue family this pool records command buffers for
+   *
+   * A null (moved-from) pool reports family zero.
+   */
+  [[nodiscard]] constexpr std::uint32_t
+  queue_family() const PF_NOEXCEPT {
+    return m_queue_family;
+  }
+
+  /**
+   *@brief Raw Vulkan command pool handle
+   */
+  [[nodiscard]] VkCommandPool
+  native_handle() const PF_NOEXCEPT {
+    return m_pool;
+  }
+
+  [[nodiscard]] VkDevice
+  native_device() const PF_NOEXCEPT {
+    return m_device;
+  }
+
+  /**
+   *@brief Whether this handle owns no Vulkan command pool
+   */
+  [[nodiscard]] bool
+  is_null() const PF_NOEXCEPT {
+    return m_pool == VK_NULL_HANDLE;
+  }
+
+private:
+  [[nodiscard]] static std::uint32_t
+  queue_family_of_(Queue queue) PF_NOEXCEPT {
+    PF_REQUIRE(!queue.is_null(), "queue handle is null");
+    return queue.queue_family();
+  }
+
+  VkDevice m_device{VK_NULL_HANDLE};
+  std::uint32_t m_queue_family{0};
+  VkCommandPool m_pool{VK_NULL_HANDLE};
+};
+
+template <std::size_t N = 1>
+class CommandBuffers {
+  static_assert(N > 0);
+
+public:
+  explicit CommandBuffers(PF_LIFETIMEBOUND const CommandPool& pool)
+    : m_device(pool.native_device()), m_pool(pool.native_handle()) {
+    VkCommandBufferAllocateInfo allocate_info{};
+    allocate_info.sType = VK_STRUCTURE_TYPE_COMMAND_BUFFER_ALLOCATE_INFO;
+    allocate_info.commandPool = pool.native_handle();
+    allocate_info.level = VK_COMMAND_BUFFER_LEVEL_PRIMARY;
+    allocate_info.commandBufferCount = N;
+    throw_on_failure(
+        vkAllocateCommandBuffers(pool.native_device(), &allocate_info, m_buffers.data()));
+  }
+
+  CommandBuffers() PF_NOEXCEPT = default;
+
+  CommandBuffers(const CommandBuffers&) PF_NOEXCEPT = delete;
+
+  CommandBuffers&
+  operator=(const CommandBuffers&) PF_NOEXCEPT = delete;
+
+  CommandBuffers(CommandBuffers&& other) PF_NOEXCEPT : m_device(other.m_device),
+                                                       m_pool(other.m_pool),
+                                                       m_buffers(other.m_buffers) {
+    other.m_device = VK_NULL_HANDLE;
+    other.m_pool = VK_NULL_HANDLE;
+    other.m_buffers.fill(VK_NULL_HANDLE);
+  }
+
+  CommandBuffers&
+  operator=(CommandBuffers&& other) PF_NOEXCEPT {
+    if (this != &other) {
+      if (!is_null()) {
+        vkFreeCommandBuffers(m_device, m_pool, N, m_buffers.data());
+      }
+      m_device = other.m_device;
+      m_pool = other.m_pool;
+      m_buffers = other.m_buffers;
+      other.m_device = VK_NULL_HANDLE;
+      other.m_pool = VK_NULL_HANDLE;
+      other.m_buffers.fill(VK_NULL_HANDLE);
+    }
+    return *this;
+  }
+
+  ~CommandBuffers() PF_NOEXCEPT {
+    if (!is_null()) {
+      vkFreeCommandBuffers(m_device, m_pool, N, m_buffers.data());
+    }
+  }
+
+  [[nodiscard]] constexpr bool
+  is_null() const PF_NOEXCEPT {
+    return m_buffers[0] == VK_NULL_HANDLE;
+  }
+
+  [[nodiscard]] constexpr std::span<const VkCommandBuffer, N>
+  native_handle() const PF_NOEXCEPT {
+    return m_buffers;
+  }
+
+  template <typename Fn>
+    requires std::invocable<Fn, CommandBuffers&, std::size_t&> ||
+             std::invocable<Fn, CommandBuffers&>
+  decltype(auto)
+  record(Fn&& fn, std::size_t buffer_index = 0) {
+    PF_REQUIRE(buffer_index < N);
+    const auto buffer = native_handle()[buffer_index];
+    PF_REQUIRE(buffer != VK_NULL_HANDLE);
+
+    VkCommandBufferBeginInfo begin_info{};
+    begin_info.sType = VK_STRUCTURE_TYPE_COMMAND_BUFFER_BEGIN_INFO;
+    begin_info.flags = VK_COMMAND_BUFFER_USAGE_ONE_TIME_SUBMIT_BIT;
+    throw_on_failure(vkBeginCommandBuffer(buffer, &begin_info),
+                     "Failed to start recording command buffer");
+
+    const auto invoke_and_end = [&]<typename... Args>(Args&&... args) -> decltype(auto) {
+      if constexpr (std::is_void_v<std::invoke_result_t<Fn, Args...>>) {
+        std::forward<Fn>(fn)(std::forward<Args>(args)...);
+        throw_on_failure(vkEndCommandBuffer(buffer),
+                         "Failed to stop recording command buffer");
+      } else {
+        decltype(auto) result = std::forward<Fn>(fn)(std::forward<Args>(args)...);
+        throw_on_failure(vkEndCommandBuffer(buffer),
+                         "Failed to stop recording command buffer");
+        return result;
+      }
+    };
+
+    if constexpr (std::invocable<Fn, CommandBuffers&, std::size_t&>) {
+      return invoke_and_end(*this, buffer_index);
+    } else {
+      return invoke_and_end(*this);
+    }
+  }
+
+private:
+  VkDevice m_device{VK_NULL_HANDLE};
+  VkCommandPool m_pool{VK_NULL_HANDLE};
+  std::array<VkCommandBuffer, N> m_buffers{VK_NULL_HANDLE};
+};
+
+} // namespace pf::gpu

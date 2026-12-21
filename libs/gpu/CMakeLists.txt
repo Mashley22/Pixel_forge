@@ -21,9 +21,9 @@ if(PIXELFORGE_TEST)
 endif()
 
 target_cxx_modules_public(PixelForge_gpu
-  modules/types.cppm
+  modules/command.cppm
   modules/instance.cppm
-  modules/queue.cppm
+  modules/queue_families.cppm
   modules/device.cppm
   modules/sync.cppm
   modules/memory.cppm

@@ -1,8 +1,8 @@
 export module PixelForge.gpu;
 
-export import :types;
+export import :command;
 export import :instance;
-export import :queue;
+export import :queue_families;
 export import :device;
 export import :sync;
 export import :memory;
