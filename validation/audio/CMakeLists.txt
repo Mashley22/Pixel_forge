@@ -36,3 +36,9 @@ target_compile_definitions(test_audio_engine PRIVATE
 )
 
 add_audio_unit_test(test_audio_engine)
+
+add_executable(test_audio_low_level_smoke
+  test_low_level_smoke.cpp
+)
+
+add_audio_unit_test(test_audio_low_level_smoke)
