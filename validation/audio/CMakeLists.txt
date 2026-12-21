@@ -48,3 +48,14 @@ add_executable(test_audio_device
 )
 
 add_audio_unit_test(test_audio_device)
+
+add_executable(test_audio_decoder
+  test_decoder.cpp
+)
+
+target_compile_definitions(test_audio_decoder PRIVATE
+  PF_AUDIO_TEST_SOUND_PATH="${CMAKE_CURRENT_SOURCE_DIR}/test_sound.wav"
+)
+
+add_audio_unit_test(test_audio_decoder)
+
