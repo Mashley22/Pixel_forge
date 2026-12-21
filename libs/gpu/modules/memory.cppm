@@ -831,9 +831,17 @@ public:
   void
   invalidate() {
     PF_REQUIRE(m_mapped != nullptr, "buffer memory is not mapped");
-    const VkMappedMemoryRange range{
-        VK_STRUCTURE_TYPE_MAPPED_MEMORY_RANGE, nullptr, m_memory, m_offset, m_size_bytes};
-    throw_on_failure(vkInvalidateMappedMemoryRanges(m_device, 1, &range));
+
+    if ((m_memory_class.flags() &
+         MemoryPropertyFlags(MemoryPropertyFlagBits::HostCoherent))
+            .val() != 0) {
+      const VkMappedMemoryRange range{VK_STRUCTURE_TYPE_MAPPED_MEMORY_RANGE,
+                                      nullptr,
+                                      m_memory,
+                                      m_offset,
+                                      m_size_bytes};
+      throw_on_failure(vkInvalidateMappedMemoryRanges(m_device, 1, &range));
+    }
   }
 
   /**

@@ -32,7 +32,8 @@ public:
    *@param index queue index within that family
    *@pre this device is not null and the family/index were enabled at creation
    */
-  Queue(const LogicalDevice& device, std::uint32_t family, std::uint32_t index = 0) : m_queue_family(family) {
+  Queue(const LogicalDevice& device, std::uint32_t family, std::uint32_t index = 0)
+    : m_queue_family(family) {
     PF_REQUIRE(!device.is_null(), "logical device handle is null");
     VkQueue handle = VK_NULL_HANDLE;
     vkGetDeviceQueue(device.native_handle(), family, index, &handle);
@@ -41,7 +42,6 @@ public:
     }
     m_handle = handle;
   }
-
 
   [[nodiscard]] constexpr VkQueue
   native_handle() const PF_NOEXCEPT {

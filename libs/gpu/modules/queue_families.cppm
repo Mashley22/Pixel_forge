@@ -92,7 +92,6 @@ private:
   std::uint32_t m_queue_count{0};
 };
 
-
 [[nodiscard]] constexpr QueueFamilyProperties
 from_native(const VkQueueFamilyProperties& properties) PF_NOEXCEPT {
   return QueueFamilyProperties{pf::gpu::from_native(properties.queueFlags),
