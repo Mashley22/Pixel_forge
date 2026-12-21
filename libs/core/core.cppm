@@ -13,3 +13,4 @@ export import :log.logger_ref;
 export import :log.backend.console;
 export import :log.backend.combined;
 export import :job;
+export import :worker;
