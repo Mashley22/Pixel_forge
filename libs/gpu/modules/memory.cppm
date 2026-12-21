@@ -174,6 +174,40 @@ public:
   constexpr DeviceMemoryProperties() PF_NOEXCEPT = default;
 
   /**
+   *@brief Query the memory types and heaps of a physical device
+   *
+   *@pre @p physical is not null
+   *@param physical physical device to query
+   */
+  explicit DeviceMemoryProperties(PhysicalDevice physical) PF_NOEXCEPT {
+    PF_REQUIRE(!physical.is_null(), "physical device handle is null");
+
+    VkPhysicalDeviceMemoryProperties native{};
+    vkGetPhysicalDeviceMemoryProperties(physical.native_handle(), &native);
+
+    const auto type_count =
+        std::min(native.memoryTypeCount, static_cast<std::uint32_t>(max_types));
+    const auto heap_count =
+        std::min(native.memoryHeapCount, static_cast<std::uint32_t>(max_heaps));
+
+    std::array<MemoryType, max_types> types{};
+    for (std::uint32_t i = 0; i < type_count; ++i) {
+      types[i] = MemoryType{
+          MemoryPropertyFlags(from_native(static_cast<VkMemoryPropertyFlagBits>(
+              native.memoryTypes[i].propertyFlags))),
+          native.memoryTypes[i].heapIndex};
+    }
+    std::array<MemoryHeap, max_heaps> heaps{};
+    for (std::uint32_t i = 0; i < heap_count; ++i) {
+      heaps[i] = MemoryHeap{native.memoryHeaps[i].size,
+                            MemoryHeapFlags(from_native(static_cast<VkMemoryHeapFlagBits>(
+                                native.memoryHeaps[i].flags)))};
+    }
+    *this = DeviceMemoryProperties{std::span<const MemoryType>{types.data(), type_count},
+                                   std::span<const MemoryHeap>{heaps.data(), heap_count}};
+  }
+
+  /**
    *@brief Build from the first entries of the given types and heaps
    *
    *@pre @p types and @p heaps fit within max_types and max_heaps
@@ -246,16 +280,6 @@ private:
 find_type(const DeviceMemoryProperties& properties,
           MemoryPropertyFlags required) PF_NOEXCEPT;
 
-/**
- *@brief Fill @p out with the memory types and heaps of @p physical
- *
- *@param physical physical device to query
- *@param out storage for the memory properties
- *@pre @p physical is not null
- */
-void
-memory_properties(PhysicalDevice physical, DeviceMemoryProperties& out) PF_NOEXCEPT;
-
 } // namespace pf::gpu
 
 namespace pf::gpu {
@@ -270,37 +294,6 @@ find_type(const DeviceMemoryProperties& properties,
     }
   }
   return std::nullopt;
-}
-
-void
-memory_properties(PhysicalDevice physical, DeviceMemoryProperties& out) PF_NOEXCEPT {
-  PF_REQUIRE(!physical.is_null(), "physical device handle is null");
-
-  VkPhysicalDeviceMemoryProperties native{};
-  vkGetPhysicalDeviceMemoryProperties(physical.native_handle(), &native);
-
-  const auto type_count =
-      std::min(native.memoryTypeCount,
-               static_cast<std::uint32_t>(DeviceMemoryProperties::max_types));
-  const auto heap_count =
-      std::min(native.memoryHeapCount,
-               static_cast<std::uint32_t>(DeviceMemoryProperties::max_heaps));
-
-  std::array<MemoryType, DeviceMemoryProperties::max_types> types{};
-  for (std::uint32_t i = 0; i < type_count; ++i) {
-    types[i] =
-        MemoryType{MemoryPropertyFlags(from_native(static_cast<VkMemoryPropertyFlagBits>(
-                       native.memoryTypes[i].propertyFlags))),
-                   native.memoryTypes[i].heapIndex};
-  }
-  std::array<MemoryHeap, DeviceMemoryProperties::max_heaps> heaps{};
-  for (std::uint32_t i = 0; i < heap_count; ++i) {
-    heaps[i] = MemoryHeap{native.memoryHeaps[i].size,
-                          MemoryHeapFlags(from_native(static_cast<VkMemoryHeapFlagBits>(
-                              native.memoryHeaps[i].flags)))};
-  }
-  out = DeviceMemoryProperties{std::span<const MemoryType>{types.data(), type_count},
-                               std::span<const MemoryHeap>{heaps.data(), heap_count}};
 }
 
 } // namespace pf::gpu

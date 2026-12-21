@@ -190,9 +190,7 @@ PF_TEST_CASE("find memory type on synthetic properties", "[gpu]") {
 #ifdef PIXELFORGE_REQUIRE_THROWS_ON_FAILURE
 
 PF_TEST_CASE("memory properties require a physical device handle", "[gpu]") {
-  DeviceMemoryProperties properties{};
-  REQUIRE_PF_REQUIRE_FAIL(
-      pf::gpu::memory_properties(pf::gpu::PhysicalDevice{}, properties));
+  REQUIRE_PF_REQUIRE_FAIL(DeviceMemoryProperties{pf::gpu::PhysicalDevice{}});
 }
 
 PF_TEST_CASE("device memory properties bounds", "[gpu]") {
@@ -228,8 +226,7 @@ PF_TEST_CASE("memory properties enumeration", "[gpu]") {
     SKIP("no vulkan device present");
   }
 
-  DeviceMemoryProperties properties{};
-  pf::gpu::memory_properties(*physical, properties);
+  const DeviceMemoryProperties properties{*physical};
 
   REQUIRE(properties.type_count() >= 1u);
   REQUIRE(properties.heap_count() >= 1u);
@@ -256,8 +253,7 @@ PF_TEST_CASE("find memory type by required properties", "[gpu]") {
     SKIP("no vulkan device present");
   }
 
-  DeviceMemoryProperties properties{};
-  pf::gpu::memory_properties(*physical, properties);
+  const DeviceMemoryProperties properties{*physical};
 
   const auto host_visible = pf::gpu::find_type(
       properties, MemoryPropertyFlags(MemoryPropertyFlagBits::HostVisible));
