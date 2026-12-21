@@ -875,7 +875,7 @@ upload(const LogicalDevice& device,
        const CommandPool& pool,
        Buffer& staging,
        const Buffer& destination,
-       std::span<const std::byte> bytes);
+       pf::BufferView bytes);
 
 /**
  *@brief Copy bytes out of a device buffer through @p staging
@@ -903,7 +903,7 @@ download(const LogicalDevice& device,
          const CommandPool& pool,
          Buffer& staging,
          const Buffer& source,
-         std::span<std::byte> out);
+         pf::Buffer out);
 
 } // namespace pf::gpu
 
@@ -970,13 +970,13 @@ upload(const LogicalDevice& device,
        const CommandPool& pool,
        Buffer& staging,
        const Buffer& destination,
-       std::span<const std::byte> bytes) {
+       pf::BufferView bytes) {
   PF_REQUIRE(!device.is_null(), "logical device handle is null");
   PF_REQUIRE(!pool.is_null(), "command pool handle is null");
   PF_REQUIRE(!destination.is_null(), "destination buffer handle is null");
   PF_REQUIRE(destination.is_bound(), "destination buffer is not bound to memory");
-  PF_REQUIRE(!bytes.empty(), "upload payload is empty");
-  PF_REQUIRE(static_cast<std::uint64_t>(bytes.size()) <= destination.size_bytes(),
+  PF_REQUIRE(bytes.size != 0, "upload payload is empty");
+  PF_REQUIRE(static_cast<std::uint64_t>(bytes.size) <= destination.size_bytes(),
              "upload payload is larger than the destination buffer");
   PF_REQUIRE(
       (destination.usage() & BufferUsageFlags(BufferUsageFlagBits::TransferDst)).val() !=
@@ -987,16 +987,16 @@ upload(const LogicalDevice& device,
   PF_REQUIRE(
       (staging.usage() & BufferUsageFlags(BufferUsageFlagBits::TransferSrc)).val() != 0,
       "staging buffer is not created with transfer source usage");
-  PF_REQUIRE(static_cast<std::uint64_t>(bytes.size()) <= staging.size_bytes(),
+  PF_REQUIRE(static_cast<std::uint64_t>(bytes.size) <= staging.size_bytes(),
              "upload payload is larger than the staging buffer");
 
   const pf::Buffer mapped = staging.map();
-  std::memcpy(mapped.data, bytes.data(), bytes.size());
+  std::memcpy(mapped.data, bytes.data, bytes.size);
   staging.flush();
   staging.unmap();
 
   copy_buffer_sync(
-      device, pool, staging.native_buffer(), destination.native_buffer(), bytes.size());
+      device, pool, staging.native_buffer(), destination.native_buffer(), bytes.size);
 }
 
 void
@@ -1004,13 +1004,13 @@ download(const LogicalDevice& device,
          const CommandPool& pool,
          Buffer& staging,
          const Buffer& source,
-         std::span<std::byte> out) {
+         pf::Buffer out) {
   PF_REQUIRE(!device.is_null(), "logical device handle is null");
   PF_REQUIRE(!pool.is_null(), "command pool handle is null");
   PF_REQUIRE(!source.is_null(), "source buffer handle is null");
   PF_REQUIRE(source.is_bound(), "source buffer is not bound to memory");
-  PF_REQUIRE(!out.empty(), "download storage is empty");
-  PF_REQUIRE(static_cast<std::uint64_t>(out.size()) <= source.size_bytes(),
+  PF_REQUIRE(out.size != 0, "download storage is empty");
+  PF_REQUIRE(static_cast<std::uint64_t>(out.size) <= source.size_bytes(),
              "download storage is larger than the source buffer");
   PF_REQUIRE(
       (source.usage() & BufferUsageFlags(BufferUsageFlagBits::TransferSrc)).val() != 0,
@@ -1020,15 +1020,15 @@ download(const LogicalDevice& device,
   PF_REQUIRE(
       (staging.usage() & BufferUsageFlags(BufferUsageFlagBits::TransferDst)).val() != 0,
       "staging buffer is not created with transfer destination usage");
-  PF_REQUIRE(static_cast<std::uint64_t>(out.size()) <= staging.size_bytes(),
+  PF_REQUIRE(static_cast<std::uint64_t>(out.size) <= staging.size_bytes(),
              "download storage is larger than the staging buffer");
 
   copy_buffer_sync(
-      device, pool, source.native_buffer(), staging.native_buffer(), out.size());
+      device, pool, source.native_buffer(), staging.native_buffer(), out.size);
 
   const pf::Buffer mapped = staging.map();
   staging.invalidate();
-  std::memcpy(out.data(), mapped.data, out.size());
+  std::memcpy(out.data, mapped.data, out.size);
   staging.unmap();
 }
 

@@ -871,80 +871,90 @@ PF_TEST_CASE("upload and download require valid arguments", "[gpu]") {
   std::array<std::byte, 256> storage{};
   const std::array<std::byte, 512> oversized_payload{};
   std::array<std::byte, 512> oversized_storage{};
+  const pf::BufferView payload_view = pf::BufferView::from(payload);
+  pf::Buffer storage_view = pf::Buffer::from(storage);
+  const pf::BufferView oversized_payload_view = pf::BufferView::from(oversized_payload);
+  pf::Buffer oversized_storage_view = pf::Buffer::from(oversized_storage);
 
   auto [upload_staging, upload_memory] =
       make_bound_staging(owner, BufferUsageFlagBits::TransferSrc, 256);
   auto [download_staging, download_memory] =
       make_bound_staging(owner, BufferUsageFlagBits::TransferDst, 256);
 
-  REQUIRE_PF_REQUIRE_FAIL(upload(result->device, pool, upload_staging, buffer, payload));
   REQUIRE_PF_REQUIRE_FAIL(
-      download(result->device, pool, download_staging, buffer, storage));
+      upload(result->device, pool, upload_staging, buffer, payload_view));
+  REQUIRE_PF_REQUIRE_FAIL(
+      download(result->device, pool, download_staging, buffer, storage_view));
 
   REQUIRE_PF_REQUIRE_FAIL(
-      upload(owner, pool, upload_staging, buffer, std::span<const std::byte>{}));
+      upload(owner, pool, upload_staging, buffer, pf::BufferView::null()));
   REQUIRE_PF_REQUIRE_FAIL(
-      download(owner, pool, download_staging, buffer, std::span<std::byte>{}));
+      download(owner, pool, download_staging, buffer, pf::Buffer::null()));
 
-  REQUIRE_PF_REQUIRE_FAIL(upload(owner, pool, upload_staging, buffer, oversized_payload));
   REQUIRE_PF_REQUIRE_FAIL(
-      download(owner, pool, download_staging, buffer, oversized_storage));
+      upload(owner, pool, upload_staging, buffer, oversized_payload_view));
+  REQUIRE_PF_REQUIRE_FAIL(
+      download(owner, pool, download_staging, buffer, oversized_storage_view));
 
   const Buffer::Desc source_only{
       .size_bytes = 256, .use = BufferUsageFlags(BufferUsageFlagBits::TransferSrc)};
   const Buffer no_transfer_destination{owner, source_only};
   REQUIRE_PF_REQUIRE_FAIL(
-      upload(owner, pool, upload_staging, no_transfer_destination, payload));
+      upload(owner, pool, upload_staging, no_transfer_destination, payload_view));
 
   const Buffer::Desc destination_only{
       .size_bytes = 256, .use = BufferUsageFlags(BufferUsageFlagBits::TransferDst)};
   const Buffer no_transfer_source{owner, destination_only};
   REQUIRE_PF_REQUIRE_FAIL(
-      download(owner, pool, download_staging, no_transfer_source, storage));
+      download(owner, pool, download_staging, no_transfer_source, storage_view));
 
-  REQUIRE_PF_REQUIRE_FAIL(upload(owner, pool, download_staging, buffer, payload));
-  REQUIRE_PF_REQUIRE_FAIL(download(owner, pool, upload_staging, buffer, storage));
+  REQUIRE_PF_REQUIRE_FAIL(upload(owner, pool, download_staging, buffer, payload_view));
+  REQUIRE_PF_REQUIRE_FAIL(download(owner, pool, upload_staging, buffer, storage_view));
 
   auto [small_upload_staging, small_upload_memory] =
       make_bound_staging(owner, BufferUsageFlagBits::TransferSrc, 128);
-  REQUIRE_PF_REQUIRE_FAIL(upload(owner, pool, small_upload_staging, buffer, payload));
+  REQUIRE_PF_REQUIRE_FAIL(
+      upload(owner, pool, small_upload_staging, buffer, payload_view));
   auto [small_download_staging, small_download_memory] =
       make_bound_staging(owner, BufferUsageFlagBits::TransferDst, 128);
-  REQUIRE_PF_REQUIRE_FAIL(download(owner, pool, small_download_staging, buffer, storage));
+  REQUIRE_PF_REQUIRE_FAIL(
+      download(owner, pool, small_download_staging, buffer, storage_view));
 
   Buffer unbound_staging{
       owner,
       Buffer::Desc{.size_bytes = 256,
                    .use = BufferUsageFlags(BufferUsageFlagBits::TransferSrc)}};
-  REQUIRE_PF_REQUIRE_FAIL(upload(owner, pool, unbound_staging, buffer, payload));
+  REQUIRE_PF_REQUIRE_FAIL(upload(owner, pool, unbound_staging, buffer, payload_view));
   Buffer unbound_download_staging{
       owner,
       Buffer::Desc{.size_bytes = 256,
                    .use = BufferUsageFlags(BufferUsageFlagBits::TransferDst)}};
   REQUIRE_PF_REQUIRE_FAIL(
-      download(owner, pool, unbound_download_staging, buffer, storage));
+      download(owner, pool, unbound_download_staging, buffer, storage_view));
 
   Buffer unbound_destination{
       owner,
       Buffer::Desc{.size_bytes = 256,
                    .use = BufferUsageFlags(BufferUsageFlagBits::TransferDst)}};
   REQUIRE_PF_REQUIRE_FAIL(
-      upload(owner, pool, upload_staging, unbound_destination, payload));
+      upload(owner, pool, upload_staging, unbound_destination, payload_view));
   Buffer unbound_source{
       owner,
       Buffer::Desc{.size_bytes = 256,
                    .use = BufferUsageFlags(BufferUsageFlagBits::TransferSrc)}};
   REQUIRE_PF_REQUIRE_FAIL(
-      download(owner, pool, download_staging, unbound_source, storage));
+      download(owner, pool, download_staging, unbound_source, storage_view));
 
   CommandPool moved_pool{std::move(pool)};
-  REQUIRE_PF_REQUIRE_FAIL(upload(owner, pool, upload_staging, buffer, payload));
+  REQUIRE_PF_REQUIRE_FAIL(upload(owner, pool, upload_staging, buffer, payload_view));
 
   Buffer moved_staging{std::move(upload_staging)};
-  REQUIRE_PF_REQUIRE_FAIL(upload(owner, moved_pool, upload_staging, buffer, payload));
+  REQUIRE_PF_REQUIRE_FAIL(
+      upload(owner, moved_pool, upload_staging, buffer, payload_view));
 
   Buffer moved_buffer{std::move(buffer)};
-  REQUIRE_PF_REQUIRE_FAIL(upload(owner, moved_pool, download_staging, buffer, payload));
+  REQUIRE_PF_REQUIRE_FAIL(
+      upload(owner, moved_pool, download_staging, buffer, payload_view));
 }
 
 PF_TEST_CASE("buffers reject binding more than once", "[gpu]") {
@@ -1128,13 +1138,15 @@ PF_TEST_CASE("staging upload and download round trip", "[gpu]") {
   }
   auto [upload_staging, upload_memory] = make_bound_staging(
       result->device, BufferUsageFlagBits::TransferSrc, pattern.size());
-  upload(result->device, pool, upload_staging, device_buffer, pattern);
+  const pf::BufferView pattern_view = pf::BufferView::from(pattern);
+  upload(result->device, pool, upload_staging, device_buffer, pattern_view);
 
   pool.reset();
 
   std::array<std::byte, 100> read_back{};
+  pf::Buffer read_back_view = pf::Buffer::from(read_back);
   auto [download_staging, download_memory] = make_bound_staging(
       result->device, BufferUsageFlagBits::TransferDst, read_back.size());
-  download(result->device, pool, download_staging, device_buffer, read_back);
+  download(result->device, pool, download_staging, device_buffer, read_back_view);
   CHECK(read_back == pattern);
 }
