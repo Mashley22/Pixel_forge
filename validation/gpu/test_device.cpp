@@ -120,10 +120,10 @@ PF_TEST_CASE("logical device creation and move", "[gpu]") {
   std::vector<pf::gpu::PhysicalDevice> devices(count);
   const auto n = instance->physical_devices(devices);
   REQUIRE(n > 0);
-  const VkPhysicalDevice device = devices.front().native_handle();
+  const pf::gpu::PhysicalDevice device = devices.front();
 
   const std::uint32_t family_count = pf::gpu::count_queue_families(device);
-  std::vector<VkQueueFamilyProperties> families(family_count);
+  std::vector<pf::gpu::QueueFamilyProperties> families(family_count);
   REQUIRE(pf::gpu::queue_families(device, families) == family_count);
 
   auto family = pf::gpu::compute_queue_family(families);
@@ -134,19 +134,21 @@ PF_TEST_CASE("logical device creation and move", "[gpu]") {
   pf::gpu::LogicalDevice logical{device, *family};
   REQUIRE(logical.native_handle() != VK_NULL_HANDLE);
   REQUIRE_FALSE(logical.is_null());
-  REQUIRE(pf::gpu::device_queue(logical.native_handle(), *family) != VK_NULL_HANDLE);
+  const auto queue = logical.device_queue(*family);
+  REQUIRE_FALSE(queue.is_null());
+  CHECK(queue.native_handle() != VK_NULL_HANDLE);
 
   pf::gpu::LogicalDevice moved{std::move(logical)};
   REQUIRE(moved.native_handle() != VK_NULL_HANDLE);
   REQUIRE_FALSE(moved.is_null());
-  REQUIRE(pf::gpu::device_queue(moved.native_handle(), *family) != VK_NULL_HANDLE);
+  REQUIRE_FALSE(moved.device_queue(*family).is_null());
   REQUIRE(logical.native_handle() == VK_NULL_HANDLE);
   REQUIRE(logical.is_null());
 
   logical = std::move(moved);
   REQUIRE(logical.native_handle() != VK_NULL_HANDLE);
   REQUIRE_FALSE(logical.is_null());
-  REQUIRE(pf::gpu::device_queue(logical.native_handle(), *family) != VK_NULL_HANDLE);
+  REQUIRE_FALSE(logical.device_queue(*family).is_null());
   REQUIRE(moved.native_handle() == VK_NULL_HANDLE);
   REQUIRE(moved.is_null());
 }
@@ -154,7 +156,7 @@ PF_TEST_CASE("logical device creation and move", "[gpu]") {
 #ifdef PIXELFORGE_REQUIRE_THROWS_ON_FAILURE
 
 PF_TEST_CASE("logical device requires a physical device", "[gpu]") {
-  REQUIRE_PF_REQUIRE_FAIL((pf::gpu::LogicalDevice{VK_NULL_HANDLE, 0}));
+  REQUIRE_PF_REQUIRE_FAIL((pf::gpu::LogicalDevice{pf::gpu::PhysicalDevice{}, 0}));
 }
 
 #endif
