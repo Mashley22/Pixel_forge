@@ -97,7 +97,7 @@ public:
   [[nodiscard]] constexpr
   // the implicit conversion to the raw pointer is the point of NonNull
   // NOLINTNEXTLINE(cppcoreguidelines-explicit-constructor,misc-explicit-constructor)
-  operator T() const PF_NOEXCEPT PF_LIFETIMEBOUND {
+  operator T() const PF_NOEXCEPT {
     [[assume(m_ptr != nullptr)]];
     return m_ptr;
   }
@@ -106,7 +106,7 @@ public:
    * @brief Dereference
    */
   [[nodiscard]] constexpr element_type&
-  operator*() const PF_NOEXCEPT PF_LIFETIMEBOUND {
+  operator*() const PF_NOEXCEPT {
     [[assume(m_ptr != nullptr)]];
     return *m_ptr;
   }
@@ -115,7 +115,7 @@ public:
    * @brief Member access
    */
   [[nodiscard]] constexpr element_type*
-  operator->() const PF_NOEXCEPT PF_LIFETIMEBOUND {
+  operator->() const PF_NOEXCEPT {
     [[assume(m_ptr != nullptr)]];
     return m_ptr;
   }
@@ -129,7 +129,7 @@ public:
   }
 
   [[nodiscard]] constexpr T
-  get() PF_NOEXCEPT PF_LIFETIMEBOUND {
+  get() PF_NOEXCEPT {
     return m_ptr;
   }
 
