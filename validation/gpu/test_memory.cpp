@@ -502,6 +502,44 @@ PF_TEST_CASE("memory reservation creation and move", "[gpu]") {
   CHECK(moved.is_null());
 }
 
+PF_TEST_CASE("memory reservation from an explicit memory class", "[gpu]") {
+  if (!loader_available()) {
+    SKIP("no vulkan loader present");
+  }
+  pf::gpu::LoaderGuard guard;
+
+  auto instance = make_instance();
+  REQUIRE(instance.has_value());
+
+  const auto result = make_logical_device(*instance);
+  if (!result.has_value()) {
+    SKIP("no compute-capable vulkan device present");
+  }
+
+  const Buffer::Desc buffer_desc{
+      .size_bytes = 256, .use = BufferUsageFlags(BufferUsageFlagBits::StorageBuffer)};
+  Buffer buffer{result->device, buffer_desc};
+  const auto requirements = buffer.memory_requirements();
+
+  const DeviceMemoryProperties properties{result->physical};
+  const auto host_visible =
+      pf::gpu::find_class(properties,
+                          MemoryPropertyFlags(MemoryPropertyFlagBits::HostVisible) |
+                              MemoryPropertyFlags(MemoryPropertyFlagBits::HostCoherent),
+                          requirements.class_index_bits);
+  if (!host_visible.has_value()) {
+    SKIP("no host-visible class permitted for this buffer");
+  }
+
+  Reservation memory{result->device, *host_visible, requirements.size_bytes};
+  CHECK_FALSE(memory.is_null());
+  CHECK(memory.native_memory() != VK_NULL_HANDLE);
+  CHECK(memory.allocation_size() == requirements.size_bytes);
+  CHECK(memory.memory_class().index() == host_visible->index());
+  CHECK(memory.memory_class().heap_index() == host_visible->heap_index());
+  buffer.bind(memory);
+}
+
 PF_TEST_CASE("host-visible buffer binding and mapping round trip", "[gpu]") {
   if (!loader_available()) {
     SKIP("no vulkan loader present");
@@ -629,6 +667,8 @@ PF_TEST_CASE("buffers and reservations require valid construction and binding", 
                        .memory = MemoryPropertyFlags(MemoryPropertyFlagBits::DeviceLocal),
                        .class_index_bits = requirements.class_index_bits}};
   Reservation moved_from{std::move(good)};
+  REQUIRE_PF_REQUIRE_FAIL((Reservation{result->device, moved_from.memory_class(), 256}));
+  REQUIRE_PF_REQUIRE_FAIL((Reservation{owner, moved_from.memory_class(), 0}));
   REQUIRE_PF_REQUIRE_FAIL(buffer.bind(good));
   REQUIRE_PF_REQUIRE_FAIL(good.memory_class());
 
