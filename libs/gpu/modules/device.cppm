@@ -36,8 +36,9 @@ public:
 /**
  *@brief Owning handle to a Vulkan logical device
  *
- * Creates a device with no features or extensions enabled and the requested
- * queues, remembering the physical device it was created on. The owner is
+ * Creates a device with no extensions enabled, the requested queues, and
+ * the timeline-semaphore feature enabled when the physical device supports
+ * it, remembering the physical device it was created on. The owner is
  * singular and the handle may be moved; destruction releases the device.
  * Creation loads process-global volk device entry points (volkLoadDevice), so
  * only one device may be active at a time and creation and destruction must
@@ -60,6 +61,8 @@ public:
    *
    * Every queue gets priority 1.0f. Family indices must be unique and within
    * the physical device's family count; each count must fit that family.
+   * Timeline semaphores are enabled when the physical device supports them;
+   * TimelineSemaphore creation throws on devices without the feature.
    *
    *@pre the Vulkan loader is initialized (see LoaderGuard)
    *@param physical physical device to create the logical device on
@@ -107,8 +110,20 @@ public:
       priority_offset += count;
     }
 
+    VkPhysicalDeviceVulkan12Features supported_1_2{};
+    supported_1_2.sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_VULKAN_1_2_FEATURES;
+    VkPhysicalDeviceFeatures2 supported{};
+    supported.sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_FEATURES_2;
+    supported.pNext = &supported_1_2;
+    vkGetPhysicalDeviceFeatures2(physical.native_handle(), &supported);
+
+    VkPhysicalDeviceVulkan12Features enabled_1_2{};
+    enabled_1_2.sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_VULKAN_1_2_FEATURES;
+    enabled_1_2.timelineSemaphore = supported_1_2.timelineSemaphore;
+
     VkDeviceCreateInfo create_info{};
     create_info.sType = VK_STRUCTURE_TYPE_DEVICE_CREATE_INFO;
+    create_info.pNext = &enabled_1_2;
     create_info.queueCreateInfoCount = static_cast<std::uint32_t>(requests.size());
     create_info.pQueueCreateInfos = queue_infos.data();
 
