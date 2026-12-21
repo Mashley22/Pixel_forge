@@ -307,6 +307,7 @@ namespace {
 
 struct DeviceWithPhysical {
   pf::gpu::PhysicalDevice physical;
+  std::uint32_t family{0};
   pf::gpu::LogicalDevice device;
 };
 
@@ -332,7 +333,7 @@ make_logical_device(const pf::gpu::Instance& instance) {
   if (!family.has_value()) {
     return std::nullopt;
   }
-  return DeviceWithPhysical{physical, pf::gpu::LogicalDevice{physical, *family}};
+  return DeviceWithPhysical{physical, *family, pf::gpu::LogicalDevice{physical, *family}};
 }
 
 } // namespace
@@ -684,7 +685,7 @@ PF_TEST_CASE("upload and download require valid arguments", "[gpu]") {
   }
 
   pf::gpu::LogicalDevice owner{std::move(result->device)};
-  CommandPool pool{owner};
+  CommandPool pool{owner, result->family};
 
   const Buffer::Desc transferable{.size_bytes = 256,
                                   .use =
@@ -842,7 +843,7 @@ PF_TEST_CASE("staging upload and download round trip", "[gpu]") {
     SKIP("no compute-capable vulkan device present");
   }
 
-  CommandPool pool{result->device};
+  CommandPool pool{result->device, result->family};
 
   const Buffer::Desc device_buffer_desc{
       .size_bytes = 100,
