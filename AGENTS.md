@@ -67,7 +67,7 @@ From the repository root:
 ```sh
 ./tools/format.sh --fix                 # format tracked C++ sources
 ./tools/format.sh --check <file>...     # check selected files
-./tools/lint.sh --preset debug_validation <file>...
+./tools/lint.sh --preset perf_val <file>...
 ./tools/cmake_lint.sh                   # requires cmakelint
 ```
 

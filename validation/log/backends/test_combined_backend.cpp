@@ -28,7 +28,7 @@ PF_TEST_CASE("CombinedBackend satisfies Backend_c", "[log][combined]") {
   ConsoleBackend b;
   CombinedBackend combined(a, b);
   STATIC_REQUIRE(Backend_c<CombinedBackend<ConsoleBackend, ConsoleBackend>>);
-  combined.log(makeRecord(Level::INFO, "hi"));
+  combined.log(makeRecord(Level::Info, "hi"));
 }
 
 PF_TEST_CASE("CombinedBackend fans out to every backend", "[log][combined]") {
@@ -39,7 +39,7 @@ PF_TEST_CASE("CombinedBackend fans out to every backend", "[log][combined]") {
   ConsoleBackend a;
   ConsoleBackend b;
   CombinedBackend combined(a, b);
-  combined.log(makeRecord(Level::INFO, "fanout"));
+  combined.log(makeRecord(Level::Info, "fanout"));
 
   std::cout.rdbuf(oldOut);
   std::cerr.rdbuf(oldErr);
@@ -60,8 +60,8 @@ PF_TEST_CASE("min_level skips formatting work", "[log][combined]") {
   auto* const oldErr = std::cerr.rdbuf(captured.rdbuf());
 
   ConsoleBackend backend;
-  backend.min_level = Level::ERROR;
-  backend.log(makeRecord(Level::INFO, "should-not-appear"));
+  backend.min_level = Level::Error;
+  backend.log(makeRecord(Level::Info, "should-not-appear"));
 
   std::cout.rdbuf(oldOut);
   std::cerr.rdbuf(oldErr);
@@ -75,11 +75,11 @@ PF_TEST_CASE("CombinedBackend skips backends below their min_level", "[log][comb
   auto* const oldErr = std::cerr.rdbuf(captured.rdbuf());
 
   ConsoleBackend a;
-  a.min_level = Level::ERROR;
+  a.min_level = Level::Error;
   ConsoleBackend b;
-  b.min_level = Level::TRACE;
+  b.min_level = Level::Trace;
   CombinedBackend combined(a, b);
-  combined.log(makeRecord(Level::INFO, "partial"));
+  combined.log(makeRecord(Level::Info, "partial"));
 
   std::cout.rdbuf(oldOut);
   std::cerr.rdbuf(oldErr);

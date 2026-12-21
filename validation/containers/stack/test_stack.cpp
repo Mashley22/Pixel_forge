@@ -130,14 +130,14 @@ PF_TEST_CASE("lifetimes", "[containers][Stack]") {
 
       {
         pf_vh::LifeTimeTracker::OpInfo opInfo = {
-            .id = 0, .type = pf_vh::LifeTimeTracker::OpType::DEFAULT_CONSTRUCT};
+            .id = 0, .type = pf_vh::LifeTimeTracker::OpType::DefaultConstruct};
         REQUIRE(pf_vh::LifeTimeTracker::opLogs().at(M_p_buf)[0] == opInfo);
       }
 
       REQUIRE(stack.try_pop().has_value());
       {
         pf_vh::LifeTimeTracker::OpInfo opInfo = {
-            .id = 0, .type = pf_vh::LifeTimeTracker::OpType::DESTRUCT};
+            .id = 0, .type = pf_vh::LifeTimeTracker::OpType::Destruct};
         REQUIRE(pf_vh::LifeTimeTracker::opLogs().at(M_p_buf)[1] == opInfo);
       }
     }
@@ -161,7 +161,7 @@ PF_TEST_CASE("lifetimes", "[containers][Stack]") {
           REQUIRE(stack.try_emplace().has_value());
           REQUIRE(pf_vh::LifeTimeTracker::opLogs().at(&M_p_buf[i]).size() == 2 * j + 1);
           REQUIRE(pf_vh::LifeTimeTracker::opLogs().at(&M_p_buf[i]).back().type ==
-                  pf_vh::LifeTimeTracker::OpType::DEFAULT_CONSTRUCT);
+                  pf_vh::LifeTimeTracker::OpType::DefaultConstruct);
           REQUIRE(stack.size() == i + 1);
         }
 
@@ -176,7 +176,7 @@ PF_TEST_CASE("lifetimes", "[containers][Stack]") {
           REQUIRE(pf_vh::LifeTimeTracker::opLogs()
                       .at(&M_p_buf[BUF_SIZE - i - 1])
                       .back()
-                      .type == pf_vh::LifeTimeTracker::OpType::DESTRUCT);
+                      .type == pf_vh::LifeTimeTracker::OpType::Destruct);
         }
 
         REQUIRE(stack.empty());
@@ -251,8 +251,8 @@ PF_TEST_CASE("clear and destructor destroy elements", "[containers][Stack]") {
         if (i < 4) {
           const auto& log = pf_vh::LifeTimeTracker::opLogs().at(&M_p_buf[i]);
           REQUIRE(log.size() == 2);
-          REQUIRE(log[0].type == pf_vh::LifeTimeTracker::OpType::CONSTRUCT);
-          REQUIRE(log.back().type == pf_vh::LifeTimeTracker::OpType::DESTRUCT);
+          REQUIRE(log[0].type == pf_vh::LifeTimeTracker::OpType::Construct);
+          REQUIRE(log.back().type == pf_vh::LifeTimeTracker::OpType::Destruct);
         } else {
           REQUIRE(!pf_vh::LifeTimeTracker::opLogs().contains(&M_p_buf[i]));
         }
@@ -263,7 +263,7 @@ PF_TEST_CASE("clear and destructor destroy elements", "[containers][Stack]") {
       REQUIRE(stack.size() == 1);
       REQUIRE(pf_vh::LifeTimeTracker::opLogs().at(M_p_buf).size() == 3);
       REQUIRE(pf_vh::LifeTimeTracker::opLogs().at(M_p_buf).back().type ==
-              pf_vh::LifeTimeTracker::OpType::DEFAULT_CONSTRUCT);
+              pf_vh::LifeTimeTracker::OpType::DefaultConstruct);
     }
   }
 
@@ -282,8 +282,8 @@ PF_TEST_CASE("clear and destructor destroy elements", "[containers][Stack]") {
         if (i < 4) {
           const auto& log = pf_vh::LifeTimeTracker::opLogs().at(&M_p_buf[i]);
           REQUIRE(log.size() == 2);
-          REQUIRE(log[0].type == pf_vh::LifeTimeTracker::OpType::DEFAULT_CONSTRUCT);
-          REQUIRE(log.back().type == pf_vh::LifeTimeTracker::OpType::DESTRUCT);
+          REQUIRE(log[0].type == pf_vh::LifeTimeTracker::OpType::DefaultConstruct);
+          REQUIRE(log.back().type == pf_vh::LifeTimeTracker::OpType::Destruct);
         } else {
           REQUIRE(!pf_vh::LifeTimeTracker::opLogs().contains(&M_p_buf[i]));
         }

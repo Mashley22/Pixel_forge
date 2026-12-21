@@ -11,13 +11,13 @@ namespace pf_vh {
 export class LifeTimeTracker {
 public:
   enum class OpType : char {
-    DEFAULT_CONSTRUCT,
-    CONSTRUCT,
-    COPY_CONSTRUCT,
-    COPY_ASSIGN,
-    MOVE_CONSTRUCT,
-    MOVE_ASSIGN,
-    DESTRUCT
+    DefaultConstruct,
+    Construct,
+    CopyConstruct,
+    CopyAssign,
+    MoveConstruct,
+    MoveAssign,
+    Destruct
   };
 
   struct OpInfo {
@@ -40,31 +40,31 @@ public:
     }
   };
 
-  LifeTimeTracker() : m_id(s_counter++) { log_(OpType::DEFAULT_CONSTRUCT); }
+  LifeTimeTracker() : m_id(s_counter++) { log_(OpType::DefaultConstruct); }
 
-  LifeTimeTracker(int /*unused*/) : m_id(s_counter++) { log_(OpType::CONSTRUCT); }
+  LifeTimeTracker(int /*unused*/) : m_id(s_counter++) { log_(OpType::Construct); }
 
   LifeTimeTracker(LifeTimeTracker&& /*unused*/) : m_id(s_counter++) {
-    log_(OpType::MOVE_CONSTRUCT);
+    log_(OpType::MoveConstruct);
   }
 
   LifeTimeTracker(const LifeTimeTracker& /*unused*/) : m_id(s_counter++) {
-    log_(OpType::COPY_CONSTRUCT);
+    log_(OpType::CopyConstruct);
   }
 
   LifeTimeTracker&
   operator=([[maybe_unused]] const LifeTimeTracker& other) {
-    log_(OpType::COPY_ASSIGN);
+    log_(OpType::CopyAssign);
     return *this;
   }
 
   LifeTimeTracker&
   operator=([[maybe_unused]] LifeTimeTracker&& other) {
-    log_(OpType::MOVE_ASSIGN);
+    log_(OpType::MoveAssign);
     return *this;
   }
 
-  ~LifeTimeTracker() { log_(OpType::DESTRUCT); }
+  ~LifeTimeTracker() { log_(OpType::Destruct); }
 
 private:
   void
