@@ -390,11 +390,11 @@ struct MemoryRequirements {
  *@brief Owning handle to a Vulkan device memory allocation
  *
  * Reserves memory through the first memory class satisfying the requested
- * properties and class mask. The owner is singular and the handle may be
- * moved; destruction frees the memory and must not overlap device execution
- * that still uses it. The reservation must not outlive the logical device it
- * was created on. A mapping is implicitly released when the memory is freed
- * on destruction.
+ * properties and class mask, or through a class selected by the caller. The
+ * owner is singular and the handle may be moved; destruction frees the memory
+ * and must not overlap device execution that still uses it. The reservation
+ * must not outlive the logical device it was created on. A mapping is
+ * implicitly released when the memory is freed on destruction.
  */
 class Reservation {
 public:
@@ -428,13 +428,28 @@ public:
       throw Exception("no memory class satisfies the requested properties");
     }
     m_class = *found;
+    allocate_(desc.size_bytes, m_class.index());
+  }
 
-    VkMemoryAllocateInfo allocate_info{};
-    allocate_info.sType = VK_STRUCTURE_TYPE_MEMORY_ALLOCATE_INFO;
-    allocate_info.allocationSize = desc.size_bytes;
-    allocate_info.memoryTypeIndex = m_class.index();
-    throw_on_failure(vkAllocateMemory(m_device, &allocate_info, nullptr, &m_memory));
-    m_allocation_size = desc.size_bytes;
+  /**
+   *@brief Reserve device memory through a caller-selected memory class
+   *
+   * Skips property matching when the memory class is already known, for
+   * example from find_class() using a buffer's permitted class bits.
+   *
+   *@pre @p device is not null, @p size_bytes is positive, and @p memory_class
+   * comes from @p device's DeviceMemoryProperties or find_class()
+   *@param device logical device to reserve memory on
+   *@param memory_class class to allocate through
+   *@param size_bytes allocation size in bytes
+   */
+  explicit Reservation(const LogicalDevice& device,
+                       const MemoryClass& memory_class,
+                       std::uint64_t size_bytes)
+    : m_device(device.native_handle()), m_class(memory_class) {
+    PF_REQUIRE(!device.is_null(), "logical device handle is null");
+    PF_REQUIRE(size_bytes > 0, "reservation size is zero");
+    allocate_(size_bytes, memory_class.index());
   }
 
   /**
@@ -601,6 +616,16 @@ public:
   }
 
 private:
+  void
+  allocate_(std::uint64_t size_bytes, std::uint32_t class_index) {
+    VkMemoryAllocateInfo allocate_info{};
+    allocate_info.sType = VK_STRUCTURE_TYPE_MEMORY_ALLOCATE_INFO;
+    allocate_info.allocationSize = size_bytes;
+    allocate_info.memoryTypeIndex = class_index;
+    throw_on_failure(vkAllocateMemory(m_device, &allocate_info, nullptr, &m_memory));
+    m_allocation_size = size_bytes;
+  }
+
   VkDevice m_device{VK_NULL_HANDLE};
   VkDeviceMemory m_memory{VK_NULL_HANDLE};
   std::uint64_t m_allocation_size{0};
