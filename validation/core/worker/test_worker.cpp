@@ -76,14 +76,22 @@ PF_TEST_CASE("Worker runs a batch of jobs", "[core][worker]") {
 
   std::array<int, 3> hits{};
   std::array<pf::Job, 3> jobs{};
-  for (std::size_t i = 0; i < jobs.size(); ++i) {
-    jobs[i] = pf::Job::craft([&hits, i](const pf::log::LoggerRef& logger) PF_NOEXCEPT {
+  const auto make_job = [&hits](std::size_t i) {
+    return pf::Job::craft([&hits, i](const pf::log::LoggerRef& logger) PF_NOEXCEPT {
       logger.info("job {}", i);
       ++hits[i];
     });
-  }
+  };
 
+  for (std::size_t i = 0; i < jobs.size(); ++i) {
+    jobs[i] = make_job(i);
+  }
   first_worker.run(std::span<pf::Job>{jobs});
+
+  // craft'ed invokers destroy their payload, so each job must be re-crafted
+  for (std::size_t i = 0; i < jobs.size(); ++i) {
+    jobs[i] = make_job(i);
+  }
   second_worker.run(jobs);
 
   for (const int hit : hits) {
