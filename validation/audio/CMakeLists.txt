@@ -21,6 +21,12 @@ add_executable(test_audio_types
 
 add_audio_unit_test(test_audio_types)
 
+add_executable(test_audio_context
+  test_context.cpp
+)
+
+add_audio_unit_test(test_audio_context)
+
 add_executable(test_audio_engine
   test_engine.cpp
 )
