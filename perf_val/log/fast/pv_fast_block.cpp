@@ -35,13 +35,21 @@ namespace {
 
 constexpr std::size_t blocks_per_run = 10000;
 constexpr std::size_t run_count = 5;
+constexpr std::size_t warmup_iterations = 100;
 
-struct BlockFixture {
-  alignas(Block) std::array<std::byte, block_size> storage{};
+class BlockFixture {
+public:
+  BlockFixture() = default;
+  BlockFixture(const BlockFixture&) = delete;
+  BlockFixture&
+  operator=(const BlockFixture&) = delete;
+  BlockFixture(BlockFixture&&) = delete;
+  BlockFixture&
+  operator=(BlockFixture&&) = delete;
 
   Block*
   raw() noexcept {
-    return pf::pointer_cast<Block*>(storage.data());
+    return pf::pointer_cast<Block*>(m_storage.data());
   }
 
   void
@@ -60,6 +68,7 @@ struct BlockFixture {
   }
 
 private:
+  alignas(Block) std::array<std::byte, block_size> m_storage{};
   bool m_constructed = false;
 };
 
@@ -88,7 +97,7 @@ fill_block(Block& block, const Record& record) {
 Record
 make_record(std::string_view msg) {
   return Record{.time = std::chrono::system_clock::time_point{},
-                .level = Level::INFO,
+                .level = Level::Info,
                 .id = 1,
                 .msg = msg};
 }
@@ -104,7 +113,7 @@ print_result(std::string_view label,
   const double records_sec =
       static_cast<double>(total_records) * 1'000'000'000.0 / stats.mean / run_count;
   const double ns_per_record =
-      stats.mean / static_cast<double>(total_records / run_count);
+      stats.mean * static_cast<double>(run_count) / static_cast<double>(total_records);
 
   std::cout << "[pv_fast_block] " << label << " msg_bytes=" << msg_size
             << " block_bytes=" << block_size << " records_per_block=" << records_per_block
@@ -124,7 +133,7 @@ bench_add_record(std::string_view label, const std::string& msg) {
   REQUIRE(probe.records > 0);
 
   // Warm-up so first-touch costs are not charged to the timed runs.
-  for (std::size_t i = 0; i < 100; ++i) {
+  for (std::size_t i = 0; i < warmup_iterations; ++i) {
     fixture.reset();
     (void) fill_block(*fixture.raw(), record);
   }
@@ -183,6 +192,7 @@ bench_format_line(const std::string& msg, std::size_t records_per_block) {
                sink);
 }
 
+// NOLINTNEXTLINE(bugprone-throwing-static-initialization,cert-err58-cpp)
 TEST_CASE("Block::add_record baseline", "[log][backends][fast][perf]") {
   const std::string msg_1(1, 'x');
   const std::string msg_8(8, 'x');
@@ -193,6 +203,7 @@ TEST_CASE("Block::add_record baseline", "[log][backends][fast][perf]") {
   bench_add_record("Block::add_record 64-byte", msg_64);
 }
 
+// NOLINTNEXTLINE(bugprone-throwing-static-initialization,cert-err58-cpp)
 TEST_CASE("ConsoleBackend::format_line comparator", "[log][perf]") {
   const std::string msg_1(1, 'x');
   const std::string msg_8(8, 'x');

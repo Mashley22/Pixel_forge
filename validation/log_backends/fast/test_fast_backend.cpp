@@ -52,7 +52,7 @@ void
 fill_block(Block& block) {
   pf::log::Record record{};
   record.id = 7;
-  record.level = pf::log::Level::INFO;
+  record.level = pf::log::Level::Info;
   record.time = {};
 
   record.msg = "alpha";
@@ -63,8 +63,8 @@ fill_block(Block& block) {
               record,
               99,
               static_cast<Header::Status>(
-                  pf::Flag<Header::Status>(Header::Status::FIRST_FRAGMENT).val() |
-                  pf::Flag<Header::Status>(Header::Status::LAST_FRAGMENT).val())) ==
+                  pf::Flag<Header::Status>(Header::Status::FirstFragment).val() |
+                  pf::Flag<Header::Status>(Header::Status::LastFragment).val())) ==
           record.msg.size());
 
   record.msg = "gamma";
@@ -75,7 +75,7 @@ PF_TEST_CASE("Payload", "[log][backends][fast]") {
   Payload payload;
   payload.status =
       static_cast<Header::Status>(static_cast<std::uint8_t>(payload.status) &
-                                  ~static_cast<unsigned>(Header::Status::LAST_IN_BLOCK));
+                                  ~static_cast<unsigned>(Header::Status::LastInBlock));
   payload.size = 0;
 
   constexpr decltype(payload.size) some_stupid_number = 1'000;
@@ -231,9 +231,9 @@ PF_TEST_CASE("Block add_record overload stores header fields", "[log][backends][
   // pins Header layout; capacity math depends on sizeof(Header)
   REQUIRE(sizeof(Header) == 24);
   REQUIRE(alignof(Header) == 8);
-  REQUIRE(static_cast<std::uint8_t>(Header::Status::LAST_IN_BLOCK) == 0b001);
-  REQUIRE(static_cast<std::uint8_t>(Header::Status::FIRST_FRAGMENT) == 0b010);
-  REQUIRE(static_cast<std::uint8_t>(Header::Status::LAST_FRAGMENT) == 0b100);
+  REQUIRE(static_cast<std::uint8_t>(Header::Status::LastInBlock) == 0b001);
+  REQUIRE(static_cast<std::uint8_t>(Header::Status::FirstFragment) == 0b010);
+  REQUIRE(static_cast<std::uint8_t>(Header::Status::LastFragment) == 0b100);
   REQUIRE(static_cast<std::uint8_t>(Header::single) == 0b111);
 
   alignas(Block) std::array<char, block_size> buffer{};
@@ -244,15 +244,15 @@ PF_TEST_CASE("Block add_record overload stores header fields", "[log][backends][
 
   pf::log::Record record;
   record.time = {};
-  record.level = pf::log::Level::INFO;
+  record.level = pf::log::Level::Info;
   record.id = 9;
   record.msg = "first";
-  const std::size_t first = block.add_record(
-      record,
-      seq++,
-      static_cast<Header::Status>(
-          pf::Flag<Header::Status>(Header::Status::FIRST_FRAGMENT).val() |
-          pf::Flag<Header::Status>(Header::Status::LAST_IN_BLOCK).val()));
+  const std::size_t first =
+      block.add_record(record,
+                       seq++,
+                       static_cast<Header::Status>(
+                           pf::Flag<Header::Status>(Header::Status::FirstFragment).val() |
+                           pf::Flag<Header::Status>(Header::Status::LastInBlock).val()));
   REQUIRE(first == record.msg.size());
 
   record.msg = "second";
@@ -268,7 +268,7 @@ PF_TEST_CASE("Block add_record overload stores header fields", "[log][backends][
   REQUIRE(payload->id == 9);
   REQUIRE(payload->seq > 0);
   const std::uint64_t seq1 = payload->seq;
-  REQUIRE(payload->status == Header::Status::FIRST_FRAGMENT);
+  REQUIRE(payload->status == Header::Status::FirstFragment);
   REQUIRE(!payload->is_last());
 
   payload = payload->next();
@@ -277,8 +277,8 @@ PF_TEST_CASE("Block add_record overload stores header fields", "[log][backends][
   const std::uint64_t seq2 = payload->seq;
   REQUIRE(payload->status ==
           (static_cast<Header::Status>(
-              pf::Flag<Header::Status>(Header::Status::FIRST_FRAGMENT).val() |
-              pf::Flag<Header::Status>(Header::Status::LAST_FRAGMENT).val())));
+              pf::Flag<Header::Status>(Header::Status::FirstFragment).val() |
+              pf::Flag<Header::Status>(Header::Status::LastFragment).val())));
   REQUIRE(!payload->is_last());
 
   payload = payload->next();
@@ -574,7 +574,7 @@ PF_TEST_CASE("Logger log appends and stores header fields", "[log][backends][fas
 
   pf::log::Record record;
   record.time = std::chrono::system_clock::time_point{} + std::chrono::seconds(12);
-  record.level = pf::log::Level::WARNING;
+  record.level = pf::log::Level::Warning;
   record.id = 42;
   record.msg = "header fields";
   logger.log(record);
@@ -602,7 +602,7 @@ PF_TEST_CASE("Logger log splits records across sealed blocks", "[log][backends][
 
   pf::log::Record record;
   record.time = std::chrono::system_clock::time_point{} + std::chrono::seconds(30);
-  record.level = pf::log::Level::ERROR;
+  record.level = pf::log::Level::Error;
   record.id = 7;
   record.msg = "first";
   logger.log(record);
@@ -629,8 +629,8 @@ PF_TEST_CASE("Logger log splits records across sealed blocks", "[log][backends][
   // LAST_IN_BLOCK moved to the appended fragment
   REQUIRE(payload->status ==
           static_cast<Header::Status>(
-              pf::Flag<Header::Status>(Header::Status::FIRST_FRAGMENT).val() |
-              pf::Flag<Header::Status>(Header::Status::LAST_FRAGMENT).val()));
+              pf::Flag<Header::Status>(Header::Status::FirstFragment).val() |
+              pf::Flag<Header::Status>(Header::Status::LastFragment).val()));
   REQUIRE(!payload->is_last());
 
   payload = payload->next();
@@ -640,8 +640,8 @@ PF_TEST_CASE("Logger log splits records across sealed blocks", "[log][backends][
   const std::uint64_t split_seq = payload->seq;
   REQUIRE(payload->status ==
           static_cast<Header::Status>(
-              pf::Flag<Header::Status>(Header::Status::FIRST_FRAGMENT).val() |
-              pf::Flag<Header::Status>(Header::Status::LAST_IN_BLOCK).val()));
+              pf::Flag<Header::Status>(Header::Status::FirstFragment).val() |
+              pf::Flag<Header::Status>(Header::Status::LastInBlock).val()));
   REQUIRE(std::string_view(payload->data().data(), payload->data().size()) ==
           std::string(remaining, 'x'));
 
@@ -652,8 +652,8 @@ PF_TEST_CASE("Logger log splits records across sealed blocks", "[log][backends][
   REQUIRE(last->size == tail.size());
   REQUIRE(last->status ==
           static_cast<Header::Status>(
-              pf::Flag<Header::Status>(Header::Status::LAST_FRAGMENT).val() |
-              pf::Flag<Header::Status>(Header::Status::LAST_IN_BLOCK).val()));
+              pf::Flag<Header::Status>(Header::Status::LastFragment).val() |
+              pf::Flag<Header::Status>(Header::Status::LastInBlock).val()));
   REQUIRE(std::string_view(last->data().data(), last->data().size()) == tail);
   REQUIRE(logger.records_dropped() == 0);
 }
@@ -734,17 +734,17 @@ PF_TEST_CASE("Logger min_level filters records before allocation",
   alignas(Payload) std::array<std::byte, block_count * block_size> storage{};
   Logger logger({.storage = Buffer{.data = storage.data(), .size = storage.size()},
                  .block_count = block_count});
-  logger.min_level = pf::log::Level::WARNING;
+  logger.min_level = pf::log::Level::Warning;
 
   pf::log::Record record{};
-  record.level = pf::log::Level::INFO;
+  record.level = pf::log::Level::Info;
   record.msg = "skip";
   logger.log(record);
   REQUIRE(logger.current_block() == nullptr);
   REQUIRE(logger.queue().empty());
   REQUIRE(logger.records_dropped() == 0);
 
-  record.level = pf::log::Level::WARNING;
+  record.level = pf::log::Level::Warning;
   record.msg = "keep";
   logger.log(record);
   REQUIRE(logger.current_block() != nullptr);
@@ -753,7 +753,7 @@ PF_TEST_CASE("Logger min_level filters records before allocation",
 
   pf::log::LoggerRef logger_ref = logger;
   pf::log::Record low = record;
-  low.level = pf::log::Level::INFO;
+  low.level = pf::log::Level::Info;
   low.msg = "skip";
   logger_ref.log(low);
   logger_ref.info("skip {}", 1);

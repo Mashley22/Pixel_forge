@@ -30,7 +30,7 @@ export namespace pf::log {
  * or as an instance or static member function. Records below that threshold
  * are skipped before reaching the backend, and the formatting helpers skip
  * formatting when the requested level is below it. Backends without a
- * threshold always pass level filtering (equivalent to `Level::TRACE`).
+ * threshold always pass level filtering (equivalent to `Level::Trace`).
  * Formatting helpers use a fixed stack buffer and never allocate; messages
  * are truncated to @ref message_buf_size. Empty formatted messages are not
  * dispatched.
@@ -59,7 +59,7 @@ public:
 
   [[nodiscard]] Level
   min_level() const PF_NOEXCEPT {
-    return m_min_level != nullptr ? m_min_level(m_object) : Level::TRACE;
+    return m_min_level != nullptr ? m_min_level(m_object) : Level::Trace;
   }
 
   [[nodiscard]] bool
@@ -93,31 +93,31 @@ public:
   template <class... Args>
   void
   trace(std::format_string<Args...> format, Args&&... args) const {
-    log(Level::TRACE, format, std::forward<Args>(args)...);
+    log(Level::Trace, format, std::forward<Args>(args)...);
   }
 
   template <class... Args>
   void
   debug(std::format_string<Args...> format, Args&&... args) const {
-    log(Level::DEBUG, format, std::forward<Args>(args)...);
+    log(Level::Debug, format, std::forward<Args>(args)...);
   }
 
   template <class... Args>
   void
   info(std::format_string<Args...> format, Args&&... args) const {
-    log(Level::INFO, format, std::forward<Args>(args)...);
+    log(Level::Info, format, std::forward<Args>(args)...);
   }
 
   template <class... Args>
   void
   warning(std::format_string<Args...> format, Args&&... args) const {
-    log(Level::WARNING, format, std::forward<Args>(args)...);
+    log(Level::Warning, format, std::forward<Args>(args)...);
   }
 
   template <class... Args>
   void
   error(std::format_string<Args...> format, Args&&... args) const {
-    log(Level::ERROR, format, std::forward<Args>(args)...);
+    log(Level::Error, format, std::forward<Args>(args)...);
   }
 
 private:

@@ -42,7 +42,7 @@ public:
    *@brief Minimum level this backend will emit; records below it are
    * dropped before formatting
    */
-  Level min_level{Level::TRACE};
+  Level min_level{Level::Trace};
 
   /**
    *@brief Renders a record into a single console line following
@@ -80,7 +80,7 @@ public:
     std::size_t len = (size < buf.size()) ? size : buf.size() - 1;
     buf[len++] = '\n';
 
-    std::ostream& stream = (record.level >= Level::WARNING) ? std::cerr : std::cout;
+    std::ostream& stream = (record.level >= Level::Warning) ? std::cerr : std::cout;
     const std::lock_guard<std::mutex> lock(m_lock);
     stream.write(buf.data(), static_cast<std::streamsize>(len));
   }

@@ -26,7 +26,7 @@ public:
   static constexpr std::size_t max_count = PF_GPU_MAX_PHYSICAL_DEVICES;
 
   constexpr PhysicalDevice() PF_NOEXCEPT = default;
-  constexpr explicit(false) PhysicalDevice(VkPhysicalDevice device) : m_handle(device) {}
+  explicit(false) constexpr PhysicalDevice(VkPhysicalDevice device) : m_handle(device) {}
 
   [[nodiscard]] constexpr VkPhysicalDevice
   native_handle() const {

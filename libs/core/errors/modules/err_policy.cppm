@@ -269,14 +269,24 @@ static_assert(VoidErrPolicy_c<ErrPolicyThrows<void, int>>);
 #ifndef PIXELFORGE_REQUIRE_THROWS_ON_FAILURE
 struct ThrowingMoveNoexceptCopy {
   ThrowingMoveNoexceptCopy() = default;
+  ~ThrowingMoveNoexceptCopy() = default;
   ThrowingMoveNoexceptCopy(const ThrowingMoveNoexceptCopy&) noexcept {}
+  ThrowingMoveNoexceptCopy&
+  operator=(const ThrowingMoveNoexceptCopy&) = default;
   ThrowingMoveNoexceptCopy(ThrowingMoveNoexceptCopy&&) {}
+  ThrowingMoveNoexceptCopy&
+  operator=(ThrowingMoveNoexceptCopy&&) = default;
 };
 
 struct NothrowMoveThrowingCopy {
   NothrowMoveThrowingCopy() = default;
+  ~NothrowMoveThrowingCopy() = default;
   NothrowMoveThrowingCopy(const NothrowMoveThrowingCopy&) {}
+  NothrowMoveThrowingCopy&
+  operator=(const NothrowMoveThrowingCopy&) = default;
   NothrowMoveThrowingCopy(NothrowMoveThrowingCopy&&) noexcept {}
+  NothrowMoveThrowingCopy&
+  operator=(NothrowMoveThrowingCopy&&) = default;
 };
 
 static_assert(noexcept(ErrPolicyOptional<int>::success(0)));

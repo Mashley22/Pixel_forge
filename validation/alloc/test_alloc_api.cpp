@@ -19,9 +19,9 @@ PF_TEST_CASE("Alloc commit API surface", "[alloc][api]") {
   using pf::alloc::Reservation;
 
   constexpr ProtectionFlags read_write =
-      ProtectionFlags(Protection::read) | ProtectionFlags(Protection::write);
+      ProtectionFlags(Protection::Read) | ProtectionFlags(Protection::Write);
   constexpr ProtectionFlags read_execute =
-      ProtectionFlags(Protection::read) | ProtectionFlags(Protection::execute);
+      ProtectionFlags(Protection::Read) | ProtectionFlags(Protection::Execute);
   const pf::alloc::SystemError system_error(42, "system failure");
   CHECK(system_error.error_code() == 42);
   CHECK(std::string_view(system_error.what()) == "system failure");
@@ -40,20 +40,20 @@ PF_TEST_CASE("Alloc commit API surface", "[alloc][api]") {
   STATIC_REQUIRE(
       std::is_same_v<decltype(std::declval<Reservation&>().commit()), pf::Buffer>);
   STATIC_REQUIRE(std::is_same_v<decltype(std::declval<Reservation&>().commit(
-                                    ProtectionFlags(Protection::read))),
+                                    ProtectionFlags(Protection::Read))),
                                 pf::Buffer>);
   STATIC_REQUIRE(std::is_same_v<decltype(std::declval<Reservation&>().commit(read_write)),
                                 pf::Buffer>);
   STATIC_REQUIRE(std::is_same_v<
                  decltype(std::declval<Reservation&>().commit(
-                     std::size_t{}, std::size_t{}, ProtectionFlags(Protection::read))),
+                     std::size_t{}, std::size_t{}, ProtectionFlags(Protection::Read))),
                  pf::Buffer>);
   STATIC_REQUIRE(
       std::is_same_v<decltype(std::declval<Reservation&>().commit_lazy()), pf::Buffer>);
   STATIC_REQUIRE(
       std::is_same_v<
           decltype(std::declval<Reservation&>().commit_lazy(
-              std::size_t{}, std::size_t{}, ProtectionFlags(Protection::read_execute))),
+              std::size_t{}, std::size_t{}, ProtectionFlags(Protection::ReadExecute))),
           pf::Buffer>);
   STATIC_REQUIRE(
       std::is_same_v<decltype(std::declval<Reservation&>().buffer()), pf::Buffer>);
@@ -68,12 +68,12 @@ PF_TEST_CASE("Alloc commit API surface", "[alloc][api]") {
   STATIC_REQUIRE(std::is_same_v<decltype(std::declval<const Reservation&>().page_size()),
                                 std::size_t>);
 
-  STATIC_REQUIRE(read_write == Protection::read_write);
+  STATIC_REQUIRE(read_write == Protection::ReadWrite);
   STATIC_REQUIRE(read_execute.val() ==
-                 static_cast<std::uint8_t>(Protection::read_execute));
-  STATIC_REQUIRE((ProtectionFlags(Protection::read_write_execute) &
-                  ProtectionFlags(Protection::execute)) ==
-                 ProtectionFlags(Protection::execute));
-  STATIC_REQUIRE(Flag<Protection>(Protection::none).val() == std::uint8_t{0});
+                 static_cast<std::uint8_t>(Protection::ReadExecute));
+  STATIC_REQUIRE((ProtectionFlags(Protection::ReadWriteExecute) &
+                  ProtectionFlags(Protection::Execute)) ==
+                 ProtectionFlags(Protection::Execute));
+  STATIC_REQUIRE(Flag<Protection>(Protection::None).val() == std::uint8_t{0});
   STATIC_REQUIRE(std::is_base_of_v<pf::Exception, pf::alloc::SystemError>);
 }

@@ -24,7 +24,7 @@ struct WorkItem {
 };
 
 struct CaptureBackend {
-  pf::log::Level min_level{pf::log::Level::WARNING};
+  pf::log::Level min_level{pf::log::Level::Warning};
 
   void
   log(const pf::log::Record&) noexcept {}
@@ -100,9 +100,9 @@ PF_TEST_CASE("Job uses the logger supplied by the invoker", "[core][Job]") {
 
   job.run(first_logger);
   CHECK(seen_logger == &first_logger);
-  CHECK(seen_logger->min_level() == pf::log::Level::WARNING);
-  CHECK_FALSE(seen_logger->should_log(pf::log::Level::INFO));
-  CHECK(seen_logger->should_log(pf::log::Level::ERROR));
+  CHECK(seen_logger->min_level() == pf::log::Level::Warning);
+  CHECK_FALSE(seen_logger->should_log(pf::log::Level::Info));
+  CHECK(seen_logger->should_log(pf::log::Level::Error));
 
   job.run(second_logger);
   CHECK(seen_logger == &second_logger);

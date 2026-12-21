@@ -40,24 +40,25 @@ using size_type = std::size_t;
  * best-effort hint; it falls back to the native page size where unsupported.
  */
 enum class PageSize : std::uint8_t {
-  normal,
-  large,
+  Normal,
+  Large,
 };
 
 /**
  *@brief Page access permissions for a reserved or committed range
  */
 enum class Protection : std::uint8_t {
-  none = 0,
-  read = 1u << 0,
-  write = 1u << 1,
-  execute = 1u << 2,
-  read_write = (1u << 0) | (1u << 1),
-  read_execute = (1u << 0) | (1u << 2),
-  write_execute = (1u << 1) | (1u << 2),
-  read_write_execute = (1u << 0) | (1u << 1) | (1u << 2),
+  None = 0,
+  Read = 1u << 0,
+  Write = 1u << 1,
+  Execute = 1u << 2,
+  ReadWrite = (1u << 0) | (1u << 1),
+  ReadExecute = (1u << 0) | (1u << 2),
+  WriteExecute = (1u << 1) | (1u << 2),
+  ReadWriteExecute = (1u << 0) | (1u << 1) | (1u << 2),
 };
 
+// NOLINTNEXTLINE(readability-identifier-naming) - public flag alias stays CamelCase
 using ProtectionFlags = Flag<Protection>;
 
 /**
@@ -88,7 +89,7 @@ public:
    */
   explicit Reservation(size_type size,
                        size_type alignment = 0,
-                       PageSize page_size = PageSize::normal);
+                       PageSize page_size = PageSize::Normal);
 
   Reservation(const Reservation&) = delete;
   Reservation&
@@ -127,7 +128,7 @@ public:
 
   /** Commit the whole reservation and return a view over it */
   [[nodiscard]] Buffer
-  commit(ProtectionFlags protection = ProtectionFlags(Protection::read_write));
+  commit(ProtectionFlags protection = ProtectionFlags(Protection::ReadWrite));
 
   /**
    *@brief Commit a page-aligned subrange and return a view over it
@@ -137,11 +138,11 @@ public:
   [[nodiscard]] Buffer
   commit(size_type offset,
          size_type size,
-         ProtectionFlags protection = ProtectionFlags(Protection::read_write));
+         ProtectionFlags protection = ProtectionFlags(Protection::ReadWrite));
 
   /** Lazily commit the whole reservation and return a view over it */
   [[nodiscard]] Buffer
-  commit_lazy(ProtectionFlags protection = ProtectionFlags(Protection::read_write));
+  commit_lazy(ProtectionFlags protection = ProtectionFlags(Protection::ReadWrite));
 
   /**
    *@brief Lazily commit a page-aligned subrange and return a view over it
@@ -153,7 +154,7 @@ public:
   [[nodiscard]] Buffer
   commit_lazy(size_type offset,
               size_type size,
-              ProtectionFlags protection = ProtectionFlags(Protection::read_write));
+              ProtectionFlags protection = ProtectionFlags(Protection::ReadWrite));
 
   /**
    *@brief Change protection of the whole committed reservation
@@ -212,11 +213,13 @@ large_page_size() PF_NOEXCEPT;
 
 namespace pf::alloc::detail {
 
+namespace {
+
 using pf::alloc::Protection;
 using pf::alloc::ProtectionFlags;
 using pf::alloc::size_type;
 
-[[noreturn]] static void
+[[noreturn]] void
 throw_os_error(int error, const char* what) {
   throw pf::alloc::SystemError(error, what);
 }
@@ -227,12 +230,12 @@ protection_bits(ProtectionFlags flags) PF_NOEXCEPT {
 }
 
 #if defined(_WIN32)
-[[nodiscard]] static DWORD
+[[nodiscard]] DWORD
 to_native_protection(ProtectionFlags flags) PF_NOEXCEPT {
   const auto bits = protection_bits(flags);
-  const bool read = (bits & static_cast<std::uint8_t>(Protection::read)) != 0;
-  const bool write = (bits & static_cast<std::uint8_t>(Protection::write)) != 0;
-  const bool execute = (bits & static_cast<std::uint8_t>(Protection::execute)) != 0;
+  const bool read = (bits & static_cast<std::uint8_t>(Protection::Read)) != 0;
+  const bool write = (bits & static_cast<std::uint8_t>(Protection::Write)) != 0;
+  const bool execute = (bits & static_cast<std::uint8_t>(Protection::Execute)) != 0;
 
   if (execute) {
     if (write) {
@@ -253,24 +256,24 @@ to_native_protection(ProtectionFlags flags) PF_NOEXCEPT {
   return PAGE_NOACCESS;
 }
 #else
-[[nodiscard]] static int
+[[nodiscard]] int
 to_native_protection(ProtectionFlags flags) PF_NOEXCEPT {
   const auto bits = protection_bits(flags);
   int protection = PROT_NONE;
-  if ((bits & static_cast<std::uint8_t>(Protection::read)) != 0) {
+  if ((bits & static_cast<std::uint8_t>(Protection::Read)) != 0) {
     protection |= PROT_READ;
   }
-  if ((bits & static_cast<std::uint8_t>(Protection::write)) != 0) {
+  if ((bits & static_cast<std::uint8_t>(Protection::Write)) != 0) {
     protection |= PROT_WRITE;
   }
-  if ((bits & static_cast<std::uint8_t>(Protection::execute)) != 0) {
+  if ((bits & static_cast<std::uint8_t>(Protection::Execute)) != 0) {
     protection |= PROT_EXEC;
   }
   return protection;
 }
 #endif
 
-static void
+void
 set_protection(void* addr, size_type size, ProtectionFlags flags) {
 #if defined(_WIN32)
   DWORD old_protection{};
@@ -285,7 +288,7 @@ set_protection(void* addr, size_type size, ProtectionFlags flags) {
 #endif
 }
 
-static void
+void
 touch_range_writable(void* addr, size_type size) {
   const size_type page_size = pf::alloc::native_page_size();
   volatile std::byte* bytes = static_cast<volatile std::byte*>(addr);
@@ -295,7 +298,7 @@ touch_range_writable(void* addr, size_type size) {
   }
 }
 
-static void
+void
 apply_commit(
     void* addr, size_type size, size_type touch_size, ProtectionFlags flags, bool lazy) {
 #if defined(_WIN32)
@@ -327,7 +330,7 @@ apply_commit(
   }
 
   if (needs_touch) {
-    set_protection(addr, size, ProtectionFlags(Protection::read_write));
+    set_protection(addr, size, ProtectionFlags(Protection::ReadWrite));
     touch_range_writable(addr, touch_size);
     set_protection(addr, size, flags);
   }
@@ -337,13 +340,13 @@ apply_commit(
     return;
   }
 
-  set_protection(addr, size, ProtectionFlags(Protection::read_write));
+  set_protection(addr, size, ProtectionFlags(Protection::ReadWrite));
   touch_range_writable(addr, touch_size);
   set_protection(addr, size, flags);
 #endif
 }
 
-static void
+void
 discard_range(void* addr, size_type size) {
 #if defined(_WIN32)
   if (::VirtualFree(addr, size, MEM_DECOMMIT) == 0) {
@@ -364,11 +367,11 @@ discard_range(void* addr, size_type size) {
 #endif
 }
 
-static void
+void
 decommit_range(void* addr, size_type size) {
   discard_range(addr, size);
 #if !defined(_WIN32)
-  set_protection(addr, size, ProtectionFlags(Protection::none));
+  set_protection(addr, size, ProtectionFlags(Protection::None));
 #else
   (void) addr;
   (void) size;
@@ -376,7 +379,7 @@ decommit_range(void* addr, size_type size) {
 }
 
 #if defined(__linux__)
-[[nodiscard]] static size_type
+[[nodiscard]] size_type
 read_decimal_file(const char* path) PF_NOEXCEPT {
   std::FILE* file = std::fopen(path, "r");
   if (file == nullptr) {
@@ -392,7 +395,7 @@ read_decimal_file(const char* path) PF_NOEXCEPT {
   return static_cast<size_type>(value);
 }
 
-[[nodiscard]] static bool
+[[nodiscard]] bool
 transparent_huge_pages_enabled() PF_NOEXCEPT {
   std::FILE* file = std::fopen("/sys/kernel/mm/transparent_hugepage/enabled", "r");
   if (file == nullptr) {
@@ -407,6 +410,8 @@ transparent_huge_pages_enabled() PF_NOEXCEPT {
   return std::strstr(contents, "[never]") == nullptr;
 }
 #endif
+
+} // namespace
 
 } // namespace pf::alloc::detail
 
@@ -454,7 +459,7 @@ Reservation::Reservation(size_type size, size_type alignment, PageSize page_size
   PF_REQUIRE(size != 0, "Reservation: size must be non-zero");
   const size_type native_size = native_page_size();
   size_type granularity = native_size;
-  if (page_size == PageSize::large) {
+  if (page_size == PageSize::Large) {
     const size_type large_size = large_page_size();
     if (large_size != 0) {
       granularity = large_size;

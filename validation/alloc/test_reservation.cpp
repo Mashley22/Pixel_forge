@@ -25,7 +25,7 @@ PF_TEST_CASE("Reservation commit and access", "[alloc][reservation]") {
     CHECK(normal.page_size() == page_size);
 
     const std::size_t large = pf::alloc::large_page_size();
-    Reservation large_reservation(page_size, 0, PageSize::large);
+    Reservation large_reservation(page_size, 0, PageSize::Large);
     const bool large_supported = large > page_size && std::has_single_bit(large);
     if (large_supported) {
       CHECK(large_reservation.page_size() == large);
@@ -44,7 +44,7 @@ PF_TEST_CASE("Reservation commit and access", "[alloc][reservation]") {
       CHECK(large_reservation.alignment() == page_size);
     }
 
-    Reservation large_odd_size(page_size * 2 + 1, 0, PageSize::large);
+    Reservation large_odd_size(page_size * 2 + 1, 0, PageSize::Large);
     if (large_supported) {
       CHECK(large_odd_size.page_size() == large);
       CHECK(large_odd_size.alignment() == large);
@@ -53,11 +53,11 @@ PF_TEST_CASE("Reservation commit and access", "[alloc][reservation]") {
       buffer.data[page_size * 2] = std::byte{41};
       CHECK(large_odd_size.buffer().data[page_size * 2] == std::byte{41});
 
-      Reservation large_explicit(page_size, page_size, PageSize::large);
+      Reservation large_explicit(page_size, page_size, PageSize::Large);
       CHECK(large_explicit.page_size() == large);
       CHECK(large_explicit.alignment() == large);
 
-      Reservation large_region(large * 2, 0, PageSize::large);
+      Reservation large_region(large * 2, 0, PageSize::Large);
       REQUIRE_PF_REQUIRE_FAIL(large_region.commit(page_size, page_size));
       REQUIRE_PF_REQUIRE_FAIL(large_region.commit(0, page_size));
     } else {
@@ -95,7 +95,7 @@ PF_TEST_CASE("Reservation commit and access", "[alloc][reservation]") {
     REQUIRE_PF_REQUIRE_FAIL(reservation.commit(0, page_size * 3));
     REQUIRE_PF_REQUIRE_FAIL(reservation.decommit(page_size, page_size * 2));
     REQUIRE_PF_REQUIRE_FAIL(
-        reservation.protect(page_size / 2, page_size, ProtectionFlags(Protection::read)));
+        reservation.protect(page_size / 2, page_size, ProtectionFlags(Protection::Read)));
   }
 
   SECTION("operations on null reservation throw") {
@@ -103,16 +103,16 @@ PF_TEST_CASE("Reservation commit and access", "[alloc][reservation]") {
     REQUIRE_PF_REQUIRE_FAIL(reservation.commit());
     REQUIRE_PF_REQUIRE_FAIL(reservation.commit_lazy());
     REQUIRE_PF_REQUIRE_FAIL(reservation.decommit());
-    REQUIRE_PF_REQUIRE_FAIL(reservation.protect(ProtectionFlags(Protection::read)));
+    REQUIRE_PF_REQUIRE_FAIL(reservation.protect(ProtectionFlags(Protection::Read)));
   }
 
   SECTION("ranged commit_lazy and protect") {
     Reservation reservation(page_size * 2);
     pf::Buffer second = reservation.commit_lazy(
-        page_size, page_size, ProtectionFlags(Protection::read_write));
+        page_size, page_size, ProtectionFlags(Protection::ReadWrite));
     CHECK(second.data == reservation.data() + page_size);
     second.data[0] = std::byte{25};
-    reservation.protect(page_size, page_size, ProtectionFlags(Protection::read));
+    reservation.protect(page_size, page_size, ProtectionFlags(Protection::Read));
     CHECK(reservation.buffer().data[page_size] == std::byte{25});
   }
 
@@ -171,9 +171,9 @@ PF_TEST_CASE("Reservation commit and access", "[alloc][reservation]") {
     Reservation reservation(page_size);
     pf::Buffer buffer = reservation.commit();
     buffer.data[0] = std::byte{5};
-    reservation.protect(ProtectionFlags(Protection::read));
+    reservation.protect(ProtectionFlags(Protection::Read));
     CHECK(reservation.buffer().data[0] == std::byte{5});
-    reservation.protect(pf::Flag<Protection>(Protection::read_write));
+    reservation.protect(pf::Flag<Protection>(Protection::ReadWrite));
     reservation.buffer().data[1] = std::byte{6};
     CHECK(reservation.buffer().data[1] == std::byte{6});
   }

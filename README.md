@@ -35,9 +35,9 @@ CMake options (`options/*.cmake`):
 
 ```sh
 ./tools/format.sh            # check-only (--dry-run --Werror); use --fix to format in place
-./tools/lint.sh              # run-clang-tidy over all tracked sources; needs debug_validation configured
+./tools/lint.sh              # run-clang-tidy over all tracked sources; needs perf_val configured
 clang-format -i <file>       # format a single file
-clang-tidy -p build/debug_validation <file>
+clang-tidy -p build/perf_val <file>
 ```
 
 ## License
