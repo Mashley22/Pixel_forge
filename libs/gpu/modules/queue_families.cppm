@@ -9,7 +9,7 @@ module;
 #include <PixelForge/core/macros.hpp>
 #include <volk.h>
 
-export module PixelForge.gpu:queue;
+export module PixelForge.gpu:queue_families;
 
 import PixelForge.core;
 import :instance;

@@ -12,7 +12,7 @@ export module PixelForge.gpu:device;
 
 import PixelForge.core;
 import :instance;
-import :queue;
+import :queue_families;
 import :types;
 
 export namespace pf::gpu {
