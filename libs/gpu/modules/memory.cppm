@@ -13,6 +13,7 @@ module;
 export module PixelForge.gpu:memory;
 
 import PixelForge.core;
+import :device;
 import :instance;
 import :types;
 
@@ -106,6 +107,76 @@ to_native(MemoryHeapFlagBits bit) PF_NOEXCEPT {
 [[nodiscard]] constexpr VkMemoryHeapFlags
 to_native(MemoryHeapFlags flags) PF_NOEXCEPT {
   return to_native(static_cast<MemoryHeapFlagBits>(flags.val()));
+}
+
+/**
+ *@brief Ways the device can use a buffer, mirroring VkBufferUsageFlagBits
+ */
+// NOLINTNEXTLINE(performance-enum-size) — mirrors the 32-bit VkBufferUsageFlags
+enum class BufferUsageFlagBits : std::uint32_t {
+  None = 0,
+  TransferSrc = VK_BUFFER_USAGE_TRANSFER_SRC_BIT,
+  TransferDst = VK_BUFFER_USAGE_TRANSFER_DST_BIT,
+  UniformTexelBuffer = VK_BUFFER_USAGE_UNIFORM_TEXEL_BUFFER_BIT,
+  StorageTexelBuffer = VK_BUFFER_USAGE_STORAGE_TEXEL_BUFFER_BIT,
+  UniformBuffer = VK_BUFFER_USAGE_UNIFORM_BUFFER_BIT,
+  StorageBuffer = VK_BUFFER_USAGE_STORAGE_BUFFER_BIT,
+  IndexBuffer = VK_BUFFER_USAGE_INDEX_BUFFER_BIT,
+  VertexBuffer = VK_BUFFER_USAGE_VERTEX_BUFFER_BIT,
+  IndirectBuffer = VK_BUFFER_USAGE_INDIRECT_BUFFER_BIT,
+  ConditionalRenderingExt = VK_BUFFER_USAGE_CONDITIONAL_RENDERING_BIT_EXT,
+  ShaderBindingTableKhr = VK_BUFFER_USAGE_SHADER_BINDING_TABLE_BIT_KHR,
+  TransformFeedbackBufferExt = VK_BUFFER_USAGE_TRANSFORM_FEEDBACK_BUFFER_BIT_EXT,
+  TransformFeedbackCounterBufferExt =
+      VK_BUFFER_USAGE_TRANSFORM_FEEDBACK_COUNTER_BUFFER_BIT_EXT,
+  VideoDecodeSrcKhr = VK_BUFFER_USAGE_VIDEO_DECODE_SRC_BIT_KHR,
+  VideoDecodeDstKhr = VK_BUFFER_USAGE_VIDEO_DECODE_DST_BIT_KHR,
+  VideoEncodeDstKhr = VK_BUFFER_USAGE_VIDEO_ENCODE_DST_BIT_KHR,
+  VideoEncodeSrcKhr = VK_BUFFER_USAGE_VIDEO_ENCODE_SRC_BIT_KHR,
+  AccelerationStructureBuildInputReadOnlyKhr =
+      VK_BUFFER_USAGE_ACCELERATION_STRUCTURE_BUILD_INPUT_READ_ONLY_BIT_KHR,
+  AccelerationStructureStorageKhr =
+      VK_BUFFER_USAGE_ACCELERATION_STRUCTURE_STORAGE_BIT_KHR,
+  ShaderDeviceAddress = VK_BUFFER_USAGE_SHADER_DEVICE_ADDRESS_BIT,
+  MicromapBuildInputReadOnlyExt = VK_BUFFER_USAGE_MICROMAP_BUILD_INPUT_READ_ONLY_BIT_EXT,
+  MicromapStorageExt = VK_BUFFER_USAGE_MICROMAP_STORAGE_BIT_EXT,
+  SamplerDescriptorBufferExt = VK_BUFFER_USAGE_SAMPLER_DESCRIPTOR_BUFFER_BIT_EXT,
+  ResourceDescriptorBufferExt = VK_BUFFER_USAGE_RESOURCE_DESCRIPTOR_BUFFER_BIT_EXT,
+  PushDescriptorsDescriptorBufferExt =
+      VK_BUFFER_USAGE_PUSH_DESCRIPTORS_DESCRIPTOR_BUFFER_BIT_EXT,
+  DescriptorHeapExt = VK_BUFFER_USAGE_DESCRIPTOR_HEAP_BIT_EXT,
+  TileMemoryQcom = VK_BUFFER_USAGE_TILE_MEMORY_BIT_QCOM,
+};
+
+// NOLINTNEXTLINE(readability-identifier-naming)
+using BufferUsageFlags = pf::Flag<BufferUsageFlagBits>;
+
+/**
+ *@brief Convert a native Vulkan buffer-usage bit into BufferUsageFlagBits
+ */
+[[nodiscard]] constexpr BufferUsageFlagBits
+from_native(VkBufferUsageFlagBits bit) PF_NOEXCEPT {
+  return static_cast<BufferUsageFlagBits>(bit);
+}
+
+/**
+ *@brief Convert a BufferUsageFlagBits bit into its native Vulkan value
+ */
+[[nodiscard]] constexpr VkBufferUsageFlagBits
+to_native(BufferUsageFlagBits bit) PF_NOEXCEPT {
+  return static_cast<VkBufferUsageFlagBits>(bit);
+}
+
+/**
+ *@brief Convert BufferUsageFlags into a native Vulkan bit pattern
+ *
+ * No from_native counterpart exists for the whole flag set: VkQueueFlags and
+ * VkBufferUsageFlags are both uint32_t, so the overloads would collide;
+ * convert through BufferUsageFlagBits instead.
+ */
+[[nodiscard]] constexpr VkBufferUsageFlags
+to_native(BufferUsageFlags flags) PF_NOEXCEPT {
+  return to_native(static_cast<BufferUsageFlagBits>(flags.val()));
 }
 
 /**
@@ -267,19 +338,283 @@ private:
 };
 
 /**
+ *@brief Bitmask allowing every memory class index
+ */
+constexpr std::uint32_t all_classes = 0xFFFFFFFFu;
+
+/**
  *@brief First memory class whose properties include all of @p required, if any
  *
- * Returns the first index whose class flags are a superset of @p required;
- * returns std::nullopt when no class satisfies them.
+ * Returns the first index whose class flags are a superset of @p required
+ * and whose index is set in @p allowed_classes; returns std::nullopt when no
+ * class satisfies them.
  *
  *@param properties memory properties to search
  *@param required property bits every candidate class must have
+ *@param allowed_classes bitmask of permitted class indices, e.g.
+ * VkMemoryRequirements::memoryTypeBits
  *@return index of the first matching memory class, or std::nullopt when no
- * class satisfies @p required
+ * class satisfies the constraints
  */
 [[nodiscard]] constexpr std::optional<std::uint32_t>
 find_class(const DeviceMemoryProperties& properties,
-           MemoryPropertyFlags required) PF_NOEXCEPT;
+           MemoryPropertyFlags required,
+           std::uint32_t allowed_classes = all_classes) PF_NOEXCEPT;
+
+/**
+ *@brief Owning handle to a Vulkan buffer with its backing device memory
+ *
+ * Creates a buffer with the requested usage, allocates it through the first
+ * memory class satisfying both the requested properties and the buffer's
+ * memory class requirements, and binds them. The owner is singular and the
+ * handle may be moved; destruction releases both objects and must not overlap
+ * device execution that still uses the buffer.
+ */
+class GpuBuffer {
+public:
+  /**
+   *@brief Buffer creation parameters
+   */
+  struct Desc {
+    std::uint64_t size_bytes{0};
+    BufferUsageFlags use{BufferUsageFlagBits::None};
+    MemoryPropertyFlags memory{MemoryPropertyFlagBits::None};
+  };
+
+  /**
+   *@brief Create a buffer with its backing memory on @p device
+   *
+   * Throws Exception when no memory class satisfies the requested properties.
+   *
+   *@pre @p device is not null, the size is positive, and the usage is non-empty
+   *@param device logical device to create the buffer on
+   *@param desc buffer size, device usage, and required memory properties
+   */
+  explicit GpuBuffer(const LogicalDevice& device, const Desc& desc)
+    : m_device(device.native_handle()), m_size_bytes(desc.size_bytes) {
+    PF_REQUIRE(!device.is_null(), "logical device handle is null");
+    PF_REQUIRE(desc.size_bytes > 0, "buffer size is zero");
+    PF_REQUIRE(desc.use.val() != 0, "buffer usage is empty");
+
+    VkBufferCreateInfo buffer_info{};
+    buffer_info.sType = VK_STRUCTURE_TYPE_BUFFER_CREATE_INFO;
+    buffer_info.size = desc.size_bytes;
+    buffer_info.usage = to_native(desc.use);
+    throw_on_failure(vkCreateBuffer(m_device, &buffer_info, nullptr, &m_buffer));
+
+    VkMemoryRequirements requirements{};
+    vkGetBufferMemoryRequirements(m_device, m_buffer, &requirements);
+
+    const DeviceMemoryProperties properties{device.physical()};
+    const auto class_index =
+        find_class(properties, desc.memory, requirements.memoryTypeBits);
+    if (!class_index.has_value()) {
+      release_();
+      throw Exception("no memory class satisfies the requested buffer properties");
+    }
+    m_memory_flags = properties.memory_class(*class_index).flags();
+
+    VkMemoryAllocateInfo allocate_info{};
+    allocate_info.sType = VK_STRUCTURE_TYPE_MEMORY_ALLOCATE_INFO;
+    allocate_info.allocationSize = requirements.size;
+    allocate_info.memoryTypeIndex = *class_index;
+    const VkResult allocate_result =
+        vkAllocateMemory(m_device, &allocate_info, nullptr, &m_memory);
+    if (allocate_result != VK_SUCCESS) {
+      release_();
+      throw VulkanError(allocate_result, "Vulkan memory allocation failed");
+    }
+
+    const VkResult bind_result = vkBindBufferMemory(m_device, m_buffer, m_memory, 0);
+    if (bind_result != VK_SUCCESS) {
+      release_();
+      throw VulkanError(bind_result, "Vulkan buffer memory binding failed");
+    }
+    m_allocation_size = requirements.size;
+  }
+
+  /**
+   *@brief Release the buffer and its memory on destruction
+   */
+  ~GpuBuffer() { release_(); }
+
+  /**
+   *@brief Non-copyable: a Vulkan buffer has a single owner
+   */
+  GpuBuffer(const GpuBuffer&) PF_NOEXCEPT = delete;
+
+  /**
+   *@brief Non-copyable: a Vulkan buffer has a single owner
+   */
+  GpuBuffer&
+  operator=(const GpuBuffer&) PF_NOEXCEPT = delete;
+
+  /**
+   *@brief Move-construct from another buffer, leaving it empty
+   *
+   * A live mapping moves with the buffer; the new owner must unmap it.
+   */
+  GpuBuffer(GpuBuffer&& other) PF_NOEXCEPT : m_device(other.m_device),
+                                             m_buffer(other.m_buffer),
+                                             m_memory(other.m_memory),
+                                             m_size_bytes(other.m_size_bytes),
+                                             m_allocation_size(other.m_allocation_size),
+                                             m_memory_flags(other.m_memory_flags),
+                                             m_mapped(other.m_mapped) {
+    other.m_buffer = VK_NULL_HANDLE;
+    other.m_memory = VK_NULL_HANDLE;
+    other.m_mapped = nullptr;
+  }
+
+  /**
+   *@brief Move-assign from another buffer, releasing any buffer already held
+   */
+  GpuBuffer&
+  operator=(GpuBuffer&& other) PF_NOEXCEPT {
+    if (this != &other) {
+      release_();
+      m_device = other.m_device;
+      m_buffer = other.m_buffer;
+      m_memory = other.m_memory;
+      m_size_bytes = other.m_size_bytes;
+      m_allocation_size = other.m_allocation_size;
+      m_memory_flags = other.m_memory_flags;
+      m_mapped = other.m_mapped;
+      other.m_buffer = VK_NULL_HANDLE;
+      other.m_memory = VK_NULL_HANDLE;
+      other.m_mapped = nullptr;
+    }
+    return *this;
+  }
+
+  /**
+   *@brief Map the backing memory for host access
+   *
+   * Maps the whole allocation and returns a span over the buffer's bytes.
+   * For memory without HostCoherent, make writes device-visible with flush()
+   * and host-visible device writes with invalidate().
+   *
+   *@pre the buffer is not null, its memory is host visible, and it is not
+   * already mapped
+   */
+  [[nodiscard]] std::span<std::byte>
+  map() {
+    PF_REQUIRE(!is_null(), "gpu buffer handle is null");
+    PF_REQUIRE((m_memory_flags & MemoryPropertyFlags(MemoryPropertyFlagBits::HostVisible))
+                       .val() != 0,
+               "buffer memory is not host visible");
+    PF_REQUIRE(m_mapped == nullptr, "buffer memory is already mapped");
+
+    void* address = nullptr;
+    throw_on_failure(vkMapMemory(m_device, m_memory, 0, VK_WHOLE_SIZE, 0, &address));
+    m_mapped = static_cast<std::byte*>(address);
+    return std::span<std::byte>{m_mapped, static_cast<std::size_t>(m_size_bytes)};
+  }
+
+  /**
+   *@brief Unmap the backing memory
+   *
+   *@pre the buffer is not null and its memory is mapped
+   */
+  void
+  unmap() PF_NOEXCEPT {
+    PF_REQUIRE(!is_null(), "gpu buffer handle is null");
+    PF_REQUIRE(m_mapped != nullptr, "buffer memory is not mapped");
+    vkUnmapMemory(m_device, m_memory);
+    m_mapped = nullptr;
+  }
+
+  /**
+   *@brief Make mapped host writes available to the device
+   *
+   * Unnecessary but legal for host-coherent memory.
+   *
+   *@pre the buffer is not null and its memory is mapped
+   */
+  void
+  flush() {
+    PF_REQUIRE(m_mapped != nullptr, "buffer memory is not mapped");
+    const VkMappedMemoryRange range{
+        VK_STRUCTURE_TYPE_MAPPED_MEMORY_RANGE, nullptr, m_memory, 0, m_size_bytes};
+    throw_on_failure(vkFlushMappedMemoryRanges(m_device, 1, &range));
+  }
+
+  /**
+   *@brief Make device writes visible to the mapped host range
+   *
+   * Unnecessary but legal for host-coherent memory.
+   *
+   *@pre the buffer is not null and its memory is mapped
+   */
+  void
+  invalidate() {
+    PF_REQUIRE(m_mapped != nullptr, "buffer memory is not mapped");
+    const VkMappedMemoryRange range{
+        VK_STRUCTURE_TYPE_MAPPED_MEMORY_RANGE, nullptr, m_memory, 0, m_size_bytes};
+    throw_on_failure(vkInvalidateMappedMemoryRanges(m_device, 1, &range));
+  }
+
+  /**
+   *@brief Buffer size in bytes
+   */
+  [[nodiscard]] constexpr std::uint64_t
+  size_bytes() const PF_NOEXCEPT {
+    return m_size_bytes;
+  }
+
+  /**
+   *@brief Raw Vulkan buffer handle
+   */
+  [[nodiscard]] VkBuffer
+  native_buffer() const PF_NOEXCEPT {
+    return m_buffer;
+  }
+
+  /**
+   *@brief Raw Vulkan device memory handle
+   */
+  [[nodiscard]] VkDeviceMemory
+  native_memory() const PF_NOEXCEPT {
+    return m_memory;
+  }
+
+  /**
+   *@brief Properties of the memory class the buffer is allocated through
+   */
+  [[nodiscard]] constexpr MemoryPropertyFlags
+  memory_flags() const PF_NOEXCEPT {
+    return m_memory_flags;
+  }
+
+  /**
+   *@brief Whether this handle owns no Vulkan buffer
+   */
+  [[nodiscard]] bool
+  is_null() const PF_NOEXCEPT {
+    return m_buffer == VK_NULL_HANDLE;
+  }
+
+private:
+  void
+  release_() PF_NOEXCEPT {
+    if (m_buffer != VK_NULL_HANDLE) {
+      vkDestroyBuffer(m_device, m_buffer, nullptr);
+      m_buffer = VK_NULL_HANDLE;
+    }
+    if (m_memory != VK_NULL_HANDLE) {
+      vkFreeMemory(m_device, m_memory, nullptr);
+      m_memory = VK_NULL_HANDLE;
+    }
+  }
+
+  VkDevice m_device{VK_NULL_HANDLE};
+  VkBuffer m_buffer{VK_NULL_HANDLE};
+  VkDeviceMemory m_memory{VK_NULL_HANDLE};
+  std::uint64_t m_size_bytes{0};
+  std::uint64_t m_allocation_size{0};
+  MemoryPropertyFlags m_memory_flags{MemoryPropertyFlagBits::None};
+  std::byte* m_mapped{nullptr};
+};
 
 } // namespace pf::gpu
 
@@ -287,8 +622,12 @@ namespace pf::gpu {
 
 [[nodiscard]] constexpr std::optional<std::uint32_t>
 find_class(const DeviceMemoryProperties& properties,
-           MemoryPropertyFlags required) PF_NOEXCEPT {
+           MemoryPropertyFlags required,
+           std::uint32_t allowed_classes) PF_NOEXCEPT {
   for (std::uint32_t i = 0; i < properties.class_count(); ++i) {
+    if ((allowed_classes & (1u << i)) == 0u) {
+      continue;
+    }
     const auto flags = properties.memory_class(i).flags() & required;
     if (flags == required) {
       return i;
