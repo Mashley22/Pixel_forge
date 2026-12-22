@@ -49,3 +49,9 @@ target_compile_definitions(test_audio_decoder PRIVATE
 
 add_audio_unit_test(test_audio_decoder)
 
+add_executable(test_audio_mix
+  test_mix.cpp
+)
+
+add_audio_unit_test(test_audio_mix)
+
