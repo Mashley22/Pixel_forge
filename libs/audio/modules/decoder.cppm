@@ -15,29 +15,19 @@ import :types;
 export namespace pf::audio {
 
 /**
- *@brief Requested PCM format for decoded audio
- */
-struct DecoderConfig {
-  PcmFormat format{PcmFormat::F32};
-  std::uint32_t channels{2};
-  // NOLINTNEXTLINE(cppcoreguidelines-avoid-magic-numbers) — conventional default rate
-  std::uint32_t sample_rate{48000};
-};
-
-/**
  *@brief Owning decoder for a file or in-memory encoded audio
  *
  * Decoders are not thread safe; only one thread may read or seek at a time.
  */
 class Decoder {
 public:
-  explicit Decoder(const char* path, const DecoderConfig& config = {}) {
-    const ma_decoder_config native_config = native_(config);
+  explicit Decoder(const char* path, const PcmFormat& format = {}) {
+    const ma_decoder_config native_config = native_(format);
     throw_on_failure(ma_decoder_init_file(path, &native_config, &m_decoder));
   }
 
-  Decoder(const void* data, std::size_t size, const DecoderConfig& config = {}) {
-    const ma_decoder_config native_config = native_(config);
+  Decoder(const void* data, std::size_t size, const PcmFormat& format = {}) {
+    const ma_decoder_config native_config = native_(format);
     throw_on_failure(ma_decoder_init_memory(data, size, &native_config, &m_decoder));
   }
 
@@ -98,9 +88,8 @@ public:
 
 private:
   [[nodiscard]] static ma_decoder_config
-  native_(const DecoderConfig& config) PF_NOEXCEPT {
-    return ma_decoder_config_init(
-        to_native(config.format), config.channels, config.sample_rate);
+  native_(const PcmFormat& format) PF_NOEXCEPT {
+    return ma_decoder_config_init(to_native(format), format.channels, format.sample_rate);
   }
 
   // Zeroed storage is filled by ma_decoder_init*.
