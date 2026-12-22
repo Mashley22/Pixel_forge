@@ -12,6 +12,7 @@ export module PixelForge.gpu:device;
 
 import PixelForge.core;
 import :instance;
+import :properties;
 import :queue_families;
 
 export namespace pf::gpu {
@@ -63,7 +64,8 @@ public:
    * Timeline semaphores are enabled when the physical device supports them;
    * TimelineSemaphore creation throws on devices without the feature.
    *
-   *@pre the Vulkan loader is initialized (see LoaderGuard)
+   *@pre the Vulkan loader is initialized (see LoaderGuard) and @p physical
+   * comes from an instance with API version at least Vulkan 1.2
    *@param physical physical device to create the logical device on
    *@param requests families and queue counts to enable
    */
@@ -109,16 +111,11 @@ public:
       priority_offset += count;
     }
 
-    VkPhysicalDeviceVulkan12Features supported_1_2{};
-    supported_1_2.sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_VULKAN_1_2_FEATURES;
-    VkPhysicalDeviceFeatures2 supported{};
-    supported.sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_FEATURES_2;
-    supported.pNext = &supported_1_2;
-    vkGetPhysicalDeviceFeatures2(physical.native_handle(), &supported);
+    const DeviceFeatures supported{physical};
 
     VkPhysicalDeviceVulkan12Features enabled_1_2{};
     enabled_1_2.sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_VULKAN_1_2_FEATURES;
-    enabled_1_2.timelineSemaphore = supported_1_2.timelineSemaphore;
+    enabled_1_2.timelineSemaphore = static_cast<VkBool32>(supported.timeline_semaphore());
 
     VkDeviceCreateInfo create_info{};
     create_info.sType = VK_STRUCTURE_TYPE_DEVICE_CREATE_INFO;
