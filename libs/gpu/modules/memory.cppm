@@ -1021,7 +1021,7 @@ copy_buffer_sync(const CommandPool& pool,
   command.record(submit_copy_cmd);
 
   const std::uint64_t signal_value = signal.issue();
-  const Queue* const queue = pool.queue();
+  const DeviceQueue* const queue = pool.queue();
   PF_REQUIRE(queue != nullptr, "command pool has no associated queue");
   VkSemaphore semaphore = signal.native_handle();
 

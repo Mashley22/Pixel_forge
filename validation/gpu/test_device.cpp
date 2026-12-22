@@ -56,10 +56,10 @@ PF_TEST_CASE("instance requires an initialized loader", "[gpu]") {
 static_assert(pf::gpu::PhysicalDevice{}.is_null());
 static_assert(!std::is_constructible_v<pf::gpu::CommandPool,
                                        const pf::gpu::LogicalDevice&,
-                                       pf::gpu::Queue>);
+                                       pf::gpu::DeviceQueue>);
 static_assert(!std::is_constructible_v<pf::gpu::CommandPool,
                                        const pf::gpu::LogicalDevice&,
-                                       const pf::gpu::Queue>);
+                                       const pf::gpu::DeviceQueue>);
 
 PF_TEST_CASE("physical device nullness", "[gpu]") {
   const pf::gpu::PhysicalDevice null_device{};
@@ -149,22 +149,24 @@ PF_TEST_CASE("logical device creation and move", "[gpu]") {
   pf::gpu::LogicalDevice logical{device, *family};
   REQUIRE(logical.native_handle() != VK_NULL_HANDLE);
   REQUIRE_FALSE(logical.is_null());
-  const pf::gpu::Queue queue{logical, *family};
+  const pf::gpu::DeviceQueue queue{logical, *family};
   REQUIRE_FALSE(queue.is_null());
   CHECK(queue.native_handle() != VK_NULL_HANDLE);
   CHECK(queue.family() == *family);
+  CHECK(queue.flags() == families[*family].queue_flags());
+  CHECK((queue.flags() & QueueFlags(QueueFlagBits::Compute)).val() != 0);
 
   pf::gpu::LogicalDevice moved{std::move(logical)};
   REQUIRE(moved.native_handle() != VK_NULL_HANDLE);
   REQUIRE_FALSE(moved.is_null());
-  REQUIRE_FALSE(pf::gpu::Queue{moved, *family}.is_null());
+  REQUIRE_FALSE(pf::gpu::DeviceQueue{moved, *family}.is_null());
   REQUIRE(logical.native_handle() == VK_NULL_HANDLE);
   REQUIRE(logical.is_null());
 
   logical = std::move(moved);
   REQUIRE(logical.native_handle() != VK_NULL_HANDLE);
   REQUIRE_FALSE(logical.is_null());
-  REQUIRE_FALSE(pf::gpu::Queue{logical, *family}.is_null());
+  REQUIRE_FALSE(pf::gpu::DeviceQueue{logical, *family}.is_null());
   REQUIRE(moved.native_handle() == VK_NULL_HANDLE);
   REQUIRE(moved.is_null());
 }
@@ -208,7 +210,7 @@ PF_TEST_CASE("logical device creates queues via queue requests", "[gpu]") {
   REQUIRE_FALSE(logical.is_null());
   for (const auto& request : requests) {
     for (std::uint32_t index = 0; index < request.count; ++index) {
-      CHECK_FALSE(pf::gpu::Queue{logical, request.family, index}.is_null());
+      CHECK_FALSE(pf::gpu::DeviceQueue{logical, request.family, index}.is_null());
     }
   }
 }
@@ -273,7 +275,7 @@ PF_TEST_CASE("command pool creation and move", "[gpu]") {
   }
 
   pf::gpu::LogicalDevice logical{physical, *family};
-  const pf::gpu::Queue queue{logical, *family};
+  const pf::gpu::DeviceQueue queue{logical, *family};
   REQUIRE_FALSE(queue.is_null());
   CHECK(queue.family() == *family);
 
@@ -362,13 +364,16 @@ PF_TEST_CASE("command pool requires a logical device", "[gpu]") {
 
   pf::gpu::LogicalDevice logical{physical, *family};
   pf::gpu::LogicalDevice owner{std::move(logical)};
-  const pf::gpu::Queue valid_queue{owner, *family};
+  const pf::gpu::DeviceQueue valid_queue{owner, *family};
   REQUIRE_PF_REQUIRE_FAIL((pf::gpu::CommandPool{logical, valid_queue}));
+  REQUIRE_PF_REQUIRE_FAIL((pf::gpu::DeviceQueue{owner, family_count + 100u}));
+  REQUIRE_PF_REQUIRE_FAIL(
+      (pf::gpu::DeviceQueue{owner, *family, families[*family].queue_count()}));
 
-  const pf::gpu::Queue out_of_range_queue{valid_queue.native_handle(),
-                                          family_count + 100u};
+  const pf::gpu::DeviceQueue out_of_range_queue{valid_queue.native_handle(),
+                                                family_count + 100u};
   REQUIRE_PF_REQUIRE_FAIL((pf::gpu::CommandPool{owner, out_of_range_queue}));
-  const pf::gpu::Queue null_queue{};
+  const pf::gpu::DeviceQueue null_queue{};
   REQUIRE_PF_REQUIRE_FAIL((pf::gpu::CommandPool{owner, null_queue}));
 
   pf::gpu::CommandPool pool{owner, valid_queue};

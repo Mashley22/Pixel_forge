@@ -63,26 +63,43 @@ to_native(CommandBufferUsageFlags flags) PF_NOEXCEPT {
 
 /**
  *@brief Non-owning handle to a device queue and the family it belongs to
+ *
+ * Family flags are fixed at construction: queues built from a logical device
+ * capture the family's QueueFlags, raw-handle queues take them as an
+ * argument. There is no way to change them afterwards.
  */
-class Queue {
+class DeviceQueue {
 public:
-  constexpr Queue() PF_NOEXCEPT = default;
-  constexpr Queue(VkQueue handle, std::uint32_t queue_family) PF_NOEXCEPT
+  constexpr DeviceQueue() PF_NOEXCEPT = default;
+
+  constexpr DeviceQueue(VkQueue handle,
+                        std::uint32_t queue_family,
+                        QueueFlags flags = QueueFlags(QueueFlagBits::None)) PF_NOEXCEPT
     : m_handle(handle),
-      m_queue_family(queue_family) {}
+      m_queue_family(queue_family),
+      m_flags(flags) {}
 
   /**
    *@brief Queue at the given index of a family enabled at device creation
    *
-   * The returned queue remembers @p family.
+   * The returned queue remembers @p family and the family's QueueFlags.
    *
    *@param family queue family index enabled at device creation
    *@param index queue index within that family
-   *@pre this device is not null and the family/index were enabled at creation
+   *@pre this device is not null, @p family indexes one of the physical
+   * device's queue families, and @p family/@p index were enabled at creation
    */
-  Queue(const LogicalDevice& device, std::uint32_t family, std::uint32_t index = 0)
+  DeviceQueue(const LogicalDevice& device, std::uint32_t family, std::uint32_t index = 0)
     : m_queue_family(family) {
     PF_REQUIRE(!device.is_null(), "logical device handle is null");
+
+    std::array<QueueFamilyProperties, QueueFamilyProperties::max_count> families{};
+    const auto family_count = queue_families(device.physical(), families);
+    PF_REQUIRE(family < family_count && family < families.size(),
+               "queue family index is out of range");
+    PF_REQUIRE(index < families[family].queue_count(), "queue index is out of range");
+    m_flags = families[family].queue_flags();
+
     VkQueue handle = VK_NULL_HANDLE;
     vkGetDeviceQueue(device.native_handle(), family, index, &handle);
     if (handle == VK_NULL_HANDLE) {
@@ -106,6 +123,16 @@ public:
     return m_queue_family;
   }
 
+  /**
+   *@brief Read-only flags of the family this queue belongs to
+   *
+   * A raw-handle queue without explicit flags reports QueueFlagBits::None.
+   */
+  [[nodiscard]] constexpr QueueFlags
+  flags() const PF_NOEXCEPT {
+    return m_flags;
+  }
+
   [[nodiscard]] constexpr bool
   is_null() const PF_NOEXCEPT {
     return m_handle == VK_NULL_HANDLE;
@@ -114,6 +141,7 @@ public:
 private:
   VkQueue m_handle{VK_NULL_HANDLE};
   std::uint32_t m_queue_family{0};
+  QueueFlags m_flags{QueueFlagBits::None};
 };
 
 /**
@@ -124,7 +152,7 @@ private:
  * The owner is singular and the handle may be moved; destruction destroys
  * the pool and must not overlap device execution that still uses its
  * command buffers. The pool must not outlive the logical device it was
- * created on, nor the Queue object it was created from.
+ * created on, nor the DeviceQueue object it was created from.
  */
 class CommandPool {
 public:
@@ -138,7 +166,8 @@ public:
    *@param device logical device to create the pool on
    *@param queue queue whose family the pool records command buffers for
    */
-  explicit CommandPool(const LogicalDevice& device, PF_LIFETIMEBOUND const Queue& queue)
+  explicit CommandPool(const LogicalDevice& device,
+                       PF_LIFETIMEBOUND const DeviceQueue& queue)
     : m_device(device.native_handle()), m_queue(&queue) {
     PF_REQUIRE(!device.is_null(), "logical device handle is null");
     PF_REQUIRE(!queue.is_null(), "queue handle is null");
@@ -151,8 +180,8 @@ public:
     throw_on_failure(vkCreateCommandPool(m_device, &create_info, nullptr, &m_pool));
   }
 
-  CommandPool(const LogicalDevice&, Queue&&) PF_NOEXCEPT = delete;
-  CommandPool(const LogicalDevice&, const Queue&&) PF_NOEXCEPT = delete;
+  CommandPool(const LogicalDevice&, DeviceQueue&&) PF_NOEXCEPT = delete;
+  CommandPool(const LogicalDevice&, const DeviceQueue&&) PF_NOEXCEPT = delete;
 
   /**
    *@brief Destroy the pool on destruction
@@ -222,7 +251,7 @@ public:
    *
    * A null (moved-from) pool reports null.
    */
-  [[nodiscard]] constexpr const Queue*
+  [[nodiscard]] constexpr const DeviceQueue*
   queue() const PF_NOEXCEPT {
     return m_queue;
   }
@@ -251,7 +280,7 @@ public:
 private:
   VkDevice m_device{VK_NULL_HANDLE};
   VkCommandPool m_pool{VK_NULL_HANDLE};
-  const Queue* m_queue{nullptr};
+  const DeviceQueue* m_queue{nullptr};
 };
 
 template <std::size_t N = 1>

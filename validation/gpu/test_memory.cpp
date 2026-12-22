@@ -906,7 +906,7 @@ PF_TEST_CASE("upload and download require valid arguments", "[gpu]") {
   }
 
   pf::gpu::LogicalDevice owner{std::move(result->device)};
-  const pf::gpu::Queue queue{owner, result->family};
+  const pf::gpu::DeviceQueue queue{owner, result->family};
   CommandPool pool{owner, queue};
   TimelineSemaphore signal{owner};
 
@@ -1190,7 +1190,7 @@ PF_TEST_CASE("staging upload and download round trip", "[gpu]") {
     SKIP("no compute-capable vulkan device present");
   }
 
-  const pf::gpu::Queue queue{result->device, result->family};
+  const pf::gpu::DeviceQueue queue{result->device, result->family};
   CommandPool pool{result->device, queue};
   CHECK(pool.queue() == &queue);
   TimelineSemaphore signal{result->device};

@@ -87,6 +87,7 @@ compute_family_is_constexpr() {
 }
 
 static_assert(compute_family_is_constexpr());
+static_assert(pf::gpu::DeviceQueue{}.flags() == QueueFlagBits::None);
 
 PF_TEST_CASE("queue flag bits conversion", "[gpu]") {
   const auto check_bit = [](VkQueueFlagBits native_bit, QueueFlagBits bit) {
@@ -123,10 +124,18 @@ PF_TEST_CASE("queue family properties", "[gpu]") {
   CHECK((properties.queue_flags() & QueueFlags(QueueFlagBits::Graphics)).val() != 0);
   CHECK(properties.queue_count() == 3);
 
-  const pf::gpu::Queue empty;
+  const pf::gpu::DeviceQueue empty;
   CHECK(empty.is_null());
   CHECK(empty.native_handle() == VK_NULL_HANDLE);
   CHECK(empty.family() == 0u);
+  CHECK(empty.flags() == QueueFlagBits::None);
+
+  const pf::gpu::DeviceQueue raw{VK_NULL_HANDLE, 2, QueueFlags(QueueFlagBits::Compute)};
+  CHECK(raw.family() == 2u);
+  CHECK(raw.flags() == QueueFlags(QueueFlagBits::Compute));
+
+  const pf::gpu::DeviceQueue raw_default_flags{VK_NULL_HANDLE, 2};
+  CHECK(raw_default_flags.flags() == QueueFlagBits::None);
 }
 
 PF_TEST_CASE("compute queue family selection", "[gpu]") {
