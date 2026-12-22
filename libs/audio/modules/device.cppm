@@ -60,13 +60,13 @@ public:
 
     if (config.null_backend) {
       const ma_backend backends[] = {ma_backend_null};
-      throw_on_failure(from_native(
-          ma_device_init_ex(backends, 1U, nullptr, &native_config, &m_device)));
+      throw_on_failure(
+          ma_device_init_ex(backends, 1U, nullptr, &native_config, &m_device));
     } else {
-      throw_on_failure(from_native(
+      throw_on_failure(
           ma_device_init(context != nullptr ? context->native_handle() : nullptr,
                          &native_config,
-                         &m_device)));
+                         &m_device));
     }
   }
 
@@ -84,7 +84,7 @@ public:
    */
   void
   start() {
-    throw_on_failure(from_native(ma_device_start(&m_device)));
+    throw_on_failure(ma_device_start(&m_device));
   }
 
   /**
@@ -92,7 +92,7 @@ public:
    */
   void
   stop() {
-    throw_on_failure(from_native(ma_device_stop(&m_device)));
+    throw_on_failure(ma_device_stop(&m_device));
   }
 
   /**
@@ -122,14 +122,13 @@ public:
   /**
    *@brief Master volume in the range [0, 1]
    *
-   * MiniaudioResult::NotImplemented is a documented no-op: backends without
-   * master volume control leave the value unchanged.
+   * MA_NOT_IMPLEMENTED is a documented no-op: backends without master volume
+   * control leave the value unchanged.
    */
   void
   set_master_volume(float volume) {
-    const MiniaudioResult result =
-        from_native(ma_device_set_master_volume(&m_device, volume));
-    if (result != MiniaudioResult::NotImplemented) {
+    const ma_result result = ma_device_set_master_volume(&m_device, volume);
+    if (result != MA_NOT_IMPLEMENTED) {
       throw_on_failure(result);
     }
   }
@@ -140,9 +139,8 @@ public:
   [[nodiscard]] float
   master_volume() {
     float volume = 1.0f;
-    const MiniaudioResult result =
-        from_native(ma_device_get_master_volume(&m_device, &volume));
-    if (result == MiniaudioResult::NotImplemented) {
+    const ma_result result = ma_device_get_master_volume(&m_device, &volume);
+    if (result == MA_NOT_IMPLEMENTED) {
       return 1.0f;
     }
     throw_on_failure(result);

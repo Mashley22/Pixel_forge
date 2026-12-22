@@ -37,7 +37,7 @@ public:
   explicit Context(const ContextConfig& config = {}) {
     if (config.null_backend) {
       const ma_backend backends[] = {ma_backend_null};
-      throw_on_failure(from_native(ma_context_init(backends, 1, nullptr, &m_context)));
+      throw_on_failure(ma_context_init(backends, 1, nullptr, &m_context));
     } else if (!config.backends.empty()) {
       std::array<ma_backend, MA_BACKEND_COUNT> native_backends{};
       PF_REQUIRE(config.backends.size() <= native_backends.size(),
@@ -45,13 +45,12 @@ public:
       for (std::size_t i = 0; i < config.backends.size(); ++i) {
         native_backends[i] = to_native(config.backends[i]);
       }
-      throw_on_failure(
-          from_native(ma_context_init(native_backends.data(),
-                                      static_cast<ma_uint32>(config.backends.size()),
-                                      nullptr,
-                                      &m_context)));
+      throw_on_failure(ma_context_init(native_backends.data(),
+                                       static_cast<ma_uint32>(config.backends.size()),
+                                       nullptr,
+                                       &m_context));
     } else {
-      throw_on_failure(from_native(ma_context_init(nullptr, 0, nullptr, &m_context)));
+      throw_on_failure(ma_context_init(nullptr, 0, nullptr, &m_context));
     }
   }
 

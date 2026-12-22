@@ -33,13 +33,12 @@ class Decoder {
 public:
   explicit Decoder(const char* path, const DecoderConfig& config = {}) {
     const ma_decoder_config native_config = native_(config);
-    throw_on_failure(from_native(ma_decoder_init_file(path, &native_config, &m_decoder)));
+    throw_on_failure(ma_decoder_init_file(path, &native_config, &m_decoder));
   }
 
   Decoder(const void* data, std::size_t size, const DecoderConfig& config = {}) {
     const ma_decoder_config native_config = native_(config);
-    throw_on_failure(
-        from_native(ma_decoder_init_memory(data, size, &native_config, &m_decoder)));
+    throw_on_failure(ma_decoder_init_memory(data, size, &native_config, &m_decoder));
   }
 
   ~Decoder() PF_NOEXCEPT { ma_decoder_uninit(&m_decoder); }
@@ -51,7 +50,7 @@ public:
   Decoder&
   operator=(Decoder&&) = delete;
 
-  [[nodiscard]] MiniaudioResult
+  [[nodiscard]] ma_result
   read_pcm_frames(void* frames_out,
                   std::uint64_t frame_count,
                   std::uint64_t* frames_read) PF_NOEXCEPT {
@@ -64,28 +63,26 @@ public:
     if (frames_read != nullptr) {
       *frames_read = native_frames_read;
     }
-    return from_native(result);
+    return result;
   }
 
   void
   seek_to_pcm_frame(std::uint64_t frame_index) {
-    throw_on_failure(from_native(
-        ma_decoder_seek_to_pcm_frame(&m_decoder, static_cast<ma_uint64>(frame_index))));
+    throw_on_failure(
+        ma_decoder_seek_to_pcm_frame(&m_decoder, static_cast<ma_uint64>(frame_index)));
   }
 
   [[nodiscard]] std::uint64_t
   length_in_pcm_frames() {
     ma_uint64 length = 0;
-    throw_on_failure(
-        from_native(ma_decoder_get_length_in_pcm_frames(&m_decoder, &length)));
+    throw_on_failure(ma_decoder_get_length_in_pcm_frames(&m_decoder, &length));
     return length;
   }
 
   [[nodiscard]] std::uint64_t
   cursor_in_pcm_frames() {
     ma_uint64 cursor = 0;
-    throw_on_failure(
-        from_native(ma_decoder_get_cursor_in_pcm_frames(&m_decoder, &cursor)));
+    throw_on_failure(ma_decoder_get_cursor_in_pcm_frames(&m_decoder, &cursor));
     return cursor;
   }
 

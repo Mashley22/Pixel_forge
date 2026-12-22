@@ -5,12 +5,12 @@
 `extern/miniaudio` is vendored as a submodule (0.11.x), gated by
 `PIXELFORGE_AUDIO_TEST`, and compiled into the `miniaudio` static target.
 `PixelForge.audio` wraps miniaudio's **low-level** API: `ma_context`,
-`ma_device`, and `ma_decoder`, with `MiniaudioError` translating the vendored
-`MiniaudioResult` in `libs/audio/modules/types.cppm`. Native miniaudio enums
-(`ma_result`, `ma_format`, `ma_backend`) are vendored as `MiniaudioResult`,
-`PcmFormat`, and `Backend` with `to_native` / `from_native` conversions; the
-device callback and its opaque handle are vendored as `DataCallback` and
-`DeviceHandle`. The audio tests run headlessly.
+`ma_device`, and `ma_decoder`, with `MiniaudioError` translating `ma_result`
+in `libs/audio/modules/types.cppm`. Native miniaudio's `ma_format` and
+`ma_backend` are vendored as `PcmFormat` and `Backend` with `to_native` /
+`from_native` conversions; the device callback and its opaque handle are
+vendored as `DataCallback` and `DeviceHandle`. `ma_result` stays native. The
+audio tests run headlessly.
 
 ## Goal and scope
 
@@ -45,7 +45,7 @@ and wiring PF allocators into miniaudio.
 
 - The data callback runs on miniaudio's audio thread: no exceptions, no
   allocations, no logging, and no blocking calls in that path. Failures are
-  recorded as `MiniaudioResult` in atomics and observed from the control thread.
+  recorded as `ma_result` in atomics and observed from the control thread.
 - `ma_decoder` is only touched by whichever thread owns it; handoff to the
   audio thread happens before the device starts, or through a preallocated
   `SPSCRingQueue` of trivially copyable commands.
@@ -57,7 +57,7 @@ and wiring PF allocators into miniaudio.
   to constructors are `PF_LIFETIMEBOUND`. Caller-provided container storage
   must outlive the queue that borrows it.
 - `throw_on_failure` is called only from control-thread code, never from a
-  callback. `MiniaudioResult::AtEnd` is treated as a normal end-of-source condition.
+  callback. `MA_AT_END` is treated as a normal end-of-source condition.
 - Every task keeps the debug and release test suites green; no task lands a
   build with an API half-migrated.
 
@@ -65,22 +65,19 @@ and wiring PF allocators into miniaudio.
 
 Control-thread calls (`ma_context_init`, `ma_device_init` / `start` / `stop`,
 `ma_decoder_init*`, converter init, enumeration) keep throwing through the
-existing `throw_on_failure` / `MiniaudioError`.
-`MiniaudioResult::NotImplemented` from `ma_device_set_master_volume` is a
-documented no-op rather than a failure.
+existing `throw_on_failure` / `MiniaudioError`. `MA_NOT_IMPLEMENTED` from
+`ma_device_set_master_volume` is a documented no-op rather than a failure.
 
 The device data and notification callbacks return `void`: they cannot throw
 or report a result directly. Each `Engine` therefore owns
-`std::atomic<MiniaudioResult> m_pending_error{MiniaudioResult::Success}`.
-Callback failures (`ma_decoder_read_pcm_frames`,
-`ma_data_converter_process_pcm_frames`, a command-ring overflow mapped to
-`MiniaudioResult::Busy`, a device notification mapped to
-`MiniaudioResult::Unavailable`) are published with a first-error-wins
-compare-exchange and release ordering. `MiniaudioResult::AtEnd` is a normal
-end-of-source condition, not an error. `Engine::poll_error()` consumes the
-result with an acquire-exchange back to `MiniaudioResult::Success`; a
-`check_error()` helper can turn it into a `MiniaudioError` on the control
-thread.
+`std::atomic<ma_result> m_pending_error{MA_SUCCESS}`. Callback failures
+(`ma_decoder_read_pcm_frames`, `ma_data_converter_process_pcm_frames`, a
+command-ring overflow mapped to `MA_BUSY`, a device notification mapped to
+`MA_UNAVAILABLE`) are published with a first-error-wins compare-exchange and
+release ordering. `MA_AT_END` is a normal end-of-source condition, not an
+error. `Engine::poll_error()` consumes the result with an acquire-exchange
+back to `MA_SUCCESS`; a `check_error()` helper can turn it into a
+`MiniaudioError` on the control thread.
 
 One atomic keeps the callback path allocation-free and avoids torn
 multi-field state; later failures are usually consequences of the first one.
@@ -105,7 +102,7 @@ on top of them.
       headless harness without any PF wrapper. *Files:* `validation/audio/`.
       *Verify:* test passes on clang and GCC with no audio hardware.
 - [x] **0.3** Ratified the error-reporting shape below, including
-      `MiniaudioResult::NotImplemented` as a soft failure for master volume. *Verify:* a
+      `MA_NOT_IMPLEMENTED` as a soft failure for master volume. *Verify:* a
       `poll_error()` test in Phase 3.
 
 ### Phase 1 — Context and device wrappers
