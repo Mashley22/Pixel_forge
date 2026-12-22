@@ -12,7 +12,7 @@ module;
 export module PixelForge.core:errors.exception;
 
 import :require;
-import :utils.strcpy;
+import :utils.c_str;
 
 #ifdef PIXELFORGE_TEST
 #define DEBUG_PRINT(err_msg)            \
@@ -79,7 +79,7 @@ public:
    *@brief Stores @p str truncated to the buffer size as the message
    */
   constexpr explicit Exception(const char* str) PF_NOEXCEPT {
-    strcpy(m_msg_buf, {str, m_msg_buf.size()});
+    strcpy(m_msg_buf, c_str_view(str, m_msg_buf.size()));
     DEBUG_PRINT(what());
   }
 
@@ -87,7 +87,7 @@ public:
    *@brief Stores what() of @p error truncated to the buffer size
    */
   constexpr explicit Exception(const std::exception& error) PF_NOEXCEPT {
-    strcpy(m_msg_buf, {error.what(), m_msg_buf.size()});
+    strcpy(m_msg_buf, c_str_view(error.what(), m_msg_buf.size()));
     DEBUG_PRINT(what());
   }
 

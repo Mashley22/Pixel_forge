@@ -1,11 +1,13 @@
 module;
 
+#include <algorithm>
+#include <cstddef>
 #include <span>
 #include <string_view>
 
 #include <PixelForge/core/macros.hpp>
 
-export module PixelForge.core:utils.strcpy;
+export module PixelForge.core:utils.c_str;
 
 import :require;
 
@@ -60,9 +62,9 @@ copy_until(std::span<T> dest,
 
 /**
  * @brief A safe copy function for strings that respects buffer sizes and
- *        null terminators. Copies until the end of the end of @p dest buffer or
- * the end of @p src buffer or a null terminator in @p src, while guaranteeing
- * that @p dest is null terminated
+ *        null terminators. Copies until the end of @p dest buffer or the end
+ *        of @p src buffer or a null terminator in @p src, while guaranteeing
+ *        that @p dest is null terminated
  *
  *        @p dest must not be empty: at least one byte is needed to hold the
  *        guaranteed null terminator.
@@ -88,6 +90,33 @@ strcpy(std::span<char> dest,
       max_null_terminators);
   dest[copy_count] = '\0';
   return copy_count + 1;
+}
+
+/**
+ * @brief Length of a null-terminated C string, bounded by @p max_length
+ *
+ * Reads at most @p max_length characters, so @p data need not be terminated
+ * within that bound.
+ *
+ * @pre @p data is not null unless @p max_length is 0
+ */
+export [[nodiscard]] constexpr std::size_t
+c_str_length(const char* data, const std::size_t max_length) PF_NOEXCEPT {
+  std::size_t length = 0;
+  while (length < max_length && data[length] != '\0') {
+    ++length;
+  }
+  return length;
+}
+
+/**
+ * @brief View of a null-terminated C string, bounded by @p max_length
+ *
+ * @pre @p data is not null unless @p max_length is 0
+ */
+export [[nodiscard]] constexpr std::string_view
+c_str_view(const char* data, const std::size_t max_length) PF_NOEXCEPT {
+  return {data, c_str_length(data, max_length)};
 }
 
 }
