@@ -57,6 +57,11 @@ if(PIXELFORGE_AUDIO_TEST)
   target_include_directories(miniaudio PUBLIC
     $<BUILD_INTERFACE:${CMAKE_CURRENT_SOURCE_DIR}/extern/miniaudio>
   )
+  target_compile_definitions(miniaudio PUBLIC
+    MA_NO_ENGINE
+    MA_NO_NODE_GRAPH
+    MA_NO_RESOURCE_MANAGER
+  )
   find_package(Threads REQUIRED)
   set(MINIAUDIO_LIBS Threads::Threads ${CMAKE_DL_LIBS})
   if(UNIX AND NOT APPLE)

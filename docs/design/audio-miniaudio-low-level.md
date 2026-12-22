@@ -25,7 +25,8 @@ and wiring PF allocators into miniaudio.
 ### Decisions
 
 1. **Low-level only.** `PixelForge.audio` exposes only wrappers over
-   miniaudio's low-level API; no other miniaudio API layers are used.
+   miniaudio's low-level API; `MA_NO_ENGINE`, `MA_NO_NODE_GRAPH`, and
+   `MA_NO_RESOURCE_MANAGER` disable the higher-level API at compile time.
 2. **Use our own containers.** Command handoff uses
    `pf::adapters::SPSCRingQueue` with caller-provided storage; PCM scratch is
    preallocated in our own wrappers. No `ma_pcm_rb` / `ma_mutex`. Audio gains
