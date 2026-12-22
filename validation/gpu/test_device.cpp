@@ -54,10 +54,10 @@ PF_TEST_CASE("instance requires an initialized loader", "[gpu]") {
 #endif
 
 static_assert(pf::gpu::PhysicalDevice{}.is_null());
-static_assert(!std::is_constructible_v<pf::gpu::CommandPool,
+static_assert(!std::is_constructible_v<pf::gpu::CommandDispatcher<>,
                                        const pf::gpu::LogicalDevice&,
                                        pf::gpu::DeviceQueue>);
-static_assert(!std::is_constructible_v<pf::gpu::CommandPool,
+static_assert(!std::is_constructible_v<pf::gpu::CommandDispatcher<>,
                                        const pf::gpu::LogicalDevice&,
                                        const pf::gpu::DeviceQueue>);
 
@@ -247,7 +247,7 @@ PF_TEST_CASE("logical device throws on duplicate or excessive queue requests", "
                     pf::gpu::QueueRequestError);
 }
 
-PF_TEST_CASE("command pool creation and move", "[gpu]") {
+PF_TEST_CASE("command dispatcher creation and move", "[gpu]") {
   if (!loader_available()) {
     SKIP("no vulkan loader present");
   }
@@ -279,24 +279,24 @@ PF_TEST_CASE("command pool creation and move", "[gpu]") {
   REQUIRE_FALSE(queue.is_null());
   CHECK(queue.family() == *family);
 
-  pf::gpu::CommandPool pool{logical, queue};
-  REQUIRE(pool.native_handle() != VK_NULL_HANDLE);
-  REQUIRE_FALSE(pool.is_null());
-  CHECK(pool.queue() == &queue);
+  pf::gpu::CommandDispatcher dispatcher{logical, queue};
+  REQUIRE(dispatcher.native_handle() != VK_NULL_HANDLE);
+  REQUIRE_FALSE(dispatcher.is_null());
+  CHECK(dispatcher.queue() == &queue);
 
-  pool.reset();
+  dispatcher.reset();
 
-  pf::gpu::CommandPool moved{std::move(pool)};
+  pf::gpu::CommandDispatcher moved{std::move(dispatcher)};
   REQUIRE(moved.native_handle() != VK_NULL_HANDLE);
   CHECK(moved.queue() == &queue);
-  CHECK(pool.is_null());
-  CHECK(pool.queue() == nullptr);
+  CHECK(dispatcher.is_null());
+  CHECK(dispatcher.queue() == nullptr);
 
   moved.reset();
 
-  pool = std::move(moved);
-  REQUIRE_FALSE(pool.is_null());
-  CHECK(pool.queue() == &queue);
+  dispatcher = std::move(moved);
+  REQUIRE_FALSE(dispatcher.is_null());
+  CHECK(dispatcher.queue() == &queue);
   CHECK(moved.is_null());
   CHECK(moved.queue() == nullptr);
 }
@@ -335,7 +335,7 @@ PF_TEST_CASE("logical device rejects invalid queue requests", "[gpu]") {
   REQUIRE_PF_REQUIRE_FAIL((pf::gpu::LogicalDevice{physical, zero_count}));
 }
 
-PF_TEST_CASE("command pool requires a logical device", "[gpu]") {
+PF_TEST_CASE("command dispatcher requires a logical device", "[gpu]") {
   if (!loader_available()) {
     SKIP("no vulkan loader present");
   }
@@ -365,19 +365,19 @@ PF_TEST_CASE("command pool requires a logical device", "[gpu]") {
   pf::gpu::LogicalDevice logical{physical, *family};
   pf::gpu::LogicalDevice owner{std::move(logical)};
   const pf::gpu::DeviceQueue valid_queue{owner, *family};
-  REQUIRE_PF_REQUIRE_FAIL((pf::gpu::CommandPool{logical, valid_queue}));
+  REQUIRE_PF_REQUIRE_FAIL((pf::gpu::CommandDispatcher{logical, valid_queue}));
   REQUIRE_PF_REQUIRE_FAIL((pf::gpu::DeviceQueue{owner, family_count + 100u}));
   REQUIRE_PF_REQUIRE_FAIL(
       (pf::gpu::DeviceQueue{owner, *family, families[*family].queue_count()}));
 
   const pf::gpu::DeviceQueue out_of_range_queue{valid_queue.native_handle(),
                                                 family_count + 100u};
-  REQUIRE_PF_REQUIRE_FAIL((pf::gpu::CommandPool{owner, out_of_range_queue}));
+  REQUIRE_PF_REQUIRE_FAIL((pf::gpu::CommandDispatcher{owner, out_of_range_queue}));
   const pf::gpu::DeviceQueue null_queue{};
-  REQUIRE_PF_REQUIRE_FAIL((pf::gpu::CommandPool{owner, null_queue}));
+  REQUIRE_PF_REQUIRE_FAIL((pf::gpu::CommandDispatcher{owner, null_queue}));
 
-  pf::gpu::CommandPool pool{owner, valid_queue};
-  pf::gpu::CommandPool moved{std::move(pool)};
-  REQUIRE_PF_REQUIRE_FAIL(pool.reset());
+  pf::gpu::CommandDispatcher dispatcher{owner, valid_queue};
+  pf::gpu::CommandDispatcher moved{std::move(dispatcher)};
+  REQUIRE_PF_REQUIRE_FAIL(dispatcher.reset());
 }
 #endif

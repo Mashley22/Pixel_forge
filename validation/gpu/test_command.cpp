@@ -13,13 +13,12 @@
 import PixelForge.gpu;
 import PixelForge.core;
 
-using pf::gpu::CommandBuffers;
+using pf::gpu::CommandDispatcher;
 #ifdef PIXELFORGE_REQUIRE_THROWS_ON_FAILURE
 using pf::RequireFail;
 #endif
 using pf::gpu::CommandBufferUsageFlagBits;
 using pf::gpu::CommandBufferUsageFlags;
-using pf::gpu::CommandPool;
 
 namespace {
 
@@ -92,7 +91,7 @@ PF_TEST_CASE("command buffer usage flag conversion", "[gpu]") {
   CHECK(pf::gpu::to_native(flags) == native_flags);
 }
 
-PF_TEST_CASE("command buffers record with default and explicit usage", "[gpu]") {
+PF_TEST_CASE("command dispatchers record with default and explicit usage", "[gpu]") {
   if (!loader_available()) {
     SKIP("no vulkan loader present");
   }
@@ -121,18 +120,20 @@ PF_TEST_CASE("command buffers record with default and explicit usage", "[gpu]") 
 
   const pf::gpu::LogicalDevice device{physical, *family};
   const pf::gpu::DeviceQueue queue{device, *family};
-  CommandPool pool{device, queue};
-  CHECK(pool.queue() == &queue);
-  CommandBuffers<2> commands{pool};
-  REQUIRE(commands.native_handle().size() == 2);
-  CHECK_FALSE(commands.is_null());
+  CommandDispatcher<2> commands{device, queue};
+  REQUIRE_FALSE(commands.is_null());
+  CHECK(commands.queue() == &queue);
+  CHECK(commands.native_handle() != VK_NULL_HANDLE);
+  REQUIRE(commands.command_buffers().size() == 2);
+  CHECK(commands.command_buffers()[0] != VK_NULL_HANDLE);
+  CHECK(commands.command_buffers()[1] != VK_NULL_HANDLE);
 
-  CHECK_NOTHROW(commands.record([](CommandBuffers<2>&) {}));
+  CHECK_NOTHROW(commands.record([](VkCommandBuffer) {}));
 
-  pool.reset();
-  std::size_t recorded_index = 0;
+  commands.reset();
+  std::size_t recorded_index = 99u;
   const auto returned = commands.record(
-      [&](CommandBuffers<2>&, std::size_t& index) {
+      [&](VkCommandBuffer, std::size_t& index) {
         recorded_index = index;
         return index + 1u;
       },
@@ -141,24 +142,35 @@ PF_TEST_CASE("command buffers record with default and explicit usage", "[gpu]") 
   CHECK(recorded_index == 1u);
   CHECK(returned == 2u);
 
-  pool.reset();
+  commands.reset();
   CHECK_NOTHROW(
-      commands.record([](CommandBuffers<2>&) {},
+      commands.record([](VkCommandBuffer) {},
                       0,
                       CommandBufferUsageFlags(CommandBufferUsageFlagBits::None)));
 
 #ifdef PIXELFORGE_REQUIRE_THROWS_ON_FAILURE
-  pool.reset();
+  commands.reset();
   const auto invalid_combo =
       CommandBufferUsageFlags(CommandBufferUsageFlagBits::OneTimeSubmit) |
       CommandBufferUsageFlags(CommandBufferUsageFlagBits::SimultaneousUse);
-  REQUIRE_PF_REQUIRE_FAIL(commands.record([](CommandBuffers<2>&) {}, 0, invalid_combo));
+  REQUIRE_PF_REQUIRE_FAIL(commands.record([](VkCommandBuffer) {}, 0, invalid_combo));
   REQUIRE_PF_REQUIRE_FAIL(commands.record(
-      [](CommandBuffers<2>&) {},
+      [](VkCommandBuffer) {},
       0,
       CommandBufferUsageFlags(CommandBufferUsageFlagBits::RenderPassContinue)));
+  REQUIRE_PF_REQUIRE_FAIL(commands.record([](VkCommandBuffer) {}, 2));
 #endif
-  CHECK_NOTHROW(commands.record([](CommandBuffers<2>&) {}));
+  commands.reset();
+  CHECK_NOTHROW(commands.record([](VkCommandBuffer) {}));
+
+#ifdef PIXELFORGE_REQUIRE_THROWS_ON_FAILURE
+  CommandDispatcher<2> moved{std::move(commands)};
+  CHECK(moved.queue() == &queue);
+  REQUIRE_PF_REQUIRE_FAIL(commands.record([](VkCommandBuffer) {}));
+  REQUIRE_PF_REQUIRE_FAIL(commands.reset());
+  moved.reset();
+  CHECK_NOTHROW(moved.record([](VkCommandBuffer) {}));
+#endif
 }
 
 PF_TEST_CASE("submit issues signal tickets for completed command buffers", "[gpu]") {
@@ -189,16 +201,16 @@ PF_TEST_CASE("submit issues signal tickets for completed command buffers", "[gpu
   }
 
   const pf::gpu::LogicalDevice device{physical, *family};
-  const pf::gpu::DeviceQueue queue{device, *family};
-  CommandPool pool{device, queue};
+  pf::gpu::DeviceQueue queue{device, *family};
   std::array<pf::gpu::TimelineSemaphore, 2> signals{pf::gpu::TimelineSemaphore{device},
                                                     pf::gpu::TimelineSemaphore{device}};
   const std::span<const pf::gpu::TimelineSemaphore, 2> signal_span{signals};
+  const std::span<const pf::gpu::TimelineSemaphore, 1> one_signal{&signals[0], 1};
 
-  CommandBuffers<1> single{pool};
-  CHECK_NOTHROW(single.record([](CommandBuffers<1>&) {}));
+  CommandDispatcher<1> single{device, queue};
+  CHECK_NOTHROW(single.record([](VkCommandBuffer) {}));
 
-  const auto tickets = pf::gpu::submit(queue, single, signal_span);
+  const auto tickets = single.submit(signal_span);
   REQUIRE(tickets.size() == 2);
   CHECK(tickets[0] == 1u);
   CHECK(tickets[1] == 1u);
@@ -207,26 +219,42 @@ PF_TEST_CASE("submit issues signal tickets for completed command buffers", "[gpu
   CHECK(signals[0].counter_value() >= tickets[0]);
   CHECK(signals[1].counter_value() >= tickets[1]);
 
-  pool.reset();
-  CommandBuffers<2> pair{pool};
-  CHECK_NOTHROW(pair.record([](CommandBuffers<2>&) {}, 0));
-  CHECK_NOTHROW(pair.record([](CommandBuffers<2>&) {}, 1));
+  single.reset();
+  CHECK_NOTHROW(single.record([](VkCommandBuffer) {}));
+  const auto single_ticket = single.submit(0, one_signal);
+  CHECK(single_ticket[0] == 2u);
+  CHECK_NOTHROW(signals[0].wait(single_ticket[0]));
 
-  const auto next_tickets = pf::gpu::submit(queue, pair, signal_span);
-  CHECK(next_tickets[0] == 2u);
-  CHECK(next_tickets[1] == 2u);
+  CommandDispatcher<2> pair{device, queue};
+  CHECK_NOTHROW(pair.record([](VkCommandBuffer) {}, 0));
+  CHECK_NOTHROW(pair.record([](VkCommandBuffer) {}, 1));
+
+  const auto next_tickets = pair.submit(one_signal);
+  CHECK(next_tickets[0] == 3u);
   CHECK_NOTHROW(signals[0].wait(next_tickets[0]));
-  CHECK_NOTHROW(signals[1].wait(next_tickets[1]));
+
+  pair.reset();
+  CHECK_NOTHROW(pair.record([](VkCommandBuffer) {}, 0));
+  CHECK_NOTHROW(pair.record([](VkCommandBuffer) {}, 1));
+  const auto pair_tickets = pair.submit(signal_span);
+  CHECK(pair_tickets[0] == 4u);
+  CHECK(pair_tickets[1] == 2u);
+  CHECK_NOTHROW(signals[0].wait(pair_tickets[0]));
+  CHECK_NOTHROW(signals[1].wait(pair_tickets[1]));
 
 #ifdef PIXELFORGE_REQUIRE_THROWS_ON_FAILURE
-  const pf::gpu::DeviceQueue null_queue;
-  CommandBuffers<1> null_buffers;
-  const std::span<const pf::gpu::TimelineSemaphore, 1> one_signal{&signals[0], 1};
-  REQUIRE_PF_REQUIRE_FAIL(pf::gpu::submit(null_queue, single, one_signal));
-  REQUIRE_PF_REQUIRE_FAIL(pf::gpu::submit(queue, null_buffers, one_signal));
+  REQUIRE_PF_REQUIRE_FAIL(pair.submit(2, one_signal));
+  CommandDispatcher<2> moved{std::move(pair)};
+  CHECK(moved.queue() == &queue);
+  REQUIRE_PF_REQUIRE_FAIL(pair.submit(one_signal));
 
   pf::gpu::TimelineSemaphore moved_signal{std::move(signals[0])};
-  REQUIRE_PF_REQUIRE_FAIL(pf::gpu::submit(queue, single, one_signal));
+  REQUIRE_PF_REQUIRE_FAIL(single.submit(one_signal));
+
+  queue = pf::gpu::DeviceQueue{};
+  REQUIRE(single.queue()->is_null());
+  REQUIRE_PF_REQUIRE_FAIL(
+      single.submit(std::span<const pf::gpu::TimelineSemaphore, 1>{&signals[1], 1}));
   (void) moved_signal;
 #endif
 }
