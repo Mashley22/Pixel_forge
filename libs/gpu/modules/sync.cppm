@@ -32,6 +32,8 @@ export namespace pf::gpu {
  */
 class TimelineSemaphore {
 public:
+  using ticket_t = std::uint64_t;
+
   /**
    *@brief Create a timeline semaphore on @p device
    *
@@ -118,7 +120,7 @@ public:
    *
    *@pre the semaphore handle is not null
    */
-  [[nodiscard]] std::uint64_t
+  [[nodiscard]] ticket_t
   issue() const {
     PF_REQUIRE(!is_null(), "timeline semaphore handle is null");
     return m_next_issued.fetch_add(1, std::memory_order_relaxed) + 1;

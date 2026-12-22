@@ -120,7 +120,7 @@ PF_TEST_CASE("timeline semaphore issues strictly increasing values", "[gpu]") {
   CHECK(signal.issue() == 2);
   CHECK(signal.issue() == 3);
 
-  const std::uint64_t value = signal.issue();
+  const TimelineSemaphore::ticket_t value = signal.issue();
   signal.signal(value);
   CHECK(signal.counter_value() == value);
   signal.wait(value);
