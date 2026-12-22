@@ -27,16 +27,6 @@ add_executable(test_audio_context
 
 add_audio_unit_test(test_audio_context)
 
-add_executable(test_audio_engine
-  test_engine.cpp
-)
-
-target_compile_definitions(test_audio_engine PRIVATE
-  PF_AUDIO_TEST_SOUND_PATH="${CMAKE_CURRENT_SOURCE_DIR}/test_sound.wav"
-)
-
-add_audio_unit_test(test_audio_engine)
-
 add_executable(test_audio_low_level_smoke
   test_low_level_smoke.cpp
 )

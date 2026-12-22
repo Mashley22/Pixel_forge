@@ -26,7 +26,7 @@ Job execution above Containers. Depends on Core (jobs, logging) and Containers (
 Observability facilities in Core. Traces operations and records metrics using only Core utilities.
 
 ### Audio
-Optional layer exposing an `Engine`/`Sound` API backed by miniaudio. Depends on Core only.
+Optional layer exposing low-level miniaudio wrappers (`Context`, `Device`, `Decoder`). Depends on Core only.
 
 ### Alloc
 Orchestration layer. Handles `commit`/`reserve`/flag management and **makes the actual syscalls** (e.g., `mmap`, `VirtualAlloc`). Depends on Core (including logging) and Mem Lower.
