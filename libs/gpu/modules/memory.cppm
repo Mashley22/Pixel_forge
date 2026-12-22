@@ -907,13 +907,11 @@ private:
  * The caller owns @p staging and its backing memory and may reuse them
  * across calls.
  *
- *@pre @p device is not null, @p pool is not null and was created from @p
- * device, @p signal is not null, @p staging is not null, is host mapped,
- * was created with TransferSrc usage, and is at least as large as @p bytes,
- * @p destination is not null, has bound memory covering its size, and was
- * created with TransferDst usage, and @p bytes is non-empty and no larger
- * than the destination buffer
- *@param device logical device to transfer through
+ *@pre @p pool is not null, @p signal is not null, @p staging is not null,
+ * is host mapped, was created with TransferSrc usage, and is at least as
+ * large as @p bytes, @p destination is not null, has bound memory covering
+ * its size, and was created with TransferDst usage, and @p bytes is
+ * non-empty and no larger than the destination buffer
  *@param pool command pool to record the staging copy with
  *@param signal timeline semaphore the copy signals on completion
  *@param staging caller-owned, host-mapped staging buffer to write @p bytes
@@ -925,8 +923,7 @@ private:
  *         immediate
  */
 [[nodiscard]] std::uint64_t
-upload(const LogicalDevice& device,
-       const CommandPool& pool,
+upload(const CommandPool& pool,
        const TimelineSemaphore& signal,
        Buffer& staging,
        const Buffer& destination,
@@ -944,13 +941,11 @@ upload(const LogicalDevice& device,
  * owns @p staging and its backing memory and may reuse them across
  * calls.
  *
- *@pre @p device is not null, @p pool is not null and was created from @p
- * device, @p signal is not null, @p staging is not null, is host mapped,
- * was created with TransferDst usage, and is at least as large as @p out,
- * @p source is not null, has bound memory covering its size, and was
- * created with TransferSrc usage, and @p out is non-empty and no larger
- * than the source buffer
- *@param device logical device to transfer through
+ *@pre @p pool is not null, @p signal is not null, @p staging is not null,
+ * is host mapped, was created with TransferDst usage, and is at least as
+ * large as @p out, @p source is not null, has bound memory covering its
+ * size, and was created with TransferSrc usage, and @p out is non-empty
+ * and no larger than the source buffer
  *@param pool command pool to record the staging copy with
  *@param signal timeline semaphore the copy signals on completion
  *@param staging caller-owned, host-mapped staging buffer to read @p out
@@ -962,8 +957,7 @@ upload(const LogicalDevice& device,
  *         immediate
  */
 [[nodiscard]] std::uint64_t
-download(const LogicalDevice& device,
-         const CommandPool& pool,
+download(const CommandPool& pool,
          const TimelineSemaphore& signal,
          Buffer& staging,
          const Buffer& source,
@@ -1048,16 +1042,12 @@ copy_buffer_sync(const CommandPool& pool,
 } // namespace
 
 [[nodiscard]] std::uint64_t
-upload(const LogicalDevice& device,
-       const CommandPool& pool,
+upload(const CommandPool& pool,
        const TimelineSemaphore& signal,
        Buffer& staging,
        const Buffer& destination,
        pf::BufferView bytes) {
-  PF_REQUIRE(!device.is_null(), "logical device handle is null");
   PF_REQUIRE(!pool.is_null(), "command pool handle is null");
-  PF_REQUIRE(pool.native_device() == device.native_handle(),
-             "logical device does not own this command pool");
   PF_REQUIRE(!signal.is_null(), "timeline semaphore handle is null");
   PF_REQUIRE(!destination.is_null(), "destination buffer handle is null");
   PF_REQUIRE(destination.is_bound(), "destination buffer is not bound to memory");
@@ -1084,16 +1074,12 @@ upload(const LogicalDevice& device,
 }
 
 [[nodiscard]] std::uint64_t
-download(const LogicalDevice& device,
-         const CommandPool& pool,
+download(const CommandPool& pool,
          const TimelineSemaphore& signal,
          Buffer& staging,
          const Buffer& source,
          pf::Buffer out) {
-  PF_REQUIRE(!device.is_null(), "logical device handle is null");
   PF_REQUIRE(!pool.is_null(), "command pool handle is null");
-  PF_REQUIRE(pool.native_device() == device.native_handle(),
-             "logical device does not own this command pool");
   PF_REQUIRE(!signal.is_null(), "timeline semaphore handle is null");
   PF_REQUIRE(!source.is_null(), "source buffer handle is null");
   PF_REQUIRE(source.is_bound(), "source buffer is not bound to memory");
