@@ -24,11 +24,13 @@ PF_TEST_CASE("context initializes and uninitializes with default backends", "[au
 
 PF_TEST_CASE("context initializes and uninitializes with the null backend", "[audio]") {
   pf::audio::Context context({.backends = {}, .null_backend = true});
-  CHECK(context.native_handle()->backend == ma_backend_null);
+  CHECK(context.native_handle()->backend ==
+        pf::audio::to_native(pf::audio::Backend::Null));
 }
 
 PF_TEST_CASE("context honours an explicit backend list", "[audio]") {
-  const ma_backend backends[] = {ma_backend_null};
+  const pf::audio::Backend backends[] = {pf::audio::Backend::Null};
   const pf::audio::Context context({.backends = backends, .null_backend = false});
-  CHECK(context.native_handle()->backend == ma_backend_null);
+  CHECK(context.native_handle()->backend ==
+        pf::audio::to_native(pf::audio::Backend::Null));
 }

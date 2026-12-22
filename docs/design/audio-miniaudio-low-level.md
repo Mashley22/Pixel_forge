@@ -5,8 +5,12 @@
 `extern/miniaudio` is vendored as a submodule (0.11.x), gated by
 `PIXELFORGE_AUDIO_TEST`, and compiled into the `miniaudio` static target.
 `PixelForge.audio` wraps miniaudio's **low-level** API: `ma_context`,
-`ma_device`, and `ma_decoder`, with `AudioError` translating `ma_result` in
-`libs/audio/modules/types.cppm`. The audio tests run headlessly.
+`ma_device`, and `ma_decoder`, with `MiniaudioError` translating `ma_result`
+in `libs/audio/modules/types.cppm`. Native miniaudio's `ma_format` and
+`ma_backend` are vendored as `PcmFormat` and `Backend` with `to_native` /
+`from_native` conversions; the device callback and its opaque handle are
+vendored as `DataCallback` and `DeviceHandle`. `ma_result` stays native. The
+audio tests run headlessly.
 
 ## Goal and scope
 
@@ -61,7 +65,7 @@ and wiring PF allocators into miniaudio.
 
 Control-thread calls (`ma_context_init`, `ma_device_init` / `start` / `stop`,
 `ma_decoder_init*`, converter init, enumeration) keep throwing through the
-existing `throw_on_failure` / `AudioError`. `MA_NOT_IMPLEMENTED` from
+existing `throw_on_failure` / `MiniaudioError`. `MA_NOT_IMPLEMENTED` from
 `ma_device_set_master_volume` is a documented no-op rather than a failure.
 
 The device data and notification callbacks return `void`: they cannot throw
@@ -72,8 +76,8 @@ command-ring overflow mapped to `MA_BUSY`, a device notification mapped to
 `MA_UNAVAILABLE`) are published with a first-error-wins compare-exchange and
 release ordering. `MA_AT_END` is a normal end-of-source condition, not an
 error. `Engine::poll_error()` consumes the result with an acquire-exchange
-back to `MA_SUCCESS`; a `check_error()` helper can turn it into an
-`AudioError` on the control thread.
+back to `MA_SUCCESS`; a `check_error()` helper can turn it into a
+`MiniaudioError` on the control thread.
 
 One atomic keeps the callback path allocation-free and avoids torn
 multi-field state; later failures are usually consequences of the first one.
@@ -111,8 +115,9 @@ on top of them.
 - [ ] **1.2** Add `libs/audio/modules/device.cppm`: `DeviceConfig` (format,
       channels, sample rate, period, user data, callbacks) and RAII `Device`
       over `ma_device_init` / `ma_device_start` / `ma_device_stop` /
-      `ma_device_uninit`. The caller's callback and user data are passed
-      straight to miniaudio; a null callback is replaced by a private no-op
+      `ma_device_uninit`. `Device::dispatch_data_` forwards miniaudio's
+      callback to the caller's `DataCallback` with a `DeviceHandle`, frame
+      count, and `user_data`; a null callback is replaced by a private no-op
       so starting a device is always safe. Phase 4 passes an `Engine` static
       handler plus `this` through the same config.
       *Verify:* `is_started`, `sample_rate`, `channels` accessors tested with
@@ -127,15 +132,15 @@ on top of them.
 
 ### Phase 2 — PCM sources (no audio thread involved)
 
-- [ ] **2.1** Add `libs/audio/modules/decoder.cppm`: `PcmFormat` mirroring
-      `ma_format`, `DecoderConfig` (requested output format/channels/rate),
+- [ ] **2.1** Add `libs/audio/modules/decoder.cppm`: `DecoderConfig`
+      (requested output format/channels/rate),
       and RAII `Decoder` over `ma_decoder_init_file` / `ma_decoder_init_memory`
       / `ma_decoder_read_pcm_frames` / `ma_decoder_seek_to_pcm_frame` /
       `ma_decoder_uninit`. Expose `length`, `cursor`, `data_format`.
       Configure decoder output to the device format so miniaudio handles
       per-source conversion. *Verify:* decode the existing WAV fixture to
       interleaved f32, check frame count, cursor movement, seek, and
-      `MA_AT_END`; missing file still yields `AudioError`.
+      `MA_AT_END`; missing file still yields `MiniaudioError`.
 - [ ] **2.2** Add an owning in-memory PCM source over `ma_audio_buffer`
       (and `ma_audio_buffer_ref` for non-owning data) for synthesized tones
       and deterministic tests. *Verify:* generate a sine buffer and read it

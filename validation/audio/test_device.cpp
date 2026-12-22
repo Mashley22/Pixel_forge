@@ -1,6 +1,7 @@
 #include <atomic>
 #include <chrono>
 #include <cmath>
+#include <cstdint>
 #include <thread>
 #include <type_traits>
 
@@ -18,10 +19,19 @@ static_assert(!std::is_move_assignable_v<pf::audio::Device>);
 
 namespace {
 
+struct CallbackState {
+  std::atomic<unsigned> count{0};
+  std::atomic<bool> handle_valid{false};
+};
+
 void
-count_callback(ma_device* device, void*, const void*, ma_uint32) {
-  auto* counter = static_cast<std::atomic<unsigned>*>(device->pUserData);
-  counter->fetch_add(1U, std::memory_order_relaxed);
+count_callback(
+    pf::audio::DeviceHandle handle, void*, const void*, std::uint32_t, void* user_data) {
+  auto* state = static_cast<CallbackState*>(user_data);
+  if (!handle.is_null() && handle.native_handle() != nullptr) {
+    state->handle_valid.store(true, std::memory_order_relaxed);
+  }
+  state->count.fetch_add(1U, std::memory_order_relaxed);
 }
 
 bool
@@ -38,25 +48,25 @@ wait_for_callback(const std::atomic<unsigned>& counter) {
 
 PF_TEST_CASE("device starts, fires its callback and stops on the null backend",
              "[audio][device]") {
-  std::atomic<unsigned> callback_count{0};
-  pf::audio::Device device({.null_backend = true,
-                            .user_data = &callback_count,
-                            .data_callback = count_callback});
+  CallbackState state;
+  pf::audio::Device device(
+      {.null_backend = true, .user_data = &state, .data_callback = count_callback});
 
   CHECK_FALSE(device.is_started());
   device.start();
   CHECK(device.is_started());
-  CHECK(wait_for_callback(callback_count));
+  CHECK(wait_for_callback(state.count));
 
   device.stop();
   CHECK_FALSE(device.is_started());
-  CHECK(callback_count.load(std::memory_order_relaxed) > 0U);
+  CHECK(state.count.load(std::memory_order_relaxed) > 0U);
+  CHECK(state.handle_valid.load(std::memory_order_relaxed));
 }
 
 PF_TEST_CASE("device exposes its configured rate and channel count", "[audio][device]") {
   pf::audio::Device device({.sample_rate = 44100,
                             .channels = 1,
-                            .format = ma_format_s16,
+                            .format = pf::audio::PcmFormat::S16,
                             .null_backend = true});
 
   CHECK(device.sample_rate() == 44100U);

@@ -9,6 +9,7 @@ module;
 export module PixelForge.audio:device;
 
 import PixelForge.core;
+import :context;
 import :types;
 
 export namespace pf::audio {
@@ -16,20 +17,21 @@ export namespace pf::audio {
 /**
  *@brief Device settings mirroring miniaudio's native ma_device_config fields
  *
- * sample_rate, channels, format, period_size_ms, data_callback and user_data
- * map to sampleRate, playback.channels, playback.format,
- * periodSizeInMilliseconds, dataCallback and pUserData. null_backend selects
- * an explicit {ma_backend_null} list with a self-managed context.
+ * sample_rate, channels, format, and period_size_ms map to sampleRate,
+ * playback.channels, playback.format, and periodSizeInMilliseconds.
+ * data_callback is invoked through Device::dispatch_data_ with a DeviceHandle
+ * and @p user_data as its last argument. null_backend selects an explicit
+ * {Backend::Null} list with a self-managed context.
  */
 struct DeviceConfig {
   // NOLINTNEXTLINE(cppcoreguidelines-avoid-magic-numbers) — conventional default rate
   std::uint32_t sample_rate{48000};
   std::uint32_t channels{2};
-  ma_format format{ma_format_f32};
+  PcmFormat format{PcmFormat::F32};
   std::uint32_t period_size_ms{0};
   bool null_backend{false};
   void* user_data{nullptr};
-  ma_device_data_proc data_callback{nullptr};
+  DataCallback data_callback{nullptr};
 };
 
 /**
@@ -45,23 +47,26 @@ struct DeviceConfig {
  */
 class Device {
 public:
-  explicit Device(const DeviceConfig& config,
-                  ma_context* context PF_LIFETIMEBOUND = nullptr) {
+  explicit Device(const DeviceConfig& config, Context* context PF_LIFETIMEBOUND = nullptr)
+    : m_data_callback(config.data_callback), m_user_data(config.user_data) {
     ma_device_config native_config = ma_device_config_init(ma_device_type_playback);
     native_config.sampleRate = config.sample_rate;
     native_config.playback.channels = config.channels;
-    native_config.playback.format = config.format;
+    native_config.playback.format = to_native(config.format);
     native_config.periodSizeInMilliseconds = config.period_size_ms;
     native_config.dataCallback =
-        config.data_callback != nullptr ? config.data_callback : &Device::ignore_data_;
-    native_config.pUserData = config.user_data;
+        config.data_callback != nullptr ? &Device::dispatch_data_ : &Device::ignore_data_;
+    native_config.pUserData = this;
 
     if (config.null_backend) {
       const ma_backend backends[] = {ma_backend_null};
       throw_on_failure(
           ma_device_init_ex(backends, 1U, nullptr, &native_config, &m_device));
     } else {
-      throw_on_failure(ma_device_init(context, &native_config, &m_device));
+      throw_on_failure(
+          ma_device_init(context != nullptr ? context->native_handle() : nullptr,
+                         &native_config,
+                         &m_device));
     }
   }
 
@@ -160,7 +165,20 @@ public:
 
 private:
   static void
-  ignore_data_(ma_device*, void*, const void*, ma_uint32) {}
+  dispatch_data_(ma_device* device,
+                 void* output,
+                 const void* input,
+                 ma_uint32 frame_count) noexcept {
+    const auto* self = static_cast<const Device*>(device->pUserData);
+    self->m_data_callback(
+        DeviceHandle{device}, output, input, frame_count, self->m_user_data);
+  }
+
+  static void
+  ignore_data_(ma_device*, void*, const void*, ma_uint32) noexcept {}
+
+  DataCallback m_data_callback;
+  void* m_user_data;
 
   // Zeroed storage is filled by ma_device_init.
   // NOLINTNEXTLINE(bugprone-invalid-enum-default-initialization)
