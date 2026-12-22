@@ -14,7 +14,7 @@ import PixelForge.audio;
 PF_TEST_CASE("decoder reads and seeks PCM frames", "[audio]") {
   pf::audio::Decoder decoder(
       PF_AUDIO_TEST_SOUND_PATH,
-      {.format = pf::audio::PcmFormat::F32, .channels = 2, .sample_rate = 48000});
+      {.type = pf::audio::PcmFormat::Type::F32, .channels = 2, .sample_rate = 48000});
 
   CHECK(decoder.length_in_pcm_frames() > 0U);
   CHECK(decoder.format() == pf::audio::PcmFormat::F32);
@@ -77,7 +77,7 @@ PF_TEST_CASE("decoder reports missing files as MiniaudioError", "[audio]") {
   try {
     pf::audio::Decoder decoder(
         "pf-missing-sound.wav",
-        {.format = pf::audio::PcmFormat::F32, .channels = 2, .sample_rate = 48000});
+        {.type = pf::audio::PcmFormat::Type::F32, .channels = 2, .sample_rate = 48000});
     FAIL("loading a missing file did not throw");
   } catch (const pf::audio::MiniaudioError& error) {
     CHECK(error.result() == MA_DOES_NOT_EXIST);

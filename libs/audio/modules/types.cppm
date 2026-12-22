@@ -12,15 +12,23 @@ import PixelForge.core;
 
 export namespace pf::audio {
 
-// NOLINTNEXTLINE(performance-enum-size) — mirrors the 32-bit ma_format
-enum class PcmFormat : std::int32_t {
-  Unknown = ma_format_unknown,
-  U8 = ma_format_u8,
-  S16 = ma_format_s16,
-  S24 = ma_format_s24,
-  S32 = ma_format_s32,
-  F32 = ma_format_f32,
-  Count = ma_format_count,
+struct PcmFormat {
+  // NOLINTNEXTLINE(performance-enum-size) — mirrors the 32-bit ma_format
+  enum class Type : std::int32_t {
+    Unknown = ma_format_unknown,
+    U8 = ma_format_u8,
+    S16 = ma_format_s16,
+    S24 = ma_format_s24,
+    S32 = ma_format_s32,
+    F32 = ma_format_f32,
+    Count = ma_format_count,
+  };
+
+  static constexpr std::uint32_t default_sample_rate = 48000;
+
+  Type type{Type::F32};
+  std::uint32_t channels{2};
+  std::uint32_t sample_rate{default_sample_rate};
 };
 
 // NOLINTNEXTLINE(performance-enum-size) — mirrors the 32-bit ma_backend
@@ -43,14 +51,19 @@ enum class Backend : std::int32_t {
   Count = MA_BACKEND_COUNT,
 };
 
-[[nodiscard]] constexpr PcmFormat
+[[nodiscard]] constexpr PcmFormat::Type
 from_native(ma_format format) PF_NOEXCEPT {
-  return static_cast<PcmFormat>(format);
+  return static_cast<PcmFormat::Type>(format);
 }
 
 [[nodiscard]] constexpr ma_format
-to_native(PcmFormat format) PF_NOEXCEPT {
+to_native(PcmFormat::Type format) PF_NOEXCEPT {
   return static_cast<ma_format>(format);
+}
+
+[[nodiscard]] constexpr ma_format
+to_native(const PcmFormat& format) PF_NOEXCEPT {
+  return to_native(format.type);
 }
 
 [[nodiscard]] constexpr Backend

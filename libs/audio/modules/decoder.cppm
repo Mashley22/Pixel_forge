@@ -16,16 +16,6 @@ import :types;
 export namespace pf::audio {
 
 /**
- *@brief Requested PCM format for decoded audio
- */
-struct DecoderConfig {
-  PcmFormat format{PcmFormat::F32};
-  std::uint32_t channels{2};
-  // NOLINTNEXTLINE(cppcoreguidelines-avoid-magic-numbers) — conventional default rate
-  std::uint32_t sample_rate{48000};
-};
-
-/**
  *@brief Owning decoder for a file or in-memory encoded audio
  *
  * Decoders are not thread safe; only one thread may read or seek at a time.
@@ -101,9 +91,8 @@ public:
 
 private:
   [[nodiscard]] static ma_decoder_config
-  native_(const DecoderConfig& config) PF_NOEXCEPT {
-    return ma_decoder_config_init(
-        to_native(config.format), config.channels, config.sample_rate);
+  native_(const PcmFormat& format) PF_NOEXCEPT {
+    return ma_decoder_config_init(to_native(format), format.channels, format.sample_rate);
   }
 
   const PcmFormat m_format;

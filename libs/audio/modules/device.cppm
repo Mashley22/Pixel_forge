@@ -17,17 +17,15 @@ export namespace pf::audio {
 /**
  *@brief Device settings mirroring miniaudio's native ma_device_config fields
  *
- * sample_rate, channels, format, and period_size_ms map to sampleRate,
- * playback.channels, playback.format, and periodSizeInMilliseconds.
- * data_callback is invoked through Device::dispatch_data_ with a DeviceHandle
- * and @p user_data as its last argument. null_backend selects an explicit
- * {Backend::Null} list with a self-managed context.
+ * format's type, channels, and sample_rate map to playback.format,
+ * playback.channels, and sampleRate; period_size_ms maps to
+ * periodSizeInMilliseconds. data_callback is invoked through
+ * Device::dispatch_data_ with a DeviceHandle and @p user_data as its last
+ * argument. null_backend selects an explicit {Backend::Null} list with a
+ * self-managed context.
  */
 struct DeviceConfig {
-  // NOLINTNEXTLINE(cppcoreguidelines-avoid-magic-numbers) — conventional default rate
-  std::uint32_t sample_rate{48000};
-  std::uint32_t channels{2};
-  PcmFormat format{PcmFormat::F32};
+  PcmFormat format{};
   std::uint32_t period_size_ms{0};
   bool null_backend{false};
   void* user_data{nullptr};
@@ -50,13 +48,14 @@ public:
   explicit Device(const DeviceConfig& config, Context* context PF_LIFETIMEBOUND = nullptr)
     : m_data_callback(config.data_callback), m_user_data(config.user_data) {
     ma_device_config native_config = ma_device_config_init(ma_device_type_playback);
-    native_config.sampleRate = config.sample_rate;
-    native_config.playback.channels = config.channels;
+    native_config.sampleRate = config.format.sample_rate;
+    native_config.playback.channels = config.format.channels;
     native_config.playback.format = to_native(config.format);
     native_config.periodSizeInMilliseconds = config.period_size_ms;
     native_config.dataCallback =
         config.data_callback != nullptr ? &Device::dispatch_data_ : &Device::ignore_data_;
     native_config.pUserData = this;
+    native_config.noClip = true;
 
     if (config.null_backend) {
       const ma_backend backends[] = {ma_backend_null};
@@ -117,6 +116,16 @@ public:
   [[nodiscard]] std::uint32_t
   channels() const PF_NOEXCEPT {
     return m_device.playback.channels;
+  }
+
+  /**
+   *@brief Device PCM format
+   */
+  [[nodiscard]] PcmFormat
+  format() const PF_NOEXCEPT {
+    return {from_native(m_device.playback.format),
+            m_device.playback.channels,
+            m_device.sampleRate};
   }
 
   /**

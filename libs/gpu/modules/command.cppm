@@ -377,4 +377,7 @@ private:
   std::array<VkCommandBuffer, N> m_buffers{VK_NULL_HANDLE};
 };
 
+//NOLINTNEXTLINE
+using CommandBuffer = CommandBuffers<1>;
+
 } // namespace pf::gpu
