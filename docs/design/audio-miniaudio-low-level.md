@@ -215,19 +215,19 @@ on top of them.
 
 ### Phase 3 — Real-time data path
 
-- [ ] **3.1** Define `SoundId{slot, generation}` and a preallocated command
+- [x] **3.1** Define `SoundId{slot, generation}` and a preallocated command
       ring using `pf::adapters::SPSCRingQueue<Command>` with caller-provided
       `ObjectStorage<Command>` owned by `Engine`: power of two capacity,
       storage outliving the queue, `try_push` / `try_pop` only. Commands
-      (Load / Play / Stop / SetGain / Seek / SetLooping / Release) carry
-      `SoundId`; `Load` transfers the voice source to Engine ownership (a
-      decoder handle or an Engine-owned PCM span) and `Play` reserves a
-      `start_frame` field (`0` = start at callback frame 0). If more than
-      one control thread can enqueue, switch to
-      `pf::adapters::MPSCRingQueue` instead. Add `PixelForge_containers` to
-      the `PixelForge_audio` link interface.
-      *Verify:* single-threaded ring ordering and concurrent producer/consumer
-      tests.
+      (LoadPcm / LoadDecoder / Play / Stop / SetGain / Seek / SetLooping /
+      Release) form a tagged union carrying `SoundId`; the load commands
+      transfer the voice source to Engine ownership (a decoder handle or an
+      Engine-owned PCM span) and `Play` reserves a `start_frame` field
+      (`0` = start at callback frame 0). If more than one control thread
+      can enqueue, switch to `pf::adapters::MPSCRingQueue` instead. Add
+      `PixelForge_containers` to the `PixelForge_audio` link interface.
+      *Verify:* `validation/audio/test_commands.cpp` — single-threaded ring
+      ordering and concurrent producer/consumer tests.
 - [ ] **3.2** Add the audio-side fixed-capacity unified voice pool (one
       voice type: streaming `ma_decoder` or decoded PCM span, frame cursor,
       gain, loop flag, generation) and `Engine`'s control-side slot
