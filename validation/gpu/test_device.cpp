@@ -1,5 +1,6 @@
 #include <cstdint>
 #include <optional>
+#include <type_traits>
 #include <utility>
 #include <vector>
 
@@ -53,6 +54,12 @@ PF_TEST_CASE("instance requires an initialized loader", "[gpu]") {
 #endif
 
 static_assert(pf::gpu::PhysicalDevice{}.is_null());
+static_assert(!std::is_constructible_v<pf::gpu::CommandPool,
+                                       const pf::gpu::LogicalDevice&,
+                                       pf::gpu::Queue>);
+static_assert(!std::is_constructible_v<pf::gpu::CommandPool,
+                                       const pf::gpu::LogicalDevice&,
+                                       const pf::gpu::Queue>);
 
 PF_TEST_CASE("physical device nullness", "[gpu]") {
   const pf::gpu::PhysicalDevice null_device{};
@@ -145,7 +152,7 @@ PF_TEST_CASE("logical device creation and move", "[gpu]") {
   const pf::gpu::Queue queue{logical, *family};
   REQUIRE_FALSE(queue.is_null());
   CHECK(queue.native_handle() != VK_NULL_HANDLE);
-  CHECK(queue.queue_family() == *family);
+  CHECK(queue.family() == *family);
 
   pf::gpu::LogicalDevice moved{std::move(logical)};
   REQUIRE(moved.native_handle() != VK_NULL_HANDLE);
@@ -266,35 +273,30 @@ PF_TEST_CASE("command pool creation and move", "[gpu]") {
   }
 
   pf::gpu::LogicalDevice logical{physical, *family};
+  const pf::gpu::Queue queue{logical, *family};
+  REQUIRE_FALSE(queue.is_null());
+  CHECK(queue.family() == *family);
 
-  pf::gpu::CommandPool pool{logical, *family};
+  pf::gpu::CommandPool pool{logical, queue};
   REQUIRE(pool.native_handle() != VK_NULL_HANDLE);
   REQUIRE_FALSE(pool.is_null());
-  CHECK(pool.queue_family() == *family);
+  CHECK(pool.queue() == &queue);
 
   pool.reset();
 
-  const pf::gpu::Queue queue{logical, *family};
-  REQUIRE_FALSE(queue.is_null());
-  CHECK(queue.queue_family() == *family);
-
-  pf::gpu::CommandPool from_queue{logical, queue};
-  REQUIRE_FALSE(from_queue.is_null());
-  CHECK(from_queue.queue_family() == *family);
-  from_queue.reset();
-
   pf::gpu::CommandPool moved{std::move(pool)};
   REQUIRE(moved.native_handle() != VK_NULL_HANDLE);
-  CHECK(moved.queue_family() == *family);
+  CHECK(moved.queue() == &queue);
   CHECK(pool.is_null());
-  CHECK(pool.queue_family() == 0u);
+  CHECK(pool.queue() == nullptr);
 
   moved.reset();
 
   pool = std::move(moved);
   REQUIRE_FALSE(pool.is_null());
+  CHECK(pool.queue() == &queue);
   CHECK(moved.is_null());
-  CHECK(moved.queue_family() == 0u);
+  CHECK(moved.queue() == nullptr);
 }
 
 #ifdef PIXELFORGE_REQUIRE_THROWS_ON_FAILURE
@@ -360,12 +362,16 @@ PF_TEST_CASE("command pool requires a logical device", "[gpu]") {
 
   pf::gpu::LogicalDevice logical{physical, *family};
   pf::gpu::LogicalDevice owner{std::move(logical)};
-  REQUIRE_PF_REQUIRE_FAIL((pf::gpu::CommandPool{logical, *family}));
+  const pf::gpu::Queue valid_queue{owner, *family};
+  REQUIRE_PF_REQUIRE_FAIL((pf::gpu::CommandPool{logical, valid_queue}));
 
-  REQUIRE_PF_REQUIRE_FAIL((pf::gpu::CommandPool{owner, family_count + 100u}));
-  REQUIRE_PF_REQUIRE_FAIL((pf::gpu::CommandPool{owner, pf::gpu::Queue{}}));
+  const pf::gpu::Queue out_of_range_queue{valid_queue.native_handle(),
+                                          family_count + 100u};
+  REQUIRE_PF_REQUIRE_FAIL((pf::gpu::CommandPool{owner, out_of_range_queue}));
+  const pf::gpu::Queue null_queue{};
+  REQUIRE_PF_REQUIRE_FAIL((pf::gpu::CommandPool{owner, null_queue}));
 
-  pf::gpu::CommandPool pool{owner, *family};
+  pf::gpu::CommandPool pool{owner, valid_queue};
   pf::gpu::CommandPool moved{std::move(pool)};
   REQUIRE_PF_REQUIRE_FAIL(pool.reset());
 }

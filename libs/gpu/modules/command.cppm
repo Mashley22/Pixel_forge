@@ -102,7 +102,7 @@ public:
    * A null (default-constructed) queue reports family zero.
    */
   [[nodiscard]] constexpr std::uint32_t
-  queue_family() const PF_NOEXCEPT {
+  family() const PF_NOEXCEPT {
     return m_queue_family;
   }
 
@@ -119,48 +119,40 @@ private:
 /**
  *@brief Owning handle to a Vulkan command pool
  *
- * Creates a pool for the given queue family with no flags: command buffers
+ * Creates a pool for @p queue's family with no flags: command buffers
  * are reclaimed with reset(), matching the arena-reset-per-frame decision.
  * The owner is singular and the handle may be moved; destruction destroys
  * the pool and must not overlap device execution that still uses its
  * command buffers. The pool must not outlive the logical device it was
- * created on.
+ * created on, nor the Queue object it was created from.
  */
 class CommandPool {
 public:
   /**
-   *@brief Create a command pool for @p queue_family on @p device
+   *@brief Create a command pool for the family of @p queue on @p device
    *
-   * The family does not need to have been enabled at device creation, but
-   * command buffers from this pool must be submitted to a queue of that
-   * family (see LogicalDevice::queue).
+   * The pool remembers @p queue and must not outlive it.
    *
-   *@pre @p device is not null and @p queue_family indexes one of the
-   * physical device's queue families
+   *@pre @p device is not null, @p queue was obtained from @p device, and
+   * @p queue's family indexes one of the physical device's queue families
    *@param device logical device to create the pool on
-   *@param queue_family queue family the pool records command buffers for
+   *@param queue queue whose family the pool records command buffers for
    */
-  explicit CommandPool(const LogicalDevice& device, std::uint32_t queue_family)
-    : m_device(device.native_handle()), m_queue_family(queue_family) {
+  explicit CommandPool(const LogicalDevice& device, PF_LIFETIMEBOUND const Queue& queue)
+    : m_device(device.native_handle()), m_queue(&queue) {
     PF_REQUIRE(!device.is_null(), "logical device handle is null");
-    PF_REQUIRE(queue_family < count_queue_families(device.physical()),
+    PF_REQUIRE(!queue.is_null(), "queue handle is null");
+    PF_REQUIRE(queue.family() < count_queue_families(device.physical()),
                "queue family index is out of range");
 
     VkCommandPoolCreateInfo create_info{};
     create_info.sType = VK_STRUCTURE_TYPE_COMMAND_POOL_CREATE_INFO;
-    create_info.queueFamilyIndex = m_queue_family;
+    create_info.queueFamilyIndex = queue.family();
     throw_on_failure(vkCreateCommandPool(m_device, &create_info, nullptr, &m_pool));
   }
 
-  /**
-   *@brief Create a command pool for the family of @p queue on @p device
-   *
-   *@pre @p device is not null and @p queue is not null
-   *@param device logical device to create the pool on
-   *@param queue queue whose family the pool records command buffers for
-   */
-  explicit CommandPool(const LogicalDevice& device, Queue queue)
-    : CommandPool(device, queue_family_of_(queue)) {}
+  CommandPool(const LogicalDevice&, Queue&&) PF_NOEXCEPT = delete;
+  CommandPool(const LogicalDevice&, const Queue&&) PF_NOEXCEPT = delete;
 
   /**
    *@brief Destroy the pool on destruction
@@ -186,10 +178,10 @@ public:
    *@brief Move-construct from another pool, leaving it empty
    */
   CommandPool(CommandPool&& other) PF_NOEXCEPT : m_device(other.m_device),
-                                                 m_queue_family(other.m_queue_family),
-                                                 m_pool(other.m_pool) {
-    other.m_queue_family = 0;
+                                                 m_pool(other.m_pool),
+                                                 m_queue(other.m_queue) {
     other.m_pool = VK_NULL_HANDLE;
+    other.m_queue = nullptr;
   }
 
   /**
@@ -202,10 +194,10 @@ public:
         vkDestroyCommandPool(m_device, m_pool, nullptr);
       }
       m_device = other.m_device;
-      m_queue_family = other.m_queue_family;
       m_pool = other.m_pool;
-      other.m_queue_family = 0;
+      m_queue = other.m_queue;
       other.m_pool = VK_NULL_HANDLE;
+      other.m_queue = nullptr;
     }
     return *this;
   }
@@ -226,13 +218,13 @@ public:
   }
 
   /**
-   *@brief Queue family this pool records command buffers for
+   *@brief Queue this pool was created from
    *
-   * A null (moved-from) pool reports family zero.
+   * A null (moved-from) pool reports null.
    */
-  [[nodiscard]] constexpr std::uint32_t
-  queue_family() const PF_NOEXCEPT {
-    return m_queue_family;
+  [[nodiscard]] constexpr const Queue*
+  queue() const PF_NOEXCEPT {
+    return m_queue;
   }
 
   /**
@@ -257,15 +249,9 @@ public:
   }
 
 private:
-  [[nodiscard]] static std::uint32_t
-  queue_family_of_(Queue queue) PF_NOEXCEPT {
-    PF_REQUIRE(!queue.is_null(), "queue handle is null");
-    return queue.queue_family();
-  }
-
   VkDevice m_device{VK_NULL_HANDLE};
-  std::uint32_t m_queue_family{0};
   VkCommandPool m_pool{VK_NULL_HANDLE};
+  const Queue* m_queue{nullptr};
 };
 
 template <std::size_t N = 1>
