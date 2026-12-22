@@ -27,6 +27,12 @@ add_executable(test_audio_context
 
 add_audio_unit_test(test_audio_context)
 
+add_executable(test_audio_enumeration
+  test_enumeration.cpp
+)
+
+add_audio_unit_test(test_audio_enumeration)
+
 add_executable(test_audio_low_level_smoke
   test_low_level_smoke.cpp
 )
