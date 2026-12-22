@@ -23,6 +23,7 @@ endif()
 target_cxx_modules_public(PixelForge_gpu
   modules/command.cppm
   modules/instance.cppm
+  modules/properties.cppm
   modules/queue_families.cppm
   modules/device.cppm
   modules/sync.cppm

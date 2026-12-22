@@ -42,6 +42,12 @@ add_executable(test_queues
 
 add_gpu_unit_test(test_queues)
 
+add_executable(test_properties
+  test_properties.cpp
+)
+
+add_gpu_unit_test(test_properties)
+
 add_executable(test_sync
   test_sync.cpp
 )
