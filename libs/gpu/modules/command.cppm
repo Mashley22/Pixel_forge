@@ -16,6 +16,7 @@ export module PixelForge.gpu:command;
 import PixelForge.core;
 import :instance;
 import :device;
+import :sync;
 
 export namespace pf::gpu {
 
@@ -406,7 +407,65 @@ private:
   std::array<VkCommandBuffer, N> m_buffers{VK_NULL_HANDLE};
 };
 
-//NOLINTNEXTLINE
+// NOLINTNEXTLINE
 using CommandBuffer = CommandBuffers<1>;
+
+/**
+ *@brief Submit recorded command buffers to @p queue, signaling timeline semaphores
+ *
+ * Issues one ticket from each semaphore in @p signals via
+ * TimelineSemaphore::issue() and returns them in the same order. Each ticket
+ * is signaled when the submitted command buffers finish executing. This
+ * submission does not wait on any prior work; callers chain submissions by
+ * waiting on the returned tickets from the host.
+ *
+ *@pre @p queue is not null, @p cmd_buffers is not null, every semaphore
+ * in @p signals is not null, and no semaphore appears more than once
+ *@param queue queue to submit to
+ *@param cmd_buffers recorded command buffers to execute
+ *@param signals timeline semaphores to signal on completion
+ *@return issued signal values, one per semaphore
+ */
+template <std::size_t NCmdBuffers, std::size_t NSignals>
+  requires(NSignals > 0 && NSignals != std::dynamic_extent)
+[[nodiscard]] std::array<TimelineSemaphore::ticket_t, NSignals>
+submit(const DeviceQueue& queue,
+       const CommandBuffers<NCmdBuffers>& cmd_buffers,
+       std::span<const TimelineSemaphore, NSignals> signals) {
+  PF_REQUIRE(!queue.is_null(), "queue handle is null");
+  PF_REQUIRE(!cmd_buffers.is_null(), "command buffer handles are null");
+
+  std::array<VkSemaphore, NSignals> native_signals{};
+  for (std::size_t i = 0; i < NSignals; ++i) {
+    PF_REQUIRE(!signals[i].is_null(), "timeline semaphore handle is null");
+    const auto handle = signals[i].native_handle();
+    for (std::size_t j = 0; j < i; ++j) {
+      PF_REQUIRE(native_signals[j] != handle, "duplicate timeline semaphore in submit");
+    }
+    native_signals[i] = handle;
+  }
+
+  std::array<TimelineSemaphore::ticket_t, NSignals> signal_values{};
+  for (std::size_t i = 0; i < NSignals; ++i) {
+    signal_values[i] = signals[i].issue();
+  }
+
+  VkTimelineSemaphoreSubmitInfo timeline_info{};
+  timeline_info.sType = VK_STRUCTURE_TYPE_TIMELINE_SEMAPHORE_SUBMIT_INFO;
+  timeline_info.signalSemaphoreValueCount = NSignals;
+  timeline_info.pSignalSemaphoreValues = signal_values.data();
+
+  VkSubmitInfo submit_info{};
+  submit_info.sType = VK_STRUCTURE_TYPE_SUBMIT_INFO;
+  submit_info.pNext = &timeline_info;
+  submit_info.commandBufferCount = NCmdBuffers;
+  submit_info.pCommandBuffers = cmd_buffers.native_handle().data();
+  submit_info.signalSemaphoreCount = NSignals;
+  submit_info.pSignalSemaphores = native_signals.data();
+
+  throw_on_failure(vkQueueSubmit(queue.native_handle(), 1, &submit_info, VK_NULL_HANDLE));
+
+  return signal_values;
+}
 
 } // namespace pf::gpu
