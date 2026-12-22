@@ -47,8 +47,6 @@ PF_TEST_CASE("pcm_sample_t maps formats to native storage types", "[audio]") {
 
   STATIC_REQUIRE(std::is_same_v<pcm_sample_t<PcmFormat::Type::U8>, std::uint8_t>);
   STATIC_REQUIRE(std::is_same_v<pcm_sample_t<PcmFormat::Type::S16>, std::int16_t>);
-  STATIC_REQUIRE(
-      std::is_same_v<pcm_sample_t<PcmFormat::Type::S24>, std::array<std::uint8_t, 3>>);
   STATIC_REQUIRE(std::is_same_v<pcm_sample_t<PcmFormat::Type::S32>, std::int32_t>);
   STATIC_REQUIRE(std::is_same_v<pcm_sample_t<PcmFormat::Type::F32>, float>);
   STATIC_REQUIRE(std::is_same_v<PcmSampleType<PcmFormat::Type::F32>::type, float>);
@@ -63,7 +61,6 @@ PF_TEST_CASE("sample and frame byte sizes match miniaudio", "[audio]") {
 
   for (const auto type : {PcmFormat::Type::U8,
                           PcmFormat::Type::S16,
-                          PcmFormat::Type::S24,
                           PcmFormat::Type::S32,
                           PcmFormat::Type::F32,
                           PcmFormat::Type::Unknown}) {
@@ -115,12 +112,6 @@ PF_TEST_CASE("PcmFrame supports every sample format", "[audio]") {
   s16[1] = -1234;
   CHECK(s16[1] == -1234);
 
-  PcmFrame<PcmFormat::Type::S24, 2> s24{};
-  s24[0] = {0x01U, 0x02U, 0x03U};
-  CHECK(s24.samples.size() == 2U);
-  CHECK(s24[0] == std::array<std::uint8_t, 3>{0x01U, 0x02U, 0x03U});
-  STATIC_REQUIRE(sizeof(s24) == 6U);
-
   PcmFrame<PcmFormat::Type::S32, 1> s32{};
   s32[0] = -100000;
   CHECK(s32[0] == -100000);
@@ -130,11 +121,7 @@ PF_TEST_CASE("PcmFrame supports every sample format", "[audio]") {
 template <typename TSample>
 constexpr TSample
 make_sample(std::size_t index) {
-  if constexpr (std::is_same_v<TSample, std::array<std::uint8_t, 3>>) {
-    return {static_cast<std::uint8_t>(index),
-            static_cast<std::uint8_t>(index + 1U),
-            static_cast<std::uint8_t>(index + 2U)};
-  } else if constexpr (std::is_same_v<TSample, float>) {
+  if constexpr (std::is_same_v<TSample, float>) {
     return static_cast<float>(index) * 0.25F;
   } else {
     return static_cast<TSample>(index + 1U);
@@ -186,7 +173,6 @@ PF_TEST_CASE("arrays of PcmFrame match flat arrays of the underlying sample type
 
   check_frame_array_layout<PcmFormat::Type::U8, 1, 5>();
   check_frame_array_layout<PcmFormat::Type::S16, 2, 4>();
-  check_frame_array_layout<PcmFormat::Type::S24, 2, 3>();
   check_frame_array_layout<PcmFormat::Type::S32, 3, 4>();
   check_frame_array_layout<PcmFormat::Type::F32, 2, 8>();
 }

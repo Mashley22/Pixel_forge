@@ -20,7 +20,6 @@ struct PcmFormat {
     Unknown = ma_format_unknown,
     U8 = ma_format_u8,
     S16 = ma_format_s16,
-    S24 = ma_format_s24,
     S32 = ma_format_s32,
     F32 = ma_format_f32,
     Count = ma_format_count,
@@ -72,8 +71,6 @@ to_native(const PcmFormat& format) PF_NOEXCEPT {
 
 /**
  *@brief Compile-time storage type for a PCM sample format
- *
- * S24 is tightly packed 3 bytes, matching ma_format_s24.
  */
 template <PcmFormat::Type TFormat>
 struct PcmSampleType;
@@ -86,11 +83,6 @@ struct PcmSampleType<PcmFormat::Type::U8> {
 template <>
 struct PcmSampleType<PcmFormat::Type::S16> {
   using type = std::int16_t;
-};
-
-template <>
-struct PcmSampleType<PcmFormat::Type::S24> {
-  using type = std::array<std::uint8_t, 3>;
 };
 
 template <>
@@ -116,8 +108,6 @@ sample_size_in_bytes(PcmFormat::Type type) PF_NOEXCEPT {
     return sizeof(pcm_sample_t<PcmFormat::Type::U8>);
   case PcmFormat::Type::S16:
     return sizeof(pcm_sample_t<PcmFormat::Type::S16>);
-  case PcmFormat::Type::S24:
-    return sizeof(pcm_sample_t<PcmFormat::Type::S24>);
   case PcmFormat::Type::S32:
     return sizeof(pcm_sample_t<PcmFormat::Type::S32>);
   case PcmFormat::Type::F32:
