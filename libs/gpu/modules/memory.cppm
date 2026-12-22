@@ -924,7 +924,7 @@ private:
  *         reached when the call returns, and waiting on it again is
  *         immediate
  */
-[[nodiscard]] std::uint64_t
+[[nodiscard]] TimelineSemaphore::ticket_t
 upload(CommandDispatcher<1>& dispatcher,
        const TimelineSemaphore& signal,
        Buffer& staging,
@@ -1000,31 +1000,31 @@ find_class(const DeviceMemoryProperties& properties,
   return std::nullopt;
 }
 
-namespace {
+[[nodiscard]] TimelineSemaphore::ticket_t
+copy_buffer(CommandDispatcher<1>& dispatcher,
+            const TimelineSemaphore& signal,
+            const Buffer& source,
+            const Buffer& destination,
+            std::uint64_t size_bytes) {
+  PF_REQUIRE(
+      (destination.usage() & BufferUsageFlagBits::TransferDst).val() != 0);
 
-/// Record, submit, and wait out a whole-buffer copy in one command buffer
-[[nodiscard]] std::uint64_t
-copy_buffer_sync(CommandDispatcher<1>& dispatcher,
-                 const TimelineSemaphore& signal,
-                 VkBuffer source,
-                 VkBuffer destination,
-                 std::uint64_t size_bytes) {
+  PF_REQUIRE(
+      (source.usage() & BufferUsageFlagBits::TransferSrc).val() != 0);
+
   dispatcher.reset();
   dispatcher.record([&](VkCommandBuffer command) {
     const VkBufferCopy region{0, 0, size_bytes};
-    vkCmdCopyBuffer(command, source, destination, 1, &region);
+    vkCmdCopyBuffer(command, source.native_buffer(), destination.native_buffer(), 1, &region);
   });
 
   const auto tickets =
       dispatcher.submit(std::span<const TimelineSemaphore, 1>{&signal, 1});
-  signal.wait(tickets[0]);
 
   return tickets[0];
 }
 
-} // namespace
-
-[[nodiscard]] std::uint64_t
+[[nodiscard]] TimelineSemaphore::ticket_t
 upload(CommandDispatcher<1>& dispatcher,
        const TimelineSemaphore& signal,
        Buffer& staging,
@@ -1038,13 +1038,12 @@ upload(CommandDispatcher<1>& dispatcher,
   PF_REQUIRE(static_cast<std::uint64_t>(bytes.size) <= destination.size_bytes(),
              "upload payload is larger than the destination buffer");
   PF_REQUIRE(
-      (destination.usage() & BufferUsageFlags(BufferUsageFlagBits::TransferDst)).val() !=
-          0,
+      (destination.usage() & BufferUsageFlagBits::TransferDst).val() != 0,
       "destination buffer is not created with transfer destination usage");
   PF_REQUIRE(!staging.is_null(), "staging buffer handle is null");
   PF_REQUIRE(staging.is_host_mapped(), "staging buffer is not host mapped");
   PF_REQUIRE(
-      (staging.usage() & BufferUsageFlags(BufferUsageFlagBits::TransferSrc)).val() != 0,
+      (staging.usage() & BufferUsageFlagBits::TransferSrc).val() != 0,
       "staging buffer is not created with transfer source usage");
   PF_REQUIRE(static_cast<std::uint64_t>(bytes.size) <= staging.size_bytes(),
              "upload payload is larger than the staging buffer");
@@ -1052,14 +1051,19 @@ upload(CommandDispatcher<1>& dispatcher,
   std::memcpy(staging.host_mapping().data, bytes.data, bytes.size);
   staging.flush();
 
-  return copy_buffer_sync(dispatcher,
-                          signal,
-                          staging.native_buffer(),
-                          destination.native_buffer(),
-                          bytes.size);
+  TimelineSemaphore::ticket_t signal_value = copy_buffer(
+      dispatcher,
+      signal,
+      staging,
+      destination,
+      bytes.size);
+
+  signal.wait(signal_value);
+
+  return signal_value;
 }
 
-[[nodiscard]] std::uint64_t
+[[nodiscard]] TimelineSemaphore::ticket_t
 download(CommandDispatcher<1>& dispatcher,
          const TimelineSemaphore& signal,
          Buffer& staging,
@@ -1083,8 +1087,10 @@ download(CommandDispatcher<1>& dispatcher,
   PF_REQUIRE(static_cast<std::uint64_t>(out.size) <= staging.size_bytes(),
              "download storage is larger than the staging buffer");
 
-  const std::uint64_t signal_value = copy_buffer_sync(
-      dispatcher, signal, source.native_buffer(), staging.native_buffer(), out.size);
+  const TimelineSemaphore::ticket_t signal_value = copy_buffer(
+      dispatcher, signal, source, staging, out.size);
+
+  signal.wait(signal_value);
 
   staging.invalidate();
   std::memcpy(out.data, staging.host_mapping().data, out.size);
