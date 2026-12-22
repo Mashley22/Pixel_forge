@@ -2,6 +2,7 @@ module;
 
 #include <cstddef>
 #include <cstdint>
+#include <expected>
 
 #include <miniaudio.h>
 
@@ -31,12 +32,14 @@ struct DecoderConfig {
  */
 class Decoder {
 public:
-  explicit Decoder(const char* path, const DecoderConfig& config = {}) {
+  explicit Decoder(const char* path, const DecoderConfig& config = {})
+    : m_format(config.format) {
     const ma_decoder_config native_config = native_(config);
     throw_on_failure(ma_decoder_init_file(path, &native_config, &m_decoder));
   }
 
-  Decoder(const void* data, std::size_t size, const DecoderConfig& config = {}) {
+  Decoder(const void* data, std::size_t size, const DecoderConfig& config = {})
+    : m_format(config.format) {
     const ma_decoder_config native_config = native_(config);
     throw_on_failure(ma_decoder_init_memory(data, size, &native_config, &m_decoder));
   }
@@ -50,20 +53,15 @@ public:
   Decoder&
   operator=(Decoder&&) = delete;
 
-  [[nodiscard]] ma_result
-  read_pcm_frames(void* frames_out,
-                  std::uint64_t frame_count,
-                  std::uint64_t* frames_read) PF_NOEXCEPT {
+  [[nodiscard]] std::expected<std::uint64_t, ma_result>
+  read_pcm_frames(void* frames_out, std::uint64_t frame_count) PF_NOEXCEPT {
     ma_uint64 native_frames_read = 0;
     const ma_result result = ma_decoder_read_pcm_frames(
-        &m_decoder,
-        frames_out,
-        static_cast<ma_uint64>(frame_count),
-        frames_read != nullptr ? &native_frames_read : nullptr);
-    if (frames_read != nullptr) {
-      *frames_read = native_frames_read;
+        &m_decoder, frames_out, static_cast<ma_uint64>(frame_count), &native_frames_read);
+    if (!succeeded(result)) {
+      return std::unexpected(result);
     }
-    return result;
+    return static_cast<std::uint64_t>(native_frames_read);
   }
 
   void
@@ -86,6 +84,11 @@ public:
     return cursor;
   }
 
+  [[nodiscard]] PcmFormat
+  format() const PF_NOEXCEPT {
+    return m_format;
+  }
+
   [[nodiscard]] ma_decoder*
   native_handle() PF_NOEXCEPT {
     return &m_decoder;
@@ -102,6 +105,8 @@ private:
     return ma_decoder_config_init(
         to_native(config.format), config.channels, config.sample_rate);
   }
+
+  const PcmFormat m_format;
 
   // Zeroed storage is filled by ma_decoder_init*.
   // NOLINTNEXTLINE(bugprone-invalid-enum-default-initialization)
