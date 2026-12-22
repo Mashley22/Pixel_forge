@@ -4,17 +4,16 @@
 
 `extern/miniaudio` is vendored as a submodule (0.11.x), gated by
 `PIXELFORGE_AUDIO_TEST`, and compiled into the `miniaudio` static target.
-`PixelForge.audio` currently wraps miniaudio's **high-level** API:
-`ma_engine` (`libs/audio/modules/engine.cppm`) and `ma_sound`, with
-`AudioError` translating `ma_result` in `libs/audio/modules/types.cppm`.
-The seven audio tests run headlessly through `EngineConfig::no_device`.
+`PixelForge.audio` wraps miniaudio's **low-level** API: `ma_context`,
+`ma_device`, and `ma_decoder`, with `AudioError` translating `ma_result` in
+`libs/audio/modules/types.cppm`. The audio tests run headlessly.
 
 ## Goal and scope
 
-Replace the high-level wrappers with a thin C++ layer over miniaudio's
-**low-level** API: `ma_context`, `ma_device`, `ma_decoder`, and the device
-data callback. Audio remains an optional layer depending on Core only
-(`docs/architecture/general.md`); no reverse dependency is introduced.
+Build a thin C++ layer over miniaudio's **low-level** API: `ma_context`,
+`ma_device`, `ma_decoder`, and the device data callback. Audio remains an
+optional layer depending on Core only (`docs/architecture/general.md`); no
+reverse dependency is introduced.
 
 In scope for this roadmap: playback, decoding (file and memory), looping,
 seeking, per-source gain, mixing several sources, device selection and
@@ -25,9 +24,8 @@ and wiring PF allocators into miniaudio.
 
 ### Decisions
 
-1. **Replace, not coexist.** `ma_engine` / `ma_sound` are removed once the
-   low-level façade is ready; the public `pf::audio::Engine` / `Sound` names
-   stay the same.
+1. **Low-level only.** `PixelForge.audio` exposes only wrappers over
+   miniaudio's low-level API; no other miniaudio API layers are used.
 2. **Use our own containers.** Command handoff uses
    `pf::adapters::SPSCRingQueue` with caller-provided storage; PCM scratch is
    preallocated in our own wrappers. No `ma_pcm_rb` / `ma_mutex`. Audio gains
@@ -85,11 +83,12 @@ device before destroying callback state.
 ## Roadmap
 
 Each phase is one small PR (or a couple of commits) and is independently
-reviewable. Phases 1–3 are additive; Phase 4 removes the old implementation.
+reviewable. Phases 1–3 add the low-level wrappers; Phase 4 builds the façade
+on top of them.
 
 ### Phase 0 — Groundwork (no public API change)
 
-- [x] **0.1** Recorded the decisions above (replacement, own containers,
+- [x] **0.1** Recorded the decisions above (low-level only, own containers,
       no allocator work). `docs/architecture/general.md` is updated in Phase 4.4
       when the dependency actually exists.
 - [ ] **0.2** Add a throwaway validation case that drives `ma_context` with
@@ -174,28 +173,26 @@ reviewable. Phases 1–3 are additive; Phase 4 removes the old implementation.
       integration). *Verify:* test a 16-bit/44.1 kHz source against an
       f32/48 kHz device and assert correct output.
 
-### Phase 4 — Façade migration
+### Phase 4 — Façade
 
-- [ ] **4.1** Rewrite `libs/audio/modules/engine.cppm` so `Engine` owns
+- [ ] **4.1** Add `libs/audio/modules/engine.cppm` so `Engine` owns
       `Context` + `Device` + `Mixer`: `EngineConfig` selects backend(s),
       device format/rate, and period; expose `start`, `stop`, `set_volume`,
       `volume`, `sample_rate`, `channels`, `poll_error`, and native handles.
-      Keep the public names stable. *Verify:* ported engine tests.
-- [ ] **4.2** Rewrite `Sound` so it owns a `Decoder` + gain/loop/playing
+      *Verify:* engine tests.
+- [ ] **4.2** Add `Sound` so it owns a `Decoder` + gain/loop/playing
       state: `Sound(Engine&, path, ...)`, `start`, `stop`, `seek`, `set_looping`,
       `set_volume`, `is_playing`, with `PF_LIFETIMEBOUND` on the engine
-      reference. Keep it non-copyable/non-movable for now. *Verify:* ported
-      sound tests, including the WAV fixture.
-- [ ] **4.3** Replace high-level-only types: `SoundFlag`/`to_native` currently
-      mirror `MA_SOUND_FLAG_*`; remove them or remap to decoder flags, and
-      update `test_types.cpp` accordingly.
-- [ ] **4.4** Remove all `ma_engine` / `ma_sound` calls, refresh the
-      `PixelForge.audio` umbrella exports, and update
+      reference. Keep it non-copyable/non-movable for now. *Verify:* sound
+      tests, including the WAV fixture.
+- [ ] **4.3** Define only the decoder-side flags/configuration needed by
+      `Sound`; keep `test_types.cpp` focused on result translation.
+- [ ] **4.4** Refresh the `PixelForge.audio` umbrella exports, and update
       `docs/architecture/general.md` ("Audio" section now depends on Core and
-      Containers), `README.md`, and any stale comments. *Verify:* no
-      `ma_engine`/`ma_sound` references remain outside `extern/`.
+      Containers), `README.md`, and any stale comments. *Verify:* only
+      low-level miniaudio calls remain outside `extern/`.
 - [ ] **4.5** Remove the Phase 0 scratch test; keep focused coverage for
-      error translation, flags/config conversion, engine lifetime, decoder
+      error translation, config conversion, engine lifetime, decoder
       success/failure, multi-source mixing, and callback error surfacing.
       *Verify:* full suite on clang debug/release, GCC debug, ASan, TSan.
 
