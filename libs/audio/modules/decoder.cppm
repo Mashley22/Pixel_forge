@@ -18,7 +18,7 @@ export namespace pf::audio {
  *@brief Requested PCM format for decoded audio
  */
 struct DecoderConfig {
-  ma_format format{ma_format_f32};
+  PcmFormat format{PcmFormat::F32};
   std::uint32_t channels{2};
   // NOLINTNEXTLINE(cppcoreguidelines-avoid-magic-numbers) — conventional default rate
   std::uint32_t sample_rate{48000};
@@ -33,12 +33,13 @@ class Decoder {
 public:
   explicit Decoder(const char* path, const DecoderConfig& config = {}) {
     const ma_decoder_config native_config = native_(config);
-    throw_on_failure(ma_decoder_init_file(path, &native_config, &m_decoder));
+    throw_on_failure(from_native(ma_decoder_init_file(path, &native_config, &m_decoder)));
   }
 
   Decoder(const void* data, std::size_t size, const DecoderConfig& config = {}) {
     const ma_decoder_config native_config = native_(config);
-    throw_on_failure(ma_decoder_init_memory(data, size, &native_config, &m_decoder));
+    throw_on_failure(
+        from_native(ma_decoder_init_memory(data, size, &native_config, &m_decoder)));
   }
 
   ~Decoder() PF_NOEXCEPT { ma_decoder_uninit(&m_decoder); }
@@ -50,29 +51,41 @@ public:
   Decoder&
   operator=(Decoder&&) = delete;
 
-  [[nodiscard]] ma_result
+  [[nodiscard]] MiniaudioResult
   read_pcm_frames(void* frames_out,
-                  ma_uint64 frame_count,
-                  ma_uint64* frames_read) PF_NOEXCEPT {
-    return ma_decoder_read_pcm_frames(&m_decoder, frames_out, frame_count, frames_read);
+                  std::uint64_t frame_count,
+                  std::uint64_t* frames_read) PF_NOEXCEPT {
+    ma_uint64 native_frames_read = 0;
+    const ma_result result = ma_decoder_read_pcm_frames(
+        &m_decoder,
+        frames_out,
+        static_cast<ma_uint64>(frame_count),
+        frames_read != nullptr ? &native_frames_read : nullptr);
+    if (frames_read != nullptr) {
+      *frames_read = native_frames_read;
+    }
+    return from_native(result);
   }
 
   void
-  seek_to_pcm_frame(ma_uint64 frame_index) {
-    throw_on_failure(ma_decoder_seek_to_pcm_frame(&m_decoder, frame_index));
+  seek_to_pcm_frame(std::uint64_t frame_index) {
+    throw_on_failure(from_native(
+        ma_decoder_seek_to_pcm_frame(&m_decoder, static_cast<ma_uint64>(frame_index))));
   }
 
-  [[nodiscard]] ma_uint64
+  [[nodiscard]] std::uint64_t
   length_in_pcm_frames() {
     ma_uint64 length = 0;
-    throw_on_failure(ma_decoder_get_length_in_pcm_frames(&m_decoder, &length));
+    throw_on_failure(
+        from_native(ma_decoder_get_length_in_pcm_frames(&m_decoder, &length)));
     return length;
   }
 
-  [[nodiscard]] ma_uint64
+  [[nodiscard]] std::uint64_t
   cursor_in_pcm_frames() {
     ma_uint64 cursor = 0;
-    throw_on_failure(ma_decoder_get_cursor_in_pcm_frames(&m_decoder, &cursor));
+    throw_on_failure(
+        from_native(ma_decoder_get_cursor_in_pcm_frames(&m_decoder, &cursor)));
     return cursor;
   }
 
@@ -89,7 +102,8 @@ public:
 private:
   [[nodiscard]] static ma_decoder_config
   native_(const DecoderConfig& config) PF_NOEXCEPT {
-    return ma_decoder_config_init(config.format, config.channels, config.sample_rate);
+    return ma_decoder_config_init(
+        to_native(config.format), config.channels, config.sample_rate);
   }
 
   // Zeroed storage is filled by ma_decoder_init*.
