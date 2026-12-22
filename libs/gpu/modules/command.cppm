@@ -20,6 +20,48 @@ import :device;
 export namespace pf::gpu {
 
 /**
+ *@brief How a command buffer will be submitted, mirroring VkCommandBufferUsageFlagBits
+ */
+// NOLINTNEXTLINE(performance-enum-size) — mirrors the 32-bit VkCommandBufferUsageFlags
+enum class CommandBufferUsageFlagBits : std::uint32_t {
+  None = 0,
+  OneTimeSubmit = VK_COMMAND_BUFFER_USAGE_ONE_TIME_SUBMIT_BIT,
+  RenderPassContinue = VK_COMMAND_BUFFER_USAGE_RENDER_PASS_CONTINUE_BIT,
+  SimultaneousUse = VK_COMMAND_BUFFER_USAGE_SIMULTANEOUS_USE_BIT,
+};
+
+// NOLINTNEXTLINE(readability-identifier-naming)
+using CommandBufferUsageFlags = pf::Flag<CommandBufferUsageFlagBits>;
+
+/**
+ *@brief Convert a native Vulkan command-buffer usage bit into CommandBufferUsageFlagBits
+ */
+[[nodiscard]] constexpr CommandBufferUsageFlagBits
+from_native(VkCommandBufferUsageFlagBits bit) PF_NOEXCEPT {
+  return static_cast<CommandBufferUsageFlagBits>(bit);
+}
+
+/**
+ *@brief Convert a CommandBufferUsageFlagBits bit into its native Vulkan value
+ */
+[[nodiscard]] constexpr VkCommandBufferUsageFlagBits
+to_native(CommandBufferUsageFlagBits bit) PF_NOEXCEPT {
+  return static_cast<VkCommandBufferUsageFlagBits>(bit);
+}
+
+/**
+ *@brief Convert CommandBufferUsageFlags into a native Vulkan bit pattern
+ *
+ * No from_native counterpart exists for the whole flag set: VkQueueFlags and
+ * VkCommandBufferUsageFlags are both uint32_t, so the overloads would collide;
+ * convert through CommandBufferUsageFlagBits instead.
+ */
+[[nodiscard]] constexpr VkCommandBufferUsageFlags
+to_native(CommandBufferUsageFlags flags) PF_NOEXCEPT {
+  return to_native(static_cast<CommandBufferUsageFlagBits>(flags.val()));
+}
+
+/**
  *@brief Non-owning handle to a device queue and the family it belongs to
  */
 class Queue {
@@ -289,18 +331,37 @@ public:
     return m_buffers;
   }
 
+  /**
+   *@brief Record commands into the buffer at @p buffer_index
+   *
+   *@pre @p usage does not combine OneTimeSubmit with SimultaneousUse and does
+   * not set RenderPassContinue (this pool allocates primary buffers only)
+   *@param fn callback invoked with the buffer (and @p buffer_index when it
+   * accepts a second argument)
+   *@param buffer_index index of the buffer to record
+   *@param usage how the finished buffer will be submitted; defaults to
+   * OneTimeSubmit
+   */
   template <typename Fn>
     requires std::invocable<Fn, CommandBuffers&, std::size_t&> ||
              std::invocable<Fn, CommandBuffers&>
   decltype(auto)
-  record(Fn&& fn, std::size_t buffer_index = 0) {
+  record(Fn&& fn,
+         std::size_t buffer_index = 0,
+         CommandBufferUsageFlags usage =
+             CommandBufferUsageFlags(CommandBufferUsageFlagBits::OneTimeSubmit)) {
     PF_REQUIRE(buffer_index < N);
     const auto buffer = native_handle()[buffer_index];
     PF_REQUIRE(buffer != VK_NULL_HANDLE);
+    PF_REQUIRE((usage & CommandBufferUsageFlagBits::RenderPassContinue).val() == 0,
+               "render-pass-continue requires a secondary command buffer");
+    PF_REQUIRE((usage & CommandBufferUsageFlagBits::OneTimeSubmit).val() == 0 ||
+                   (usage & CommandBufferUsageFlagBits::SimultaneousUse).val() == 0,
+               "one-time-submit and simultaneous-use are mutually exclusive");
 
     VkCommandBufferBeginInfo begin_info{};
     begin_info.sType = VK_STRUCTURE_TYPE_COMMAND_BUFFER_BEGIN_INFO;
-    begin_info.flags = VK_COMMAND_BUFFER_USAGE_ONE_TIME_SUBMIT_BIT;
+    begin_info.flags = to_native(usage);
     throw_on_failure(vkBeginCommandBuffer(buffer, &begin_info),
                      "Failed to start recording command buffer");
 

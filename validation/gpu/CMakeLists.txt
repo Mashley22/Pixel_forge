@@ -53,3 +53,9 @@ add_executable(test_memory
 )
 
 add_gpu_unit_test(test_memory)
+
+add_executable(test_command
+  test_command.cpp
+)
+
+add_gpu_unit_test(test_command)
