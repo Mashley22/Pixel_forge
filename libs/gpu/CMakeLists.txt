@@ -13,6 +13,14 @@ target_compile_definitions(PixelForge_gpu PUBLIC
   PF_GPU_API_VERSION=${PIXELFORGE_GPU_API_VERSION}
 )
 
+if(PIXELFORGE_GPU_VALIDATION_LAYERS STREQUAL "")
+  target_compile_definitions(PixelForge_gpu PUBLIC
+    $<$<CONFIG:Debug>:PIXELFORGE_GPU_VALIDATION_LAYERS_AUTO>
+  )
+elseif(PIXELFORGE_GPU_VALIDATION_LAYERS)
+  target_compile_definitions(PixelForge_gpu PUBLIC PIXELFORGE_GPU_VALIDATION_LAYERS)
+endif()
+
 if(PIXELFORGE_TEST)
   target_compile_options(PixelForge_gpu
     PRIVATE

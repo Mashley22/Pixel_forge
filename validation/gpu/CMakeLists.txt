@@ -48,6 +48,12 @@ add_executable(test_properties
 
 add_gpu_unit_test(test_properties)
 
+add_executable(test_validation_layers
+  test_validation_layers.cpp
+)
+
+add_gpu_unit_test(test_validation_layers)
+
 add_executable(test_sync
   test_sync.cpp
 )

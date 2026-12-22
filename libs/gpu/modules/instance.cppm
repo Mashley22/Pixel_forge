@@ -1,7 +1,11 @@
 module;
 
+#include <algorithm>
+#include <array>
+#include <cstddef>
 #include <cstdint>
 #include <span>
+#include <string_view>
 
 #include <volk.h>
 
@@ -27,8 +31,21 @@ import PixelForge.core;
 #define PF_GPU_API_VERSION VK_API_VERSION_1_3
 #endif
 
+#if defined(PIXELFORGE_GPU_VALIDATION_LAYERS) || \
+    defined(PIXELFORGE_GPU_VALIDATION_LAYERS_AUTO)
+#define PF_GPU_VALIDATION_LAYERS true
+#else
+#define PF_GPU_VALIDATION_LAYERS false
+#endif
+
 namespace pf::gpu {
 inline bool g_loader_initialized = false;
+
+#ifdef PIXELFORGE_GPU_VALIDATION_LAYERS
+inline constexpr bool strict_validation_layers = true;
+#else
+inline constexpr bool strict_validation_layers = false;
+#endif
 }
 
 export namespace pf::gpu {
@@ -129,6 +146,21 @@ void
 finalize();
 
 /**
+ *@brief Name of the standard Khronos validation layer
+ */
+inline constexpr std::string_view validation_layer_name = "VK_LAYER_KHRONOS_validation";
+
+/**
+ *@brief Whether the Khronos validation layer is available to the loader
+ *
+ * Searches at most 64 instance layers.
+ *
+ *@pre the Vulkan loader is initialized (see LoaderGuard)
+ */
+[[nodiscard]] bool
+validation_layer_available();
+
+/**
  *@brief Scope guard owning the Vulkan loader lifetime
  *
  * Calls initialize() on construction and finalize() on destruction.
@@ -162,6 +194,31 @@ finalize() {
   g_loader_initialized = false;
 }
 
+[[nodiscard]] bool
+validation_layer_available() {
+  std::uint32_t count = 0;
+  throw_on_failure(vkEnumerateInstanceLayerProperties(&count, nullptr));
+  if (count == 0) {
+    return false;
+  }
+
+  constexpr std::size_t max_layers = 64;
+  std::array<VkLayerProperties, max_layers> layers{};
+  std::uint32_t query_count =
+      static_cast<std::uint32_t>(std::min<std::size_t>(count, max_layers));
+  const auto result = vkEnumerateInstanceLayerProperties(&query_count, layers.data());
+  if (result != VK_SUCCESS && result != VK_INCOMPLETE) {
+    throw VulkanError(result, "failed to enumerate instance layers");
+  }
+
+  for (std::uint32_t i = 0; i < query_count; ++i) {
+    if (std::string_view{layers[i].layerName} == validation_layer_name) {
+      return true;
+    }
+  }
+  return false;
+}
+
 /**
  *@brief Owning handle to a Vulkan instance
  *
@@ -176,14 +233,22 @@ public:
   /**
    *@brief Create a Vulkan instance for the named application
    *
+   * Enables VK_LAYER_KHRONOS_validation when requested and available.
+   * With PIXELFORGE_GPU_VALIDATION_LAYERS=ON a missing layer throws
+   * VulkanError with VK_ERROR_LAYER_NOT_PRESENT; in the Debug-only automatic
+   * mode a missing layer is skipped.
+   *
    *@pre the Vulkan loader is initialized (see LoaderGuard)
    *@param app_name application name reported to the driver; defaults to the
    *       PF_GPU_APP_NAME build option
    *@param api_version Vulkan API version to request; defaults to the
    *       PF_GPU_API_VERSION build option
+   *@param validation_layers whether to enable the Khronos validation layer;
+   *       defaults to the PIXELFORGE_GPU_VALIDATION_LAYERS build option
    */
   explicit Instance(const char* app_name = PF_GPU_APP_NAME,
-                    std::uint32_t api_version = PF_GPU_API_VERSION) {
+                    std::uint32_t api_version = PF_GPU_API_VERSION,
+                    bool validation_layers = PF_GPU_VALIDATION_LAYERS) {
     PF_REQUIRE(is_initialized(),
                "Vulkan loader not initialized: hold a LoaderGuard while using the GPU "
                "layer");
@@ -197,6 +262,17 @@ public:
     VkInstanceCreateInfo create_info{};
     create_info.sType = VK_STRUCTURE_TYPE_INSTANCE_CREATE_INFO;
     create_info.pApplicationInfo = &app_info;
+
+    if (validation_layers) {
+      if (validation_layer_available()) {
+        const char* layer = validation_layer_name.data();
+        create_info.enabledLayerCount = 1;
+        create_info.ppEnabledLayerNames = &layer;
+      } else if (strict_validation_layers) {
+        throw VulkanError(VK_ERROR_LAYER_NOT_PRESENT,
+                          "VK_LAYER_KHRONOS_validation is not available");
+      }
+    }
 
     throw_on_failure(vkCreateInstance(&create_info, nullptr, &m_instance));
     volkLoadInstance(m_instance);
