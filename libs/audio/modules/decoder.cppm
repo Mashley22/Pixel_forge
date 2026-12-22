@@ -22,15 +22,15 @@ export namespace pf::audio {
  */
 class Decoder {
 public:
-  explicit Decoder(const char* path, const DecoderConfig& config = {})
-    : m_format(config.format) {
-    const ma_decoder_config native_config = native_(config);
+  explicit Decoder(const char* path, const PcmFormat& format = {})
+    : m_format(format) {
+    const ma_decoder_config native_config = native_(format);
     throw_on_failure(ma_decoder_init_file(path, &native_config, &m_decoder));
   }
 
-  Decoder(const void* data, std::size_t size, const DecoderConfig& config = {})
-    : m_format(config.format) {
-    const ma_decoder_config native_config = native_(config);
+  Decoder(const void* data, std::size_t size, const PcmFormat& format = {})
+    : m_format(format) {
+    const ma_decoder_config native_config = native_(format);
     throw_on_failure(ma_decoder_init_memory(data, size, &native_config, &m_decoder));
   }
 

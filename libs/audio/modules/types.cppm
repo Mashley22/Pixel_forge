@@ -29,6 +29,7 @@ struct PcmFormat {
   Type type{Type::F32};
   std::uint32_t channels{2};
   std::uint32_t sample_rate{default_sample_rate};
+  bool operator==(const PcmFormat&) const = default;
 };
 
 // NOLINTNEXTLINE(performance-enum-size) — mirrors the 32-bit ma_backend
