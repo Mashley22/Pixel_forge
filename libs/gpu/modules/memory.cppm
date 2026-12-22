@@ -1014,29 +1014,13 @@ copy_buffer_sync(const CommandPool& pool,
 
   command.record(submit_copy_cmd);
 
-  const std::uint64_t signal_value = signal.issue();
   const DeviceQueue* const queue = pool.queue();
   PF_REQUIRE(queue != nullptr, "command pool has no associated queue");
-  VkSemaphore semaphore = signal.native_handle();
+  const auto tickets =
+      submit(*queue, command, std::span<const TimelineSemaphore, 1>{&signal, 1});
+  signal.wait(tickets[0]);
 
-  VkTimelineSemaphoreSubmitInfo timeline_info{};
-  timeline_info.sType = VK_STRUCTURE_TYPE_TIMELINE_SEMAPHORE_SUBMIT_INFO;
-  timeline_info.signalSemaphoreValueCount = 1;
-  timeline_info.pSignalSemaphoreValues = &signal_value;
-
-  VkSubmitInfo submit_info{};
-  submit_info.sType = VK_STRUCTURE_TYPE_SUBMIT_INFO;
-  submit_info.pNext = &timeline_info;
-  submit_info.commandBufferCount = 1;
-  submit_info.pCommandBuffers = &command.native_handle()[0];
-  submit_info.signalSemaphoreCount = 1;
-  submit_info.pSignalSemaphores = &semaphore;
-  throw_on_failure(
-      vkQueueSubmit(queue->native_handle(), 1, &submit_info, VK_NULL_HANDLE));
-
-  signal.wait(signal_value);
-
-  return signal_value;
+  return tickets[0];
 }
 
 } // namespace
