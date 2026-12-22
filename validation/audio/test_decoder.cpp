@@ -17,7 +17,7 @@ PF_TEST_CASE("decoder reads and seeks PCM frames", "[audio]") {
       {.type = pf::audio::PcmFormat::Type::F32, .channels = 2, .sample_rate = 48000});
 
   CHECK(decoder.length_in_pcm_frames() > 0U);
-  CHECK(decoder.format() == pf::audio::PcmFormat::F32);
+  CHECK(decoder.format().type == pf::audio::PcmFormat::Type::F32);
 
   constexpr std::uint32_t channels = 2;
   std::array<float, 256> frames{};
@@ -34,7 +34,7 @@ PF_TEST_CASE("decoder reads and seeks PCM frames", "[audio]") {
 PF_TEST_CASE("decoder read_pcm_frames reports errors as std::expected", "[audio]") {
   pf::audio::Decoder decoder(
       PF_AUDIO_TEST_SOUND_PATH,
-      {.format = pf::audio::PcmFormat::F32, .channels = 2, .sample_rate = 48000});
+      {.type = pf::audio::PcmFormat::Type::F32, .channels = 2, .sample_rate = 48000});
 
   constexpr std::uint32_t channels = 2;
   std::array<float, 256> frames{};
@@ -59,18 +59,18 @@ PF_TEST_CASE("decoder read_pcm_frames reports errors as std::expected", "[audio]
 }
 
 PF_TEST_CASE("decoder stores its configured format read-only", "[audio]") {
-  const pf::audio::DecoderConfig config{
-      .format = pf::audio::PcmFormat::S16, .channels = 2, .sample_rate = 48000};
+  const pf::audio::PcmFormat config{
+      .type = pf::audio::PcmFormat::Type::S16, .channels = 2, .sample_rate = 48000};
 
   pf::audio::Decoder file_decoder(PF_AUDIO_TEST_SOUND_PATH, config);
-  CHECK(file_decoder.format() == config.format);
+  CHECK(file_decoder.format() == config);
 
   std::ifstream file(PF_AUDIO_TEST_SOUND_PATH, std::ios::binary);
   REQUIRE(file.is_open());
   const std::vector<char> bytes{std::istreambuf_iterator<char>(file),
                                 std::istreambuf_iterator<char>()};
   pf::audio::Decoder memory_decoder(bytes.data(), bytes.size(), config);
-  CHECK(memory_decoder.format() == config.format);
+  CHECK(memory_decoder.format() == config);
 }
 
 PF_TEST_CASE("decoder reports missing files as MiniaudioError", "[audio]") {
