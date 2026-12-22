@@ -16,7 +16,6 @@ export module PixelForge.gpu:memory;
 import PixelForge.core;
 import :device;
 import :instance;
-import :properties;
 import :sync;
 import :command;
 
@@ -629,8 +628,6 @@ public:
     m_requirements = MemoryRequirements{native_requirements.size,
                                         native_requirements.memoryTypeBits,
                                         native_requirements.alignment};
-    m_non_coherent_atom_size =
-        DeviceProperties{device.physical()}.limits().non_coherent_atom_size();
   }
 
   /**
@@ -656,18 +653,15 @@ public:
   /**
    *@brief Move-construct from another buffer, leaving it empty
    */
-  Buffer(Buffer&& other) PF_NOEXCEPT
-    : m_device(other.m_device),
-      m_buffer(other.m_buffer),
-      m_memory(other.m_memory),
-      m_mapped(other.m_mapped),
-      m_offset(other.m_offset),
-      m_memory_class(other.m_memory_class),
-      m_size_bytes(other.m_size_bytes),
-      m_use(other.m_use),
-      m_requirements(other.m_requirements),
-      m_allocation_size(other.m_allocation_size),
-      m_non_coherent_atom_size(other.m_non_coherent_atom_size) {
+  Buffer(Buffer&& other) PF_NOEXCEPT : m_device(other.m_device),
+                                       m_buffer(other.m_buffer),
+                                       m_memory(other.m_memory),
+                                       m_mapped(other.m_mapped),
+                                       m_offset(other.m_offset),
+                                       m_memory_class(other.m_memory_class),
+                                       m_size_bytes(other.m_size_bytes),
+                                       m_use(other.m_use),
+                                       m_requirements(other.m_requirements) {
     other.m_buffer = VK_NULL_HANDLE;
     other.m_memory = VK_NULL_HANDLE;
     other.m_mapped = nullptr;
@@ -676,8 +670,6 @@ public:
     other.m_size_bytes = 0;
     other.m_use = BufferUsageFlags(BufferUsageFlagBits::None);
     other.m_requirements = MemoryRequirements{};
-    other.m_allocation_size = 0;
-    other.m_non_coherent_atom_size = 1;
   }
 
   /**
@@ -698,8 +690,6 @@ public:
       m_size_bytes = other.m_size_bytes;
       m_use = other.m_use;
       m_requirements = other.m_requirements;
-      m_allocation_size = other.m_allocation_size;
-      m_non_coherent_atom_size = other.m_non_coherent_atom_size;
       other.m_buffer = VK_NULL_HANDLE;
       other.m_memory = VK_NULL_HANDLE;
       other.m_mapped = nullptr;
@@ -708,8 +698,6 @@ public:
       other.m_size_bytes = 0;
       other.m_use = BufferUsageFlags(BufferUsageFlagBits::None);
       other.m_requirements = MemoryRequirements{};
-      other.m_allocation_size = 0;
-      other.m_non_coherent_atom_size = 1;
     }
     return *this;
   }
@@ -746,7 +734,6 @@ public:
     m_memory = reservation.native_memory();
     m_offset = offset_bytes;
     m_memory_class = memory_class;
-    m_allocation_size = reservation.allocation_size();
   }
 
   /**
@@ -764,10 +751,8 @@ public:
    *@brief Map the buffer's region of the bound memory for host access
    *
    * Returns a view over just the buffer's bytes, excluding any padding in the
-   * reservation. The whole reservation is mapped so flush() and invalidate()
-   * can use nonCoherentAtomSize-aligned ranges. For memory without
-   * HostCoherent, make writes device-visible with flush() and host-visible
-   * device writes with invalidate().
+   * reservation. For memory without HostCoherent, make writes device-visible
+   * with flush() and host-visible device writes with invalidate().
    *
    *@pre the buffer is bound, its memory is host visible, and it is not
    * already mapped
@@ -782,8 +767,9 @@ public:
     PF_REQUIRE(m_mapped == nullptr, "buffer memory is already mapped");
 
     void* address = nullptr;
-    throw_on_failure(vkMapMemory(m_device, m_memory, 0, VK_WHOLE_SIZE, 0, &address));
-    m_mapped = static_cast<std::byte*>(address) + m_offset;
+    throw_on_failure(
+        vkMapMemory(m_device, m_memory, m_offset, m_size_bytes, 0, &address));
+    m_mapped = static_cast<std::byte*>(address);
     return pf::Buffer{.data = m_mapped, .size = static_cast<std::size_t>(m_size_bytes)};
   }
 
@@ -829,7 +815,8 @@ public:
   void
   flush() {
     PF_REQUIRE(m_mapped != nullptr, "buffer memory is not mapped");
-    const auto range = mapped_range_();
+    const VkMappedMemoryRange range{
+        VK_STRUCTURE_TYPE_MAPPED_MEMORY_RANGE, nullptr, m_memory, m_offset, m_size_bytes};
     throw_on_failure(vkFlushMappedMemoryRanges(m_device, 1, &range));
   }
 
@@ -847,7 +834,11 @@ public:
     if ((m_memory_class.flags() &
          MemoryPropertyFlags(MemoryPropertyFlagBits::HostCoherent))
             .val() != 0) {
-      const auto range = mapped_range_();
+      const VkMappedMemoryRange range{VK_STRUCTURE_TYPE_MAPPED_MEMORY_RANGE,
+                                      nullptr,
+                                      m_memory,
+                                      m_offset,
+                                      m_size_bytes};
       throw_on_failure(vkInvalidateMappedMemoryRanges(m_device, 1, &range));
     }
   }
@@ -893,17 +884,6 @@ public:
   }
 
 private:
-  [[nodiscard]] VkMappedMemoryRange
-  mapped_range_() const PF_NOEXCEPT {
-    const auto atom = m_non_coherent_atom_size;
-    const auto offset = (m_offset / atom) * atom;
-    const auto end = m_offset + m_size_bytes;
-    const auto remainder = end % atom;
-    const auto rounded = remainder == 0 ? end : end + (atom - remainder);
-    const auto size = std::min(rounded, m_allocation_size) - offset;
-    return {VK_STRUCTURE_TYPE_MAPPED_MEMORY_RANGE, nullptr, m_memory, offset, size};
-  }
-
   VkDevice m_device{VK_NULL_HANDLE};
   VkBuffer m_buffer{VK_NULL_HANDLE};
   VkDeviceMemory m_memory{VK_NULL_HANDLE};
@@ -913,8 +893,6 @@ private:
   std::uint64_t m_size_bytes{0};
   BufferUsageFlags m_use{BufferUsageFlagBits::None};
   MemoryRequirements m_requirements{};
-  std::uint64_t m_allocation_size{0};
-  std::uint64_t m_non_coherent_atom_size{1};
 };
 
 /**
