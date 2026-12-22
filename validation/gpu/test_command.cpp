@@ -118,7 +118,9 @@ PF_TEST_CASE("command buffers record with default and explicit usage", "[gpu]") 
   }
 
   const pf::gpu::LogicalDevice device{physical, *family};
-  CommandPool pool{device, *family};
+  const pf::gpu::Queue queue{device, *family};
+  CommandPool pool{device, queue};
+  CHECK(pool.queue() == &queue);
   CommandBuffers<2> commands{pool};
   REQUIRE(commands.native_handle().size() == 2);
   CHECK_FALSE(commands.is_null());

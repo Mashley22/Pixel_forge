@@ -1006,8 +1006,7 @@ namespace {
 
 /// Record, submit, and wait out a whole-buffer copy in one command buffer
 [[nodiscard]] std::uint64_t
-copy_buffer_sync(const LogicalDevice& device,
-                 const CommandPool& pool,
+copy_buffer_sync(const CommandPool& pool,
                  const TimelineSemaphore& signal,
                  VkBuffer source,
                  VkBuffer destination,
@@ -1022,7 +1021,8 @@ copy_buffer_sync(const LogicalDevice& device,
   command.record(submit_copy_cmd);
 
   const std::uint64_t signal_value = signal.issue();
-  const Queue queue{device, pool.queue_family()};
+  const Queue* const queue = pool.queue();
+  PF_REQUIRE(queue != nullptr, "command pool has no associated queue");
   VkSemaphore semaphore = signal.native_handle();
 
   VkTimelineSemaphoreSubmitInfo timeline_info{};
@@ -1037,7 +1037,8 @@ copy_buffer_sync(const LogicalDevice& device,
   submit_info.pCommandBuffers = &command.native_handle()[0];
   submit_info.signalSemaphoreCount = 1;
   submit_info.pSignalSemaphores = &semaphore;
-  throw_on_failure(vkQueueSubmit(queue.native_handle(), 1, &submit_info, VK_NULL_HANDLE));
+  throw_on_failure(
+      vkQueueSubmit(queue->native_handle(), 1, &submit_info, VK_NULL_HANDLE));
 
   signal.wait(signal_value);
 
@@ -1055,6 +1056,8 @@ upload(const LogicalDevice& device,
        pf::BufferView bytes) {
   PF_REQUIRE(!device.is_null(), "logical device handle is null");
   PF_REQUIRE(!pool.is_null(), "command pool handle is null");
+  PF_REQUIRE(pool.native_device() == device.native_handle(),
+             "logical device does not own this command pool");
   PF_REQUIRE(!signal.is_null(), "timeline semaphore handle is null");
   PF_REQUIRE(!destination.is_null(), "destination buffer handle is null");
   PF_REQUIRE(destination.is_bound(), "destination buffer is not bound to memory");
@@ -1076,12 +1079,8 @@ upload(const LogicalDevice& device,
   std::memcpy(staging.host_mapping().data, bytes.data, bytes.size);
   staging.flush();
 
-  return copy_buffer_sync(device,
-                          pool,
-                          signal,
-                          staging.native_buffer(),
-                          destination.native_buffer(),
-                          bytes.size);
+  return copy_buffer_sync(
+      pool, signal, staging.native_buffer(), destination.native_buffer(), bytes.size);
 }
 
 [[nodiscard]] std::uint64_t
@@ -1093,6 +1092,8 @@ download(const LogicalDevice& device,
          pf::Buffer out) {
   PF_REQUIRE(!device.is_null(), "logical device handle is null");
   PF_REQUIRE(!pool.is_null(), "command pool handle is null");
+  PF_REQUIRE(pool.native_device() == device.native_handle(),
+             "logical device does not own this command pool");
   PF_REQUIRE(!signal.is_null(), "timeline semaphore handle is null");
   PF_REQUIRE(!source.is_null(), "source buffer handle is null");
   PF_REQUIRE(source.is_bound(), "source buffer is not bound to memory");
@@ -1111,7 +1112,7 @@ download(const LogicalDevice& device,
              "download storage is larger than the staging buffer");
 
   const std::uint64_t signal_value = copy_buffer_sync(
-      device, pool, signal, source.native_buffer(), staging.native_buffer(), out.size);
+      pool, signal, source.native_buffer(), staging.native_buffer(), out.size);
 
   staging.invalidate();
   std::memcpy(out.data, staging.host_mapping().data, out.size);
