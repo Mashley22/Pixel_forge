@@ -896,6 +896,30 @@ private:
 };
 
 /**
+ *@brief Record and submit a one-shot copy from @p source into @p destination
+ *
+ * Signals @p signal when the copy completes and returns the issued value
+ * without waiting for it.
+ *
+ *@pre @p dispatcher is not null and no command buffer in it is pending
+ * execution, @p signal is not null, @p source was created with TransferSrc
+ * usage, @p destination was created with TransferDst usage, and @p size_bytes
+ * fits within both buffers
+ *@param dispatcher command dispatcher to record and submit the copy with
+ *@param signal timeline semaphore the copy signals on completion
+ *@param source buffer to read from
+ *@param destination buffer to write into
+ *@param size_bytes number of bytes to copy from offset zero in both buffers
+ *@return value @p signal reaches when the copy completes
+ */
+[[nodiscard]] TimelineSemaphore::ticket_t
+copy_buffer(CommandDispatcher<1>& dispatcher,
+            const TimelineSemaphore& signal,
+            const Buffer& source,
+            const Buffer& destination,
+            std::uint64_t size_bytes);
+
+/**
  *@brief Copy @p bytes into a device buffer through @p staging
  *
  * Writes @p bytes into the staging buffer's mapping, then submits one
