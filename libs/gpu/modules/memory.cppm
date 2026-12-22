@@ -899,20 +899,22 @@ private:
  *@brief Copy @p bytes into a device buffer through @p staging
  *
  * Writes @p bytes into the staging buffer's mapping, then submits one
- * one-shot command buffer from @p pool that copies the staging buffer into
- * @p destination, signaling @p signal at a value issued from it when the
- * copy completes and waiting for that value before returning. Only this
+ * one-shot command buffer from @p dispatcher that copies the staging buffer
+ * into @p destination, signaling @p signal at a value issued from it when
+ * the copy completes and waiting for that value before returning. Only this
  * submission is waited on, not everything else the queue is running, and
  * the caller may reuse or unmap @p staging as soon as the call returns.
  * The caller owns @p staging and its backing memory and may reuse them
  * across calls.
  *
- *@pre @p pool is not null, @p signal is not null, @p staging is not null,
- * is host mapped, was created with TransferSrc usage, and is at least as
- * large as @p bytes, @p destination is not null, has bound memory covering
- * its size, and was created with TransferDst usage, and @p bytes is
- * non-empty and no larger than the destination buffer
- *@param pool command pool to record the staging copy with
+ *@pre @p dispatcher is not null and no command buffer in it is pending
+ * execution, @p signal is not null, @p staging is not null, is host mapped,
+ * was created with TransferSrc usage, and is at least as large as @p bytes,
+ * @p destination is not null, has bound memory covering its size, and was
+ * created with TransferDst usage, and @p bytes is non-empty and no larger
+ * than the destination buffer
+ *@param dispatcher command dispatcher to record and submit the staging copy
+ * with
  *@param signal timeline semaphore the copy signals on completion
  *@param staging caller-owned, host-mapped staging buffer to write @p bytes
  * into
@@ -923,7 +925,7 @@ private:
  *         immediate
  */
 [[nodiscard]] std::uint64_t
-upload(const CommandPool& pool,
+upload(CommandDispatcher<1>& dispatcher,
        const TimelineSemaphore& signal,
        Buffer& staging,
        const Buffer& destination,
@@ -932,21 +934,23 @@ upload(const CommandPool& pool,
 /**
  *@brief Copy bytes out of a device buffer through @p staging
  *
- * Submits one one-shot command buffer from @p pool that copies @p source
- * into the staging buffer, signaling @p signal at a value issued from it
- * when the copy completes and waiting for that value before copying
+ * Submits one one-shot command buffer from @p dispatcher that copies
+ * @p source into the staging buffer, signaling @p signal at a value issued
+ * from it when the copy completes and waiting for that value before copying
  * @p out.size() of the staging mapping into @p out. Only this submission
  * is waited on, not everything else the queue is running, and the caller
  * may reuse or unmap @p staging as soon as the call returns. The caller
  * owns @p staging and its backing memory and may reuse them across
  * calls.
  *
- *@pre @p pool is not null, @p signal is not null, @p staging is not null,
- * is host mapped, was created with TransferDst usage, and is at least as
- * large as @p out, @p source is not null, has bound memory covering its
- * size, and was created with TransferSrc usage, and @p out is non-empty
- * and no larger than the source buffer
- *@param pool command pool to record the staging copy with
+ *@pre @p dispatcher is not null and no command buffer in it is pending
+ * execution, @p signal is not null, @p staging is not null, is host mapped,
+ * was created with TransferDst usage, and is at least as large as @p out,
+ * @p source is not null, has bound memory covering its size, and was created
+ * with TransferSrc usage, and @p out is non-empty and no larger than the
+ * source buffer
+ *@param dispatcher command dispatcher to record and submit the staging copy
+ * with
  *@param signal timeline semaphore the copy signals on completion
  *@param staging caller-owned, host-mapped staging buffer to read @p out
  * from
@@ -957,7 +961,7 @@ upload(const CommandPool& pool,
  *         immediate
  */
 [[nodiscard]] std::uint64_t
-download(const CommandPool& pool,
+download(CommandDispatcher<1>& dispatcher,
          const TimelineSemaphore& signal,
          Buffer& staging,
          const Buffer& source,
@@ -1000,24 +1004,19 @@ namespace {
 
 /// Record, submit, and wait out a whole-buffer copy in one command buffer
 [[nodiscard]] std::uint64_t
-copy_buffer_sync(const CommandPool& pool,
+copy_buffer_sync(CommandDispatcher<1>& dispatcher,
                  const TimelineSemaphore& signal,
                  VkBuffer source,
                  VkBuffer destination,
                  std::uint64_t size_bytes) {
-  CommandBuffers<1> command(pool);
-
-  auto submit_copy_cmd = [&](const CommandBuffers<1>& command_buffers) {
+  dispatcher.reset();
+  dispatcher.record([&](VkCommandBuffer command) {
     const VkBufferCopy region{0, 0, size_bytes};
-    vkCmdCopyBuffer(command_buffers.native_handle()[0], source, destination, 1, &region);
-  };
+    vkCmdCopyBuffer(command, source, destination, 1, &region);
+  });
 
-  command.record(submit_copy_cmd);
-
-  const DeviceQueue* const queue = pool.queue();
-  PF_REQUIRE(queue != nullptr, "command pool has no associated queue");
   const auto tickets =
-      submit(*queue, command, std::span<const TimelineSemaphore, 1>{&signal, 1});
+      dispatcher.submit(std::span<const TimelineSemaphore, 1>{&signal, 1});
   signal.wait(tickets[0]);
 
   return tickets[0];
@@ -1026,12 +1025,12 @@ copy_buffer_sync(const CommandPool& pool,
 } // namespace
 
 [[nodiscard]] std::uint64_t
-upload(const CommandPool& pool,
+upload(CommandDispatcher<1>& dispatcher,
        const TimelineSemaphore& signal,
        Buffer& staging,
        const Buffer& destination,
        pf::BufferView bytes) {
-  PF_REQUIRE(!pool.is_null(), "command pool handle is null");
+  PF_REQUIRE(!dispatcher.is_null(), "command dispatcher is null");
   PF_REQUIRE(!signal.is_null(), "timeline semaphore handle is null");
   PF_REQUIRE(!destination.is_null(), "destination buffer handle is null");
   PF_REQUIRE(destination.is_bound(), "destination buffer is not bound to memory");
@@ -1053,17 +1052,20 @@ upload(const CommandPool& pool,
   std::memcpy(staging.host_mapping().data, bytes.data, bytes.size);
   staging.flush();
 
-  return copy_buffer_sync(
-      pool, signal, staging.native_buffer(), destination.native_buffer(), bytes.size);
+  return copy_buffer_sync(dispatcher,
+                          signal,
+                          staging.native_buffer(),
+                          destination.native_buffer(),
+                          bytes.size);
 }
 
 [[nodiscard]] std::uint64_t
-download(const CommandPool& pool,
+download(CommandDispatcher<1>& dispatcher,
          const TimelineSemaphore& signal,
          Buffer& staging,
          const Buffer& source,
          pf::Buffer out) {
-  PF_REQUIRE(!pool.is_null(), "command pool handle is null");
+  PF_REQUIRE(!dispatcher.is_null(), "command dispatcher is null");
   PF_REQUIRE(!signal.is_null(), "timeline semaphore handle is null");
   PF_REQUIRE(!source.is_null(), "source buffer handle is null");
   PF_REQUIRE(source.is_bound(), "source buffer is not bound to memory");
@@ -1082,7 +1084,7 @@ download(const CommandPool& pool,
              "download storage is larger than the staging buffer");
 
   const std::uint64_t signal_value = copy_buffer_sync(
-      pool, signal, source.native_buffer(), staging.native_buffer(), out.size);
+      dispatcher, signal, source.native_buffer(), staging.native_buffer(), out.size);
 
   staging.invalidate();
   std::memcpy(out.data, staging.host_mapping().data, out.size);

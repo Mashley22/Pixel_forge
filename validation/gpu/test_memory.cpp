@@ -17,7 +17,7 @@ using pf::RequireFail;
 using pf::gpu::Buffer;
 using pf::gpu::BufferUsageFlagBits;
 using pf::gpu::BufferUsageFlags;
-using pf::gpu::CommandPool;
+using pf::gpu::CommandDispatcher;
 using pf::gpu::DeviceMemoryProperties;
 using pf::gpu::download;
 using pf::gpu::MemoryClass;
@@ -907,7 +907,7 @@ PF_TEST_CASE("upload and download require valid arguments", "[gpu]") {
 
   pf::gpu::LogicalDevice owner{std::move(result->device)};
   const pf::gpu::DeviceQueue queue{owner, result->family};
-  CommandPool pool{owner, queue};
+  CommandDispatcher dispatcher{owner, queue};
   TimelineSemaphore signal{owner};
 
   const Buffer::Desc transferable{.size_bytes = 256,
@@ -944,90 +944,94 @@ PF_TEST_CASE("upload and download require valid arguments", "[gpu]") {
   auto [unmapped_download_staging, unmapped_download_memory] =
       make_bound_staging(owner, BufferUsageFlagBits::TransferDst, 256);
   REQUIRE_PF_REQUIRE_FAIL(
-      upload(pool, signal, unmapped_upload_staging, buffer, payload_view));
+      upload(dispatcher, signal, unmapped_upload_staging, buffer, payload_view));
   REQUIRE_PF_REQUIRE_FAIL(
-      download(pool, signal, unmapped_download_staging, buffer, storage_view));
+      download(dispatcher, signal, unmapped_download_staging, buffer, storage_view));
 
   (void) upload_staging.map();
   (void) download_staging.map();
 
   REQUIRE_PF_REQUIRE_FAIL(
-      upload(pool, signal, upload_staging, buffer, pf::BufferView::null()));
+      upload(dispatcher, signal, upload_staging, buffer, pf::BufferView::null()));
   REQUIRE_PF_REQUIRE_FAIL(
-      download(pool, signal, download_staging, buffer, pf::Buffer::null()));
+      download(dispatcher, signal, download_staging, buffer, pf::Buffer::null()));
 
   REQUIRE_PF_REQUIRE_FAIL(
-      upload(pool, signal, upload_staging, buffer, oversized_payload_view));
+      upload(dispatcher, signal, upload_staging, buffer, oversized_payload_view));
   REQUIRE_PF_REQUIRE_FAIL(
-      download(pool, signal, download_staging, buffer, oversized_storage_view));
+      download(dispatcher, signal, download_staging, buffer, oversized_storage_view));
 
   const Buffer::Desc source_only{
       .size_bytes = 256, .use = BufferUsageFlags(BufferUsageFlagBits::TransferSrc)};
   const Buffer no_transfer_destination{owner, source_only};
   REQUIRE_PF_REQUIRE_FAIL(
-      upload(pool, signal, upload_staging, no_transfer_destination, payload_view));
+      upload(dispatcher, signal, upload_staging, no_transfer_destination, payload_view));
 
   const Buffer::Desc destination_only{
       .size_bytes = 256, .use = BufferUsageFlags(BufferUsageFlagBits::TransferDst)};
   const Buffer no_transfer_source{owner, destination_only};
   REQUIRE_PF_REQUIRE_FAIL(
-      download(pool, signal, download_staging, no_transfer_source, storage_view));
+      download(dispatcher, signal, download_staging, no_transfer_source, storage_view));
 
-  REQUIRE_PF_REQUIRE_FAIL(upload(pool, signal, download_staging, buffer, payload_view));
-  REQUIRE_PF_REQUIRE_FAIL(download(pool, signal, upload_staging, buffer, storage_view));
+  REQUIRE_PF_REQUIRE_FAIL(
+      upload(dispatcher, signal, download_staging, buffer, payload_view));
+  REQUIRE_PF_REQUIRE_FAIL(
+      download(dispatcher, signal, upload_staging, buffer, storage_view));
 
   auto [small_upload_staging, small_upload_memory] =
       make_bound_staging(owner, BufferUsageFlagBits::TransferSrc, 128);
   (void) small_upload_staging.map();
   REQUIRE_PF_REQUIRE_FAIL(
-      upload(pool, signal, small_upload_staging, buffer, payload_view));
+      upload(dispatcher, signal, small_upload_staging, buffer, payload_view));
   auto [small_download_staging, small_download_memory] =
       make_bound_staging(owner, BufferUsageFlagBits::TransferDst, 128);
   (void) small_download_staging.map();
   REQUIRE_PF_REQUIRE_FAIL(
-      download(pool, signal, small_download_staging, buffer, storage_view));
+      download(dispatcher, signal, small_download_staging, buffer, storage_view));
 
   Buffer unbound_staging{
       owner,
       Buffer::Desc{.size_bytes = 256,
                    .use = BufferUsageFlags(BufferUsageFlagBits::TransferSrc)}};
-  REQUIRE_PF_REQUIRE_FAIL(upload(pool, signal, unbound_staging, buffer, payload_view));
+  REQUIRE_PF_REQUIRE_FAIL(
+      upload(dispatcher, signal, unbound_staging, buffer, payload_view));
   Buffer unbound_download_staging{
       owner,
       Buffer::Desc{.size_bytes = 256,
                    .use = BufferUsageFlags(BufferUsageFlagBits::TransferDst)}};
   REQUIRE_PF_REQUIRE_FAIL(
-      download(pool, signal, unbound_download_staging, buffer, storage_view));
+      download(dispatcher, signal, unbound_download_staging, buffer, storage_view));
 
   Buffer unbound_destination{
       owner,
       Buffer::Desc{.size_bytes = 256,
                    .use = BufferUsageFlags(BufferUsageFlagBits::TransferDst)}};
   REQUIRE_PF_REQUIRE_FAIL(
-      upload(pool, signal, upload_staging, unbound_destination, payload_view));
+      upload(dispatcher, signal, upload_staging, unbound_destination, payload_view));
   Buffer unbound_source{
       owner,
       Buffer::Desc{.size_bytes = 256,
                    .use = BufferUsageFlags(BufferUsageFlagBits::TransferSrc)}};
   REQUIRE_PF_REQUIRE_FAIL(
-      download(pool, signal, download_staging, unbound_source, storage_view));
+      download(dispatcher, signal, download_staging, unbound_source, storage_view));
 
-  CommandPool moved_pool{std::move(pool)};
-  REQUIRE_PF_REQUIRE_FAIL(upload(pool, signal, upload_staging, buffer, payload_view));
+  CommandDispatcher moved_dispatcher{std::move(dispatcher)};
+  REQUIRE_PF_REQUIRE_FAIL(
+      upload(dispatcher, signal, upload_staging, buffer, payload_view));
 
   TimelineSemaphore moved_signal{std::move(signal)};
   REQUIRE_PF_REQUIRE_FAIL(
-      upload(moved_pool, signal, upload_staging, buffer, payload_view));
+      upload(moved_dispatcher, signal, upload_staging, buffer, payload_view));
   REQUIRE_PF_REQUIRE_FAIL(
-      download(moved_pool, signal, upload_staging, buffer, storage_view));
+      download(moved_dispatcher, signal, upload_staging, buffer, storage_view));
 
   Buffer moved_staging{std::move(upload_staging)};
   REQUIRE_PF_REQUIRE_FAIL(
-      upload(moved_pool, moved_signal, upload_staging, buffer, payload_view));
+      upload(moved_dispatcher, moved_signal, upload_staging, buffer, payload_view));
 
   Buffer moved_buffer{std::move(buffer)};
   REQUIRE_PF_REQUIRE_FAIL(
-      upload(moved_pool, moved_signal, download_staging, buffer, payload_view));
+      upload(moved_dispatcher, moved_signal, download_staging, buffer, payload_view));
 }
 
 PF_TEST_CASE("buffers reject binding more than once", "[gpu]") {
@@ -1182,8 +1186,8 @@ PF_TEST_CASE("staging upload and download round trip", "[gpu]") {
   }
 
   const pf::gpu::DeviceQueue queue{result->device, result->family};
-  CommandPool pool{result->device, queue};
-  CHECK(pool.queue() == &queue);
+  CommandDispatcher dispatcher{result->device, queue};
+  CHECK(dispatcher.queue() == &queue);
   TimelineSemaphore signal{result->device};
 
   const Buffer::Desc device_buffer_desc{
@@ -1217,11 +1221,9 @@ PF_TEST_CASE("staging upload and download round trip", "[gpu]") {
   const pf::BufferView pattern_view = pf::BufferView::from(pattern);
   (void) upload_staging.map();
   const std::uint64_t upload_value =
-      upload(pool, signal, upload_staging, device_buffer, pattern_view);
+      upload(dispatcher, signal, upload_staging, device_buffer, pattern_view);
   CHECK(upload_value == 1);
   upload_staging.unmap();
-
-  pool.reset();
 
   std::array<std::byte, 100> read_back{};
   pf::Buffer read_back_view = pf::Buffer::from(read_back);
@@ -1229,7 +1231,7 @@ PF_TEST_CASE("staging upload and download round trip", "[gpu]") {
       result->device, BufferUsageFlagBits::TransferDst, read_back.size());
   (void) download_staging.map();
   const std::uint64_t download_value =
-      download(pool, signal, download_staging, device_buffer, read_back_view);
+      download(dispatcher, signal, download_staging, device_buffer, read_back_view);
   CHECK(download_value == 2);
   download_staging.unmap();
   CHECK(read_back == pattern);
