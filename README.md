@@ -24,6 +24,7 @@ CMake options (`options/*.cmake`):
 
 - `PIXELFORGE_TEST` — build the unit tests (`validation/`)
 - `PIXELFORGE_GPU_TEST` — build the GPU (Vulkan) layer and its validation tests; **on by default** and requires the Vulkan SDK headers at configure time (pass `-DPIXELFORGE_GPU_TEST=OFF` to skip); the GPU tests `SKIP()` when no Vulkan loader or device is present
+- `PIXELFORGE_GPU_VALIDATION_LAYERS` — `VK_LAYER_KHRONOS_validation`: `ON` requires the layer, `OFF` disables it, unset enables it optionally in Debug builds
 - `PIXELFORGE_AUDIO_TEST` — build the audio (miniaudio) layer and its validation tests; **on by default**; the audio tests run without an output device
 - `PIXELFORGE_PERF_VAL` — build the performance validations (`perf_val/`); implies `PIXELFORGE_TEST`, and is a `FATAL_ERROR` unless aggressive optimisations are on
 - `PIXELFORGE_AGGRESSIVE_OPTIMISATIONS` — `-O3` with LTO/IPO when supported

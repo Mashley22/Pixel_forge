@@ -36,7 +36,7 @@ jobs:
       - name: Install toolchain and Vulkan
         run: |
           sudo apt-get update
-          sudo apt-get install -y libvulkan-dev mesa-vulkan-drivers vulkan-tools
+          sudo apt-get install -y libvulkan-dev mesa-vulkan-drivers vulkan-tools vulkan-validationlayers
           if [[ "${{ matrix.preset }}" == gcc_* ]]; then
             sudo apt-get install -y g++-16
             # presets invoke bare gcc/g++, point them at the pinned version
@@ -70,7 +70,7 @@ jobs:
       - name: Install toolchain and lint tools
         run: |
           sudo apt-get update
-          sudo apt-get install -y libvulkan-dev mesa-vulkan-drivers vulkan-tools
+          sudo apt-get install -y libvulkan-dev mesa-vulkan-drivers vulkan-tools vulkan-validationlayers
           sudo apt-get install -y clang-22 clang-format-22 clang-tidy-22
           sudo update-alternatives --install /usr/bin/clang clang /usr/bin/clang-22 200
           sudo update-alternatives --install /usr/bin/clang++ clang++ /usr/bin/clang++-22 200
