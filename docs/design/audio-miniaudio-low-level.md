@@ -61,31 +61,52 @@ and wiring PF allocators into miniaudio.
    clipping (`noClip = true`), so every mix stage clamps explicitly. Callers
    may optionally prebake layered short sounds offline with `mix_into`;
    runtime bus sub-mixing is part of the design but implemented later.
-6. **Two voice kinds, drop when full.** Long-running sounds stream from a
-   `ma_decoder`; short-running sounds play from a decoded PCM buffer/span.
-   They live in two separate fixed-capacity pools owned by `Engine`. When a
-   pool is full, the new trigger is dropped (no voice stealing).
-7. **One registry of IDs/references, audio-owned slots.** `Engine` owns a
-   single control-thread `SoundRegistry` of `SoundId`s and non-owning `Sound*`
-   references, plus parallel audio-thread-owned `LongVoice` and `ShortVoice`
-   pools. `SoundId{kind, slot, generation}` selects a pool and invalidates
-   stale handles when a slot is reused. The audio thread never reads the
-   registry or any `Sound*`; it only validates `id.generation` against its own
-   slot from commands.
-8. **Block-quantized scheduling now, sample-accurate later.** Commands are
-   drained once at the start of each callback and voices start at callback
-   frame 0 (0–1 period jitter). The `Play` command reserves a `start_frame`
-   field (`0` = immediate) and `Engine` exposes an atomic frame clock so
-   bounded-lookahead, sample-accurate starts can be added without reshaping
-   the command ring or public API. Completion is reported to the control
-   thread through a second small SPSC event ring carrying finished
-   `SoundId`s.
+6. **One unified voice pool, drop when full (observable).** A voice is a
+   single type with two source flavors: a streaming `ma_decoder` (long
+   sounds) or a decoded PCM span in Engine-owned storage (short sounds).
+   All voices live in one fixed-capacity pool owned by `Engine`. When the
+   pool is full the new trigger is dropped (no voice stealing) and a
+   monotonic atomic dropped-trigger counter is incremented so drops are
+   observable from the control thread rather than silent.
+7. **Slots and generations, no object pointers.** `Engine` owns a
+   control-side free-list of `SoundId{slot, generation}` values and the
+   audio-thread-owned voice pool; `slot` selects the voice and `generation`
+   invalidates stale handles when a slot is reused. No `Sound*` is stored
+   anywhere: control-side `Sound` objects hold only `Engine&` and a
+   `SoundId`, and the audio thread never reads control-side state — it only
+   validates `id.generation` against its own slot from commands.
+8. **Block-quantized scheduling now, sample-accurate later; completion via
+   an atomic bitmap.** Commands are drained once at the start of each
+   callback and voices start at callback frame 0 (0–1 period jitter). The
+   `Play` command reserves a `start_frame` field (`0` = immediate) and
+   `Engine` exposes an atomic frame clock so bounded-lookahead,
+   sample-accurate starts can be added without reshaping the command ring
+   or public API. Completion is a per-slot playing bitmap: the audio thread
+   is the sole writer (set when a voice starts, cleared when it finishes),
+   the control thread only reads, so stale generations cannot race slot
+   reuse. `Sound::is_playing()` reads the bitmap (true within one callback
+   period of `play()`). Finish notifications are deferred: `render()`
+   already detects every completion, so a small audio → control event ring
+   can be added later without reshaping anything (Phase 5).
+9. **Engine owns short-sound PCM storage; loading fails loudly.** Short
+   sounds are decoded at load time into fixed-capacity Engine-owned
+   storage sized at construction; a load that exceeds the remaining
+   capacity throws on the control thread through the existing
+   `MiniaudioError` policy instead of being silently dropped. Storage is
+   reclaimed when its voice is released and freed with the pool during
+   teardown. Long voices stream from a `ma_decoder` on the audio thread, so
+   their reads may block briefly on file I/O — an accepted trade-off
+   (miniaudio's own engine layers stream the same way); keep the number of
+   concurrently streaming voices small.
 
 ## Non-negotiable invariants
 
 - The data callback runs on miniaudio's audio thread: no exceptions, no
-  allocations, no logging, and no blocking calls in that path. Failures are
+  logging, and no blocking calls of our own in that path. Failures are
   recorded as `ma_result` in atomics and observed from the control thread.
+  Long voices are the one accepted exception: their
+  `ma_decoder_read_pcm_frames` reads perform file I/O and may block briefly
+  (decision 9).
 - `ma_decoder` is only touched by whichever thread owns it; handoff to the
   audio thread happens before the device starts, or through a preallocated
   `SPSCRingQueue` of trivially copyable commands.
@@ -93,14 +114,15 @@ and wiring PF allocators into miniaudio.
   command type) are used in the callback; `PF_REQUIRE` checks and storage
   setup happen at construction on the control thread.
 - Ownership order is `Context` → `Device` → `Sources`; destructors unwind in
-  reverse. `Engine` uninitializes the device before destroying slots, the
-  registry, and caller-provided container storage. Types owning miniaudio
-  state are non-copyable; references passed to constructors are
-  `PF_LIFETIMEBOUND`. Caller-provided container storage must outlive the queue
-  that borrows it.
+  reverse. `Engine` uninitializes the device before destroying voice slots,
+  the slot free-list, PCM storage, and caller-provided container storage.
+  Types owning miniaudio state are non-copyable; references passed to
+  constructors are `PF_LIFETIMEBOUND`. Caller-provided container storage
+  must outlive the queue that borrows it.
 - Control-side `Sound` objects own no audio-thread state: they hold only
   `Engine&` and a `SoundId`, and communicate through commands. A full voice
-  pool drops the new trigger rather than stealing an active voice.
+  pool drops the new trigger rather than stealing an active voice, and
+  increments the dropped-trigger counter (decision 6).
 - The command ring stays FIFO; no sorted pending queue is needed while
   scheduling is block-quantized. Future `start_frame` support is limited to a
   bounded lookahead window.
@@ -193,34 +215,38 @@ on top of them.
 
 ### Phase 3 — Real-time data path
 
-- [ ] **3.1** Define `SoundId{kind, slot, generation}` and a preallocated command
+- [ ] **3.1** Define `SoundId{slot, generation}` and a preallocated command
       ring using `pf::adapters::SPSCRingQueue<Command>` with caller-provided
       `ObjectStorage<Command>` owned by `Engine`: power of two capacity,
       storage outliving the queue, `try_push` / `try_pop` only. Commands
       (Load / Play / Stop / SetGain / Seek / SetLooping / Release) carry
-      `SoundId`; `Play` reserves a `start_frame` field (`0` = start at
-      callback frame 0). Add a second small SPSC ring for audio → control
-      `SoundFinished{id, generation}` events. If more than one control thread
-      can enqueue, switch to `pf::adapters::MPSCRingQueue` instead. Add
-      `PixelForge_containers` to the `PixelForge_audio` link interface.
+      `SoundId`; `Load` transfers the voice source to Engine ownership (a
+      decoder handle or an Engine-owned PCM span) and `Play` reserves a
+      `start_frame` field (`0` = start at callback frame 0). If more than
+      one control thread can enqueue, switch to
+      `pf::adapters::MPSCRingQueue` instead. Add `PixelForge_containers` to
+      the `PixelForge_audio` link interface.
       *Verify:* single-threaded ring ordering and concurrent producer/consumer
       tests.
-- [ ] **3.2** Add the audio-side fixed-capacity `LongVoice` (streamed
-      `ma_decoder`) and `ShortVoice` (decoded PCM span + frame cursor) pools,
-      plus `Engine`'s control-side `SoundRegistry` of `SoundId`s / non-owning
-      `Sound*` references. Wire `Device`'s data callback to a pure `render()`
+- [ ] **3.2** Add the audio-side fixed-capacity unified voice pool (one
+      voice type: streaming `ma_decoder` or decoded PCM span, frame cursor,
+      gain, loop flag, generation) and `Engine`'s control-side slot
+      free-list. Wire `Device`'s data callback to a pure `render()`
       function: drain commands at callback start, validate `id.generation`
-      against the slot, drop new triggers when a pool is full, sum active
-      voices in canonical F32 with `mix_into` + `clip`, publish `MA_AT_END` as
-      a finish event, and record callback errors in atomics. Never throw.
-      *Verify:* deterministic `render()` output test (long + short voices,
-      clipping, drop-when-full), null-backend callback advances a frame
-      counter.
+      against the slot, drop new triggers when the pool is full
+      (incrementing the dropped-trigger atomic), sum active voices in
+      canonical F32 with `mix_into` + `clip`, set/clear the slot's
+      playing-bitmap bit on start and end-of-source, and record callback
+      errors in atomics. Never throw.
+      *Verify:* deterministic `render()` output test (streaming and span
+      voices, clipping, drop-when-full), null-backend callback advances a
+      frame counter and the bitmap reflects starts/finishes.
 - [ ] **3.3** Add a lifecycle test that repeatedly starts/stops the device
-      while the control thread acquires/releases ids and mutates gain and
+      while the control thread acquires/releases slots and mutates gain and
       loop state; verify stale `SoundId`s are ignored and teardown order is
-      `ma_device_uninit` → slots → registry. *Verify:* `tsan_validation` and
-      `asan_validation` audio tests pass; no data races or leaks.
+      `ma_device_uninit` → voice slots → free-list → PCM storage.
+      *Verify:* `tsan_validation` and `asan_validation` audio tests pass; no
+      data races or leaks.
 - [ ] **3.4** Add `ma_data_converter` (if needed) with preallocated heap to
       normalize short buffers and long decoders to the canonical F32 device
       format; no PF allocator integration. *Verify:* test a 16-bit/44.1 kHz
@@ -229,22 +255,27 @@ on top of them.
 ### Phase 4 — Façade
 
 - [ ] **4.1** Add `libs/audio/modules/engine.cppm` so `Engine` owns `Context`,
-      `Device`, the command/event rings, the `SoundRegistry`, and both voice
-      pools: `EngineConfig` selects backend(s), canonical format/rate, period,
-      and pool capacities; expose `start`, `stop`, `set_volume`, `volume`,
-      `sample_rate`, `channels`, `frame_position` (atomic frame clock),
-      `poll_error`, and native handles. Provide a helper for callers who want
-      to prebake layered short sounds offline using `mix_into`.
+      `Device`, the command ring, the voice pool, short-sound PCM storage,
+      the playing bitmap, and the error/dropped-trigger atomics:
+      `EngineConfig` selects backend(s), canonical format/rate, period,
+      voice-pool capacity, and PCM storage size; expose `start`, `stop`,
+      `set_volume`, `volume`, `sample_rate`, `channels`, `frame_position`
+      (atomic frame clock), `poll_error`, `dropped_triggers`, and native
+      handles. Provide a helper for callers who want to prebake layered
+      short sounds offline using `mix_into`.
       *Verify:* engine tests, including prebake helper.
 - [ ] **4.2** Add `Sound` as a control-thread handle owning only `Engine&`
-      (`PF_LIFETIMEBOUND`) and a `SoundId`: constructor acquires an id in the
-      registry, destructor releases it and bumps the generation; `play`,
-      `stop`, `seek`, `set_looping`, `set_volume`, `is_playing` push commands.
-      Provide `LongSound` (file/memory decoder) and `ShortSound` (decoded
-      PCM buffer) constructors; both are non-copyable/non-movable. *Verify:*
-      sound tests with the WAV fixture, including generation invalidation.
-- [ ] **4.3** Add `Engine::poll_events()` / `Sound::is_playing()` backed by
-      the finish-event ring; keep `test_types.cpp` focused on types and
+      (`PF_LIFETIMEBOUND`) and a `SoundId`: constructor acquires a slot from
+      the free-list, destructor releases it and bumps the generation; `play`,
+      `stop`, `seek`, `set_looping`, `set_volume`, `is_playing` push commands
+      (or read the bitmap). Construct from a file/memory source (streaming
+      decoder transferred to Engine ownership) or from decoded PCM (copied
+      into Engine-owned storage, throwing when full); non-copyable and
+      non-movable. *Verify:* sound tests with the WAV fixture, including
+      generation invalidation and storage-overflow failure.
+- [ ] **4.3** Back `Sound::is_playing()` with the per-slot playing bitmap
+      (audio-thread-written, control-thread-read); finish notifications are
+      deferred to Phase 5. Keep `test_types.cpp` focused on types and
       result translation.
 - [ ] **4.4** Refresh the `PixelForge.audio` umbrella exports, and update
       `docs/architecture/general.md` ("Audio" section now depends on Core and
@@ -252,7 +283,7 @@ on top of them.
       low-level miniaudio calls remain outside `extern/`.
 - [ ] **4.5** Remove the Phase 0 scratch test; keep focused coverage for
       error translation, config conversion, engine lifetime, decoder
-      success/failure, multi-source mixing, registry generation safety, and
+      success/failure, multi-source mixing, slot generation safety, and
       callback error surfacing. *Verify:* full suite on clang debug/release,
       GCC debug, ASan, TSan.
 
@@ -279,6 +310,11 @@ on top of them.
 - [ ] **5.6** Manual real-device smoke test checklist (device selection,
       start/stop, volume, no glitches) run outside CI, since CI has no audio
       hardware. *Verify:* checklist results recorded in the PR.
+- [ ] **5.7** Finish notifications: a small preallocated SPSC event ring
+      carrying `SoundFinished{slot, generation}`, fed where `render()`
+      already detects completions, exposing completion callbacks or an
+      event poll on the control thread. *Verify:* FIFO order across
+      multiple concurrent finishes; stale generations ignored.
 
 ## Verification checklist for every phase
 
