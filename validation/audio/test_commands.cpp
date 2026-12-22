@@ -21,9 +21,8 @@ using pf::audio::SoundId;
 
 namespace {
 
-constexpr std::array<CommandType, 8> all_command_types{
+constexpr std::array<CommandType, 7> all_command_types{
     CommandType::LoadPcm,
-    CommandType::LoadDecoder,
     CommandType::Play,
     CommandType::Stop,
     CommandType::SetGain,
@@ -33,7 +32,6 @@ constexpr std::array<CommandType, 8> all_command_types{
 };
 
 constexpr int pcm_owner = 0;
-constexpr int decoder_owner = 0;
 
 Command
 make_command(std::uint64_t seq) {
@@ -46,9 +44,6 @@ make_command(std::uint64_t seq) {
   case CommandType::LoadPcm:
     command.load_pcm = {.source = static_cast<const void*>(&pcm_owner),
                         .frame_count = seq * 3U};
-    break;
-  case CommandType::LoadDecoder:
-    command.load_decoder = {.source = static_cast<const void*>(&decoder_owner)};
     break;
   case CommandType::Play:
     command.play = {.start_frame = seq};
@@ -77,9 +72,6 @@ check_command_equal(const Command& actual, const Command& expected) {
   case CommandType::LoadPcm:
     CHECK(actual.load_pcm.source == expected.load_pcm.source);
     CHECK(actual.load_pcm.frame_count == expected.load_pcm.frame_count);
-    break;
-  case CommandType::LoadDecoder:
-    CHECK(actual.load_decoder.source == expected.load_decoder.source);
     break;
   case CommandType::Play:
     CHECK(actual.play.start_frame == expected.play.start_frame);

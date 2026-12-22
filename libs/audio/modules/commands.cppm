@@ -25,7 +25,6 @@ struct SoundId {
  */
 enum class CommandType : std::uint8_t {
   LoadPcm,
-  LoadDecoder,
   Play,
   Stop,
   SetGain,
@@ -45,23 +44,13 @@ struct Command {
    *        caller memory
    *
    * @a source points into Engine-owned decoded PCM of @a frame_count
-   * frames. The audio thread learns what to render only through this
-   * payload.
+   * frames; callers decode whole sources with `Decoder::read_pcm_frames`
+   * before loading them. The audio thread learns what to render only
+   * through this payload.
    */
   struct LoadPcm {
     const void* source{nullptr};
     std::uint64_t frame_count{0};
-  };
-
-  /**
-   *@brief Streaming decoder the voice slot should render; ownership
-   *        transfers to Engine
-   *
-   * @a source is a decoder handle; the decoder reports its own length and
-   * format.
-   */
-  struct LoadDecoder {
-    const void* source{nullptr};
   };
 
   /**
@@ -88,7 +77,6 @@ struct Command {
 
   union {
     LoadPcm load_pcm{};
-    LoadDecoder load_decoder;
     Play play;
     SetGain set_gain;
     Seek seek;
@@ -99,7 +87,6 @@ struct Command {
 static_assert(std::is_trivially_copyable_v<SoundId>);
 static_assert(std::is_trivially_copyable_v<Command>);
 static_assert(std::is_trivially_copyable_v<Command::LoadPcm>);
-static_assert(std::is_trivially_copyable_v<Command::LoadDecoder>);
 static_assert(std::is_trivially_copyable_v<Command::Play>);
 static_assert(std::is_trivially_copyable_v<Command::SetGain>);
 static_assert(std::is_trivially_copyable_v<Command::Seek>);
