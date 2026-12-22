@@ -17,6 +17,7 @@ target_cxx_modules_public(PixelForge_audio
   modules/types.cppm
   modules/mix.cppm
   modules/commands.cppm
+  modules/voice.cppm
   modules/context.cppm
   modules/device.cppm
   modules/decoder.cppm

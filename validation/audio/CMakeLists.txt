@@ -68,3 +68,9 @@ add_executable(test_audio_commands
 
 add_audio_unit_test(test_audio_commands)
 
+add_executable(test_audio_voice
+  test_voice.cpp
+)
+
+add_audio_unit_test(test_audio_voice)
+
