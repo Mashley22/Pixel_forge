@@ -64,13 +64,16 @@ PF_TEST_CASE("device starts, fires its callback and stops on the null backend",
 }
 
 PF_TEST_CASE("device exposes its configured rate and channel count", "[audio][device]") {
-  pf::audio::Device device({.sample_rate = 44100,
-                            .channels = 1,
-                            .format = pf::audio::PcmFormat::S16,
+  pf::audio::Device device({.format = {.type = pf::audio::PcmFormat::Type::S16,
+                                       .channels = 1,
+                                       .sample_rate = 44100},
                             .null_backend = true});
 
   CHECK(device.sample_rate() == 44100U);
   CHECK(device.channels() == 1U);
+  CHECK(device.format().type == pf::audio::PcmFormat::Type::S16);
+  CHECK(device.format().channels == 1U);
+  CHECK(device.format().sample_rate == 44100U);
   CHECK(device.native_handle() != nullptr);
   CHECK(static_cast<const pf::audio::Device&>(device).native_handle() != nullptr);
 }

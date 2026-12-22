@@ -7,8 +7,9 @@
 `PixelForge.audio` wraps miniaudio's **low-level** API: `ma_context`,
 `ma_device`, and `ma_decoder`, with `MiniaudioError` translating `ma_result`
 in `libs/audio/modules/types.cppm`. Native miniaudio's `ma_format` and
-`ma_backend` are vendored as `PcmFormat` and `Backend` with `to_native` /
-`from_native` conversions; the device callback and its opaque handle are
+`ma_backend` are vendored as `PcmFormat::Type` and `Backend` with `to_native` /
+`from_native` conversions; `PcmFormat` bundles a `Type` with `channels` and
+`sample_rate`. The device callback and its opaque handle are
 vendored as `DataCallback` and `DeviceHandle`. `ma_result` stays native. The
 audio tests run headlessly.
 
@@ -112,8 +113,8 @@ on top of them.
       `ma_context_init` / `ma_context_uninit`, using `throw_on_failure`.
       Export from `PixelForge.audio:context`. *Verify:* headless init/uninit
       test; native handle accessor.
-- [ ] **1.2** Add `libs/audio/modules/device.cppm`: `DeviceConfig` (format,
-      channels, sample rate, period, user data, callbacks) and RAII `Device`
+- [ ] **1.2** Add `libs/audio/modules/device.cppm`: `DeviceConfig` (`PcmFormat`,
+      period, user data, callbacks) and RAII `Device`
       over `ma_device_init` / `ma_device_start` / `ma_device_stop` /
       `ma_device_uninit`. `Device::dispatch_data_` forwards miniaudio's
       callback to the caller's `DataCallback` with a `DeviceHandle`, frame
@@ -132,11 +133,11 @@ on top of them.
 
 ### Phase 2 — PCM sources (no audio thread involved)
 
-- [ ] **2.1** Add `libs/audio/modules/decoder.cppm`: `DecoderConfig`
-      (requested output format/channels/rate),
-      and RAII `Decoder` over `ma_decoder_init_file` / `ma_decoder_init_memory`
-      / `ma_decoder_read_pcm_frames` / `ma_decoder_seek_to_pcm_frame` /
-      `ma_decoder_uninit`. Expose `length`, `cursor`, `data_format`.
+- [ ] **2.1** Add `libs/audio/modules/decoder.cppm`: RAII `Decoder` over
+      `ma_decoder_init_file` / `ma_decoder_init_memory`,
+      `ma_decoder_read_pcm_frames` / `ma_decoder_seek_to_pcm_frame` /
+      `ma_decoder_uninit`, configured by a requested output `PcmFormat`.
+      Expose `length`, `cursor`, `data_format`.
       Configure decoder output to the device format so miniaudio handles
       per-source conversion. *Verify:* decode the existing WAV fixture to
       interleaved f32, check frame count, cursor movement, seek, and
