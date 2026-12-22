@@ -3,10 +3,12 @@
 #include <cstddef>
 #include <cstdint>
 #include <cstring>
+#include <initializer_list>
 #include <iostream>
 #include <memory>
 #include <string_view>
 #include <thread>
+#include <type_traits>
 #include <vector>
 
 #include <PixelForge/core/macros.hpp>
@@ -20,13 +22,16 @@ import PixelForge.core;
 // Compares miniaudio's byte ring buffer (ma_rb / ma_pcm_rb) with the PF ring
 // queues on equivalent producer -> ring -> consumer transfers:
 //   - scalar: one 4-byte value per round trip (command-sized payload)
-//   - pcm_chunk: one 8192-byte f32 stereo block per round trip (1024 frames)
+//   - pcm_chunk: one 8192-byte f32 stereo block per round trip (1024 frames),
+//     compared against inline-value ring queues and ring queues holding
+//     pointers to fixed 4KiB blocks (non-copyable/non-movable block payloads)
 //   - spsc_threads: contended two-thread SPSC streaming of 4-byte values
 //
 // All workloads copy the payload into the ring and back out so both sides move
-// the same bytes. PF's chunk path returns std::optional<PcmChunk> by value,
-// whereas miniaudio's acquire/commit writes directly through returned pointers
-// (and can avoid the extra copies altogether for in-place PCM generation).
+// the same bytes. PF's inline chunk path returns std::optional<PcmChunk> by
+// value, whereas miniaudio's acquire/commit and PF's block-pointer ring write
+// directly through returned pointers (and can avoid the extra copies
+// altogether for in-place PCM generation).
 
 namespace pf::audio::perf {
 
@@ -41,6 +46,9 @@ constexpr std::size_t thread_item_iterations = 1'000'000;
 constexpr std::size_t scalar_capacity = 1024;
 constexpr std::size_t bytes_per_frame = 8;
 constexpr std::size_t chunk_bytes = 8192;
+constexpr std::size_t block_bytes = 4096;
+static_assert(chunk_bytes % block_bytes == 0);
+constexpr std::size_t blocks_per_chunk = chunk_bytes / block_bytes;
 constexpr std::size_t chunk_capacity = 2;
 constexpr std::size_t spin_before_yield = 64;
 constexpr std::size_t fill_mask = 0xFFU;
@@ -51,6 +59,80 @@ constexpr double bytes_per_mib = 1024.0 * 1024.0;
 
 struct alignas(cache_line_size) PcmChunk {
   std::array<std::byte, chunk_bytes> data{};
+};
+
+// Non-copyable and non-movable so the ring queue can only hand off the 4KiB
+// block by pointer; pop and queue moves never touch the block's bytes.
+struct alignas(cache_line_size) AudioBlock {
+  std::array<std::byte, block_bytes> data{};
+
+  AudioBlock() = default;
+  AudioBlock(const AudioBlock&) = delete;
+  AudioBlock&
+  operator=(const AudioBlock&) = delete;
+  AudioBlock(AudioBlock&&) = delete;
+  AudioBlock&
+  operator=(AudioBlock&&) = delete;
+  ~AudioBlock() = default;
+};
+
+static_assert(sizeof(AudioBlock) == block_bytes);
+static_assert(!std::is_copy_constructible_v<AudioBlock>);
+static_assert(!std::is_move_constructible_v<AudioBlock>);
+
+// Caller-owned pool of fixed 4KiB blocks plus a ring queue of block pointers.
+// The free list hands out block pointers to the producer and takes them back
+// after the consumer has read the block.
+template <class Queue>
+class BlockPointerRing {
+public:
+  using block_type = AudioBlock;
+  using pointer = block_type*;
+  using storage_type = typename Queue::storage_type;
+
+  explicit BlockPointerRing(std::size_t capacity)
+    : m_blocks(std::make_unique<block_type[]>(capacity)),
+      m_ring_slots(std::make_unique<storage_type[]>(capacity)),
+      m_free_slots(std::make_unique<pointer[]>(capacity)),
+      m_queue(std::make_unique<Queue>(ObjectStorage<storage_type>{
+          static_cast<void*>(m_ring_slots.get()), capacity})) {
+    for (std::size_t i = 0; i < capacity; ++i) {
+      m_free_slots[i] = &m_blocks[i];
+    }
+    m_free_count = capacity;
+  }
+
+  [[nodiscard]] pointer
+  acquire_free_block() PF_NOEXCEPT {
+    return m_free_count == 0 ? nullptr : m_free_slots[--m_free_count];
+  }
+
+  [[nodiscard]] bool
+  push_block(pointer block) PF_NOEXCEPT {
+    if (!m_queue->try_push(block)) {
+      release_block(block);
+      return false;
+    }
+    return true;
+  }
+
+  [[nodiscard]] pointer
+  pop_block() PF_NOEXCEPT {
+    const auto out = m_queue->try_pop();
+    return out.has_value() ? *out : nullptr;
+  }
+
+  void
+  release_block(pointer block) PF_NOEXCEPT {
+    m_free_slots[m_free_count++] = block;
+  }
+
+private:
+  std::unique_ptr<block_type[]> m_blocks;
+  std::unique_ptr<storage_type[]> m_ring_slots;
+  std::unique_ptr<pointer[]> m_free_slots;
+  std::unique_ptr<Queue> m_queue;
+  std::size_t m_free_count{0};
 };
 
 // The noinline boundaries keep both the ring storage and the queue object
@@ -66,6 +148,12 @@ template <class Queue>
 PF_NOINLINE_FUNC std::unique_ptr<Queue>
 alloc_queue(ObjectStorage<typename Queue::storage_type> storage) {
   return std::make_unique<Queue>(storage);
+}
+
+template <class Queue>
+PF_NOINLINE_FUNC std::unique_ptr<BlockPointerRing<Queue>>
+alloc_block_ring(std::size_t capacity) {
+  return std::make_unique<BlockPointerRing<Queue>>(capacity);
 }
 
 struct Timed {
@@ -288,6 +376,44 @@ pf_ring_chunk(std::size_t iterations) {
   return sink;
 }
 
+template <class Queue>
+PF_NOINLINE_FUNC std::uint64_t
+pf_block_ring_chunk(std::size_t iterations) {
+  auto ring = alloc_block_ring<Queue>(chunk_capacity * blocks_per_chunk);
+
+  alignas(cache_line_size) PcmChunk src{};
+  alignas(cache_line_size) PcmChunk dst{};
+  std::uint64_t sink = 0;
+  for (std::size_t i = 0; i < iterations; ++i) {
+    const auto fill = static_cast<int>(i & fill_mask);
+    std::memset(src.data.data(), fill, src.data.size());
+
+    for (std::size_t b = 0; b < blocks_per_chunk; ++b) {
+      auto* block = ring->acquire_free_block();
+      if (block == nullptr) {
+        return 0;
+      }
+      std::memcpy(block->data.data(), src.data.data() + b * block_bytes, block_bytes);
+      if (!ring->push_block(block)) {
+        return 0;
+      }
+    }
+
+    for (std::size_t b = 0; b < blocks_per_chunk; ++b) {
+      auto* block = ring->pop_block();
+      if (block == nullptr) {
+        return 0;
+      }
+      std::memcpy(dst.data.data() + b * block_bytes, block->data.data(), block_bytes);
+      ring->release_block(block);
+    }
+
+    sink += chunk_checksum(dst.data);
+  }
+
+  return sink;
+}
+
 PF_NOINLINE_FUNC std::uint64_t
 ma_rb_spsc_threads(std::size_t items) {
   constexpr std::size_t item_size = sizeof(std::uint32_t);
@@ -371,21 +497,32 @@ sum_to(std::uint64_t n) PF_NOEXCEPT {
   return n * (n + 1) / 2;
 }
 
+struct NamedTimed {
+  std::string_view name;
+  Timed timed;
+};
+
 void
 print_comparison(std::string_view label,
                  std::size_t iterations,
                  std::size_t bytes_per_op,
                  const Timed& ring_queue,
                  const Timed& spsc,
-                 const Timed& miniaudio) {
+                 const Timed& miniaudio,
+                 std::initializer_list<NamedTimed> extra = {}) {
   std::cout << "[ring_buffer] " << label << " iterations=" << iterations
             << " bytes_per_op=" << bytes_per_op
             << " ring_queue_ns=" << ring_queue.ns_per_op << " spsc_ns=" << spsc.ns_per_op
             << " ma_rb_ns=" << miniaudio.ns_per_op
             << " spsc_to_ma_rb=" << miniaudio.ns_per_op / spsc.ns_per_op
             << " ring_queue_to_ma_rb=" << miniaudio.ns_per_op / ring_queue.ns_per_op
-            << " sinks=" << ring_queue.sink << '/' << spsc.sink << '/' << miniaudio.sink
-            << '\n';
+            << " sinks=" << ring_queue.sink << '/' << spsc.sink << '/' << miniaudio.sink;
+  for (const auto& [name, timed] : extra) {
+    std::cout << ' ' << name << "_ns=" << timed.ns_per_op << ' ' << name
+              << "_to_ma_rb=" << miniaudio.ns_per_op / timed.ns_per_op << ' ' << name
+              << "_sink=" << timed.sink;
+  }
+  std::cout << '\n';
   if (bytes_per_op != 0) {
     const auto mib_per_s = [bytes_per_op](double ns) {
       return static_cast<double>(bytes_per_op) * nanoseconds_per_second /
@@ -394,7 +531,11 @@ print_comparison(std::string_view label,
     std::cout << "[ring_buffer] " << label
               << "_throughput ring_queue_mib_s=" << mib_per_s(ring_queue.ns_per_op)
               << " spsc_mib_s=" << mib_per_s(spsc.ns_per_op)
-              << " ma_rb_mib_s=" << mib_per_s(miniaudio.ns_per_op) << '\n';
+              << " ma_rb_mib_s=" << mib_per_s(miniaudio.ns_per_op);
+    for (const auto& [name, timed] : extra) {
+      std::cout << ' ' << name << "_mib_s=" << mib_per_s(timed.ns_per_op);
+    }
+    std::cout << '\n';
   }
 }
 
@@ -441,11 +582,29 @@ TEST_CASE("miniaudio ring buffer vs pf ring queues", "[audio][ring_buffer][perf]
   const Timed pf_chunk_spsc = time_loop(
       [](std::size_t n) { return pf_ring_chunk<adapters::SPSCRingQueue<PcmChunk>>(n); },
       chunk_iterations);
+  const Timed pf_block_4k_ring = time_loop(
+      [](std::size_t n) {
+        return pf_block_ring_chunk<adapters::RingQueue<AudioBlock*>>(n);
+      },
+      chunk_iterations);
+  const Timed pf_block_4k_spsc = time_loop(
+      [](std::size_t n) {
+        return pf_block_ring_chunk<adapters::SPSCRingQueue<AudioBlock*>>(n);
+      },
+      chunk_iterations);
   REQUIRE(ma_chunk.sink == expected_chunk);
   REQUIRE(pf_chunk_ring.sink == expected_chunk);
   REQUIRE(pf_chunk_spsc.sink == expected_chunk);
+  REQUIRE(pf_block_4k_ring.sink == expected_chunk);
+  REQUIRE(pf_block_4k_spsc.sink == expected_chunk);
   print_comparison(
-      "pcm_chunk", chunk_iterations, chunk_bytes, pf_chunk_ring, pf_chunk_spsc, ma_chunk);
+      "pcm_chunk",
+      chunk_iterations,
+      chunk_bytes,
+      pf_chunk_ring,
+      pf_chunk_spsc,
+      ma_chunk,
+      {{"block_4k_ring", pf_block_4k_ring}, {"block_4k_spsc", pf_block_4k_spsc}});
 
   const Timed ma_threads = time_loop([](std::size_t n) { return ma_rb_spsc_threads(n); },
                                      thread_item_iterations);
