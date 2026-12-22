@@ -55,6 +55,7 @@ public:
     native_config.dataCallback =
         config.data_callback != nullptr ? &Device::dispatch_data_ : &Device::ignore_data_;
     native_config.pUserData = this;
+    native_config.noClip = true;
 
     if (config.null_backend) {
       const ma_backend backends[] = {ma_backend_null};
