@@ -16,6 +16,7 @@ export module PixelForge.gpu:command;
 import PixelForge.core;
 import :instance;
 import :device;
+import :sync;
 
 export namespace pf::gpu {
 
@@ -408,5 +409,40 @@ private:
 
 //NOLINTNEXTLINE
 using CommandBuffer = CommandBuffers<1>;
+
+template<std::size_t NCmdBuffers, std::size_t NSignals>
+[[nodiscard]] std::array<TimelineSemaphore::ticket_t, NSignals>
+submit(
+    DeviceQueue& queue,
+    CommandBuffers<NCmdBuffers>& cmd_buffers,
+    std::span<TimelineSemaphore, NSignals> signals
+) {
+  PF_REQUIRE(signals.size() > 0);
+
+  std::array<uint64_t, NSignals> signal_values;
+
+  for (std::size_t i = 0; i < NSignals; i++) {
+    signal_values[i] = static_cast<uint64_t>(signals.issue());
+  }
+
+  VkTimelineSemaphoreSubmitInfo timeline_info{};
+  timeline_info.sType = VK_STRUCTURE_TYPE_TIMELINE_SEMAPHORE_SUBMIT_INFO;
+  timeline_info.signalSemaphoreValueCount = NSignals;
+  timeline_info.pSignalSemaphoreValues = signal_values.data();
+
+  VkSubmitInfo submit_info{};
+  submit_info.sType = VK_STRUCTURE_TYPE_SUBMIT_INFO;
+  submit_info.pNext = &timeline_info;
+  submit_info.commandBufferCount = NCmdBuffers;
+  submit_info.pCommandBuffers = &cmd_buffers.native_handle()[0];
+  submit_info.signalSemaphoreCount = NSignals;
+  submit_info.pSignalSemaphores = signals.data();
+
+  throw_on_failure(
+      vkQueueSubmit(queue.native_handle(), 1, &submit_info, VK_NULL_HANDLE));
+
+  return signal_values;
+}
+
 
 } // namespace pf::gpu
