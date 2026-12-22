@@ -1,6 +1,7 @@
 target_link_libraries(PixelForge_audio
   PUBLIC
-    miniaudio 
+    miniaudio
+    PixelForge_containers
   PRIVATE
     PixelForge_core
 )
@@ -15,6 +16,7 @@ endif()
 target_cxx_modules_public(PixelForge_audio
   modules/types.cppm
   modules/mix.cppm
+  modules/commands.cppm
   modules/context.cppm
   modules/device.cppm
   modules/decoder.cppm
