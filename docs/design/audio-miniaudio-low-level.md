@@ -53,21 +53,22 @@ and wiring PF allocators into miniaudio.
    containers is owned by `Engine` / `Sound` (fixed-capacity `std::array` or
    `std::unique_ptr` storage) and sized at construction.
 4. **One canonical mix format.** All voices and buses normalize to F32 at the
-   device's *actual* `sample_rate` and `channels`. Decoders convert on read;
-   short buffers are decoded at load time. `Device::sample_rate()` is the
-   authority for converting wall-clock delays to frame counts.
+   device's *actual* `sample_rate` and `channels`. Sources are decoded to
+   canonical F32 on the control thread before reaching the audio thread.
 5. **Typed frames, manual clipping, user-driven prebaking.** Mixing uses the
    `PixelForge.audio:mix` helpers on `PcmFrame`s; `Device` disables miniaudio's
    clipping (`noClip = true`), so every mix stage clamps explicitly. Callers
    may optionally prebake layered short sounds offline with `mix_into`;
    runtime bus sub-mixing is part of the design but implemented later.
-6. **One unified voice pool, drop when full (observable).** A voice is a
-   single type with two source flavors: a streaming `ma_decoder` (long
-   sounds) or a decoded PCM span in Engine-owned storage (short sounds).
-   All voices live in one fixed-capacity pool owned by `Engine`. When the
-   pool is full the new trigger is dropped (no voice stealing) and a
-   monotonic atomic dropped-trigger counter is incremented so drops are
-   observable from the control thread rather than silent.
+6. **One voice pool of decoded PCM spans, drop when full (observable).**
+   Every voice renders from a decoded PCM span in Engine-owned storage,
+   with a frame cursor, gain, and loop flag. Callers decode whole sources
+   with `Decoder::read_pcm_frames` before loading them; no `ma_decoder`
+   ever crosses to the audio thread. All voices live in one fixed-capacity
+   pool owned by `Engine`. When the pool is full the new trigger is dropped
+   (no voice stealing) and a monotonic atomic dropped-trigger counter is
+   incremented so drops are observable from the control thread rather than
+   silent.
 7. **Slots and generations, no object pointers.** `Engine` owns a
    control-side free-list of `SoundId{slot, generation}` values and the
    audio-thread-owned voice pool; `slot` selects the voice and `generation`
@@ -88,28 +89,20 @@ and wiring PF allocators into miniaudio.
    period of `play()`). Finish notifications are deferred: `render()`
    already detects every completion, so a small audio → control event ring
    can be added later without reshaping anything (Phase 5).
-9. **Engine owns short-sound PCM storage; loading fails loudly.** Short
-   sounds are decoded at load time into fixed-capacity Engine-owned
-   storage sized at construction; a load that exceeds the remaining
-   capacity throws on the control thread through the existing
-   `MiniaudioError` policy instead of being silently dropped. Storage is
-   reclaimed when its voice is released and freed with the pool during
-   teardown. Long voices stream from a `ma_decoder` on the audio thread, so
-   their reads may block briefly on file I/O — an accepted trade-off
-   (miniaudio's own engine layers stream the same way); keep the number of
-   concurrently streaming voices small.
+9. **Engine owns all PCM storage; loading fails loudly.** Sources are
+   decoded at load time into fixed-capacity Engine-owned storage sized at
+   construction; a load that exceeds the remaining capacity throws on the
+   control thread through the existing `MiniaudioError` policy instead of
+   being silently dropped. Storage is reclaimed when its voice is released
+   and freed with the pool during teardown.
 
 ## Non-negotiable invariants
 
 - The data callback runs on miniaudio's audio thread: no exceptions, no
-  logging, and no blocking calls of our own in that path. Failures are
+  allocations, no logging, and no blocking calls in that path. Failures are
   recorded as `ma_result` in atomics and observed from the control thread.
-  Long voices are the one accepted exception: their
-  `ma_decoder_read_pcm_frames` reads perform file I/O and may block briefly
-  (decision 9).
-- `ma_decoder` is only touched by whichever thread owns it; handoff to the
-  audio thread happens before the device starts, or through a preallocated
-  `SPSCRingQueue` of trivially copyable commands.
+- `ma_decoder` lives exclusively on the control thread; the audio thread
+  only ever reads Engine-owned decoded PCM through preallocated spans.
 - Only non-throwing container paths (`try_push` / `try_pop` with a trivial
   command type) are used in the callback; `PF_REQUIRE` checks and storage
   setup happen at construction on the control thread.
@@ -219,27 +212,25 @@ on top of them.
       ring using `pf::adapters::SPSCRingQueue<Command>` with caller-provided
       `ObjectStorage<Command>` owned by `Engine`: power of two capacity,
       storage outliving the queue, `try_push` / `try_pop` only. Commands
-      (LoadPcm / LoadDecoder / Play / Stop / SetGain / Seek / SetLooping /
-      Release) form a tagged union carrying `SoundId`; the load commands
-      transfer the voice source to Engine ownership (a decoder handle or an
-      Engine-owned PCM span) and `Play` reserves a `start_frame` field
-      (`0` = start at callback frame 0). If more than one control thread
+      (LoadPcm / Play / Stop / SetGain / Seek / SetLooping / Release)
+      form a tagged union carrying `SoundId`; `LoadPcm` transfers an
+      Engine-owned decoded PCM span to the voice slot, and `Play` reserves
+      a `start_frame` field (`0` = start at callback frame 0). If more than one control thread
       can enqueue, switch to `pf::adapters::MPSCRingQueue` instead. Add
       `PixelForge_containers` to the `PixelForge_audio` link interface.
       *Verify:* `validation/audio/test_commands.cpp` — single-threaded ring
       ordering and concurrent producer/consumer tests.
-- [ ] **3.2** Add the audio-side fixed-capacity unified voice pool (one
-      voice type: streaming `ma_decoder` or decoded PCM span, frame cursor,
-      gain, loop flag, generation) and `Engine`'s control-side slot
-      free-list. Wire `Device`'s data callback to a pure `render()`
-      function: drain commands at callback start, validate `id.generation`
-      against the slot, drop new triggers when the pool is full
-      (incrementing the dropped-trigger atomic), sum active voices in
+- [ ] **3.2** Add the audio-side fixed-capacity voice pool (decoded PCM
+      span, frame cursor, gain, loop flag, generation) and `Engine`'s
+      control-side slot free-list. Wire `Device`'s data callback to a pure
+      `render()` function: drain commands at callback start, validate
+      `id.generation` against the slot, drop new triggers when the pool is
+      full (incrementing the dropped-trigger atomic), sum active voices in
       canonical F32 with `mix_into` + `clip`, set/clear the slot's
       playing-bitmap bit on start and end-of-source, and record callback
       errors in atomics. Never throw.
-      *Verify:* deterministic `render()` output test (streaming and span
-      voices, clipping, drop-when-full), null-backend callback advances a
+      *Verify:* deterministic `render()` output test (PCM span voices,
+      clipping, drop-when-full), null-backend callback advances a
       frame counter and the bitmap reflects starts/finishes.
 - [ ] **3.3** Add a lifecycle test that repeatedly starts/stops the device
       while the control thread acquires/releases slots and mutates gain and
@@ -248,7 +239,7 @@ on top of them.
       *Verify:* `tsan_validation` and `asan_validation` audio tests pass; no
       data races or leaks.
 - [ ] **3.4** Add `ma_data_converter` (if needed) with preallocated heap to
-      normalize short buffers and long decoders to the canonical F32 device
+      normalize decoded PCM to the canonical F32 device
       format; no PF allocator integration. *Verify:* test a 16-bit/44.1 kHz
       source against an f32/48 kHz device and assert correct output.
 
@@ -268,11 +259,11 @@ on top of them.
       (`PF_LIFETIMEBOUND`) and a `SoundId`: constructor acquires a slot from
       the free-list, destructor releases it and bumps the generation; `play`,
       `stop`, `seek`, `set_looping`, `set_volume`, `is_playing` push commands
-      (or read the bitmap). Construct from a file/memory source (streaming
-      decoder transferred to Engine ownership) or from decoded PCM (copied
-      into Engine-owned storage, throwing when full); non-copyable and
-      non-movable. *Verify:* sound tests with the WAV fixture, including
-      generation invalidation and storage-overflow failure.
+      (or read the bitmap). Construct from a file/memory source (decoded
+      with `Decoder` into Engine-owned PCM, throwing when full);
+      non-copyable and non-movable. *Verify:* sound tests with the WAV
+      fixture, including generation invalidation and storage-overflow
+      failure.
 - [ ] **4.3** Back `Sound::is_playing()` with the per-slot playing bitmap
       (audio-thread-written, control-thread-read); finish notifications are
       deferred to Phase 5. Keep `test_types.cpp` focused on types and
