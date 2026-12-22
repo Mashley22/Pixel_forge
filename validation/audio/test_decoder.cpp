@@ -2,6 +2,7 @@
 #include <cstdint>
 #include <fstream>
 #include <iterator>
+#include <span>
 #include <vector>
 
 #include <catch2/catch_test_macros.hpp>
@@ -11,6 +12,8 @@
 
 import PixelForge.audio;
 
+using Frame = pf::audio::PcmFrame<pf::audio::PcmFormat::Type::F32, 2>;
+
 PF_TEST_CASE("decoder reads and seeks PCM frames", "[audio]") {
   pf::audio::Decoder decoder(
       PF_AUDIO_TEST_SOUND_PATH,
@@ -19,10 +22,8 @@ PF_TEST_CASE("decoder reads and seeks PCM frames", "[audio]") {
   CHECK(decoder.length_in_pcm_frames() > 0U);
   CHECK(decoder.format().type == pf::audio::PcmFormat::Type::F32);
 
-  constexpr std::uint32_t channels = 2;
-  std::array<float, 256> frames{};
-  const auto read = decoder.read_pcm_frames(
-      frames.data(), static_cast<std::uint64_t>(frames.size() / channels));
+  std::array<Frame, 128> frames{};
+  const auto read = decoder.read_pcm_frames(std::span{frames});
   REQUIRE(read.has_value());
   CHECK(*read > 0U);
   CHECK(decoder.cursor_in_pcm_frames() >= *read);
@@ -36,26 +37,65 @@ PF_TEST_CASE("decoder read_pcm_frames reports errors as std::expected", "[audio]
       PF_AUDIO_TEST_SOUND_PATH,
       {.type = pf::audio::PcmFormat::Type::F32, .channels = 2, .sample_rate = 48000});
 
-  constexpr std::uint32_t channels = 2;
-  std::array<float, 256> frames{};
-  constexpr std::uint64_t frame_count = frames.size() / channels;
+  std::array<Frame, 128> frames{};
 
-  const auto invalid = decoder.read_pcm_frames(frames.data(), 0);
+  const auto invalid = decoder.read_pcm_frames(std::span<Frame>{});
   CHECK_FALSE(invalid.has_value());
   CHECK(invalid.error() == MA_INVALID_ARGS);
 
   std::uint64_t total_read = 0;
   const std::uint64_t length = decoder.length_in_pcm_frames();
   while (total_read < length) {
-    const auto read = decoder.read_pcm_frames(frames.data(), frame_count);
+    const auto read = decoder.read_pcm_frames(std::span{frames});
     REQUIRE(read.has_value());
     REQUIRE(*read > 0U);
     total_read += *read;
   }
 
-  const auto at_end = decoder.read_pcm_frames(frames.data(), frame_count);
+  const auto at_end = decoder.read_pcm_frames(std::span{frames});
   CHECK_FALSE(at_end.has_value());
   CHECK(at_end.error() == MA_AT_END);
+}
+
+PF_TEST_CASE("decoder rejects frames with a mismatched format or channel count",
+             "[audio]") {
+  pf::audio::Decoder decoder(
+      PF_AUDIO_TEST_SOUND_PATH,
+      {.type = pf::audio::PcmFormat::Type::F32, .channels = 2, .sample_rate = 48000});
+
+  std::array<Frame, 16> frames{};
+  REQUIRE(decoder.read_pcm_frames(std::span{frames}).has_value());
+  decoder.seek_to_pcm_frame(0);
+
+  std::array<pf::audio::PcmFrame<pf::audio::PcmFormat::Type::S16, 2>, 16> s16_frames{};
+  const auto wrong_format = decoder.read_pcm_frames(std::span{s16_frames});
+  CHECK_FALSE(wrong_format.has_value());
+  CHECK(wrong_format.error() == MA_INVALID_ARGS);
+
+  std::array<pf::audio::PcmFrame<pf::audio::PcmFormat::Type::F32, 1>, 16> mono_frames{};
+  const auto wrong_channels = decoder.read_pcm_frames(std::span{mono_frames});
+  CHECK_FALSE(wrong_channels.has_value());
+  CHECK(wrong_channels.error() == MA_INVALID_ARGS);
+  CHECK(decoder.cursor_in_pcm_frames() == 0U);
+}
+
+PF_TEST_CASE("decoder resolves an unspecified output format for typed reads", "[audio]") {
+  pf::audio::Decoder decoder(
+      PF_AUDIO_TEST_SOUND_PATH,
+      {.type = pf::audio::PcmFormat::Type::Unknown, .channels = 0, .sample_rate = 0});
+
+  CHECK(decoder.format().type == pf::audio::PcmFormat::Type::U8);
+  CHECK(decoder.format().channels == 1U);
+  CHECK(decoder.format().sample_rate == 8000U);
+
+  using NativeFrame = pf::audio::PcmFrame<pf::audio::PcmFormat::Type::U8, 1>;
+  std::array<NativeFrame, 8> frames{};
+  const auto read = decoder.read_pcm_frames(std::span<NativeFrame>(frames.data(), 8));
+  REQUIRE(read.has_value());
+  CHECK(*read == 8U);
+  CHECK(frames[0][0] == 128U);
+  CHECK(frames[1][0] == 161U);
+  CHECK(frames[7][0] == 194U);
 }
 
 PF_TEST_CASE("decoder stores its configured format read-only", "[audio]") {

@@ -3,6 +3,7 @@ module;
 #include <cstddef>
 #include <cstdint>
 #include <expected>
+#include <span>
 
 #include <miniaudio.h>
 
@@ -22,16 +23,17 @@ export namespace pf::audio {
  */
 class Decoder {
 public:
-  explicit Decoder(const char* path, const PcmFormat& format = {})
-    : m_format(format) {
+  explicit Decoder(const char* path, const PcmFormat& format = {}) : m_format(format) {
     const ma_decoder_config native_config = native_(format);
     throw_on_failure(ma_decoder_init_file(path, &native_config, &m_decoder));
+    resolve_format_();
   }
 
   Decoder(const void* data, std::size_t size, const PcmFormat& format = {})
     : m_format(format) {
     const ma_decoder_config native_config = native_(format);
     throw_on_failure(ma_decoder_init_memory(data, size, &native_config, &m_decoder));
+    resolve_format_();
   }
 
   ~Decoder() PF_NOEXCEPT { ma_decoder_uninit(&m_decoder); }
@@ -43,11 +45,25 @@ public:
   Decoder&
   operator=(Decoder&&) = delete;
 
+  /**
+   *@brief Decode into interleaved @p frames_out; returns frames read or ma_result
+   *
+   * The frame format and channel count must match the decoder's configured
+   * PcmFormat, otherwise MA_INVALID_ARGS is returned.
+   */
+  template <PcmFormat::Type TFormat, std::uint32_t TChannels, std::size_t TExtent>
   [[nodiscard]] std::expected<std::uint64_t, ma_result>
-  read_pcm_frames(void* frames_out, std::uint64_t frame_count) PF_NOEXCEPT {
+  read_pcm_frames(std::span<PcmFrame<TFormat, TChannels>, TExtent> frames_out)
+      PF_NOEXCEPT {
+    if (TFormat != m_format.type || TChannels != m_format.channels) {
+      return std::unexpected(MA_INVALID_ARGS);
+    }
     ma_uint64 native_frames_read = 0;
-    const ma_result result = ma_decoder_read_pcm_frames(
-        &m_decoder, frames_out, static_cast<ma_uint64>(frame_count), &native_frames_read);
+    const ma_result result =
+        ma_decoder_read_pcm_frames(&m_decoder,
+                                   frames_out.data(),
+                                   static_cast<ma_uint64>(frames_out.size()),
+                                   &native_frames_read);
     if (!succeeded(result)) {
       return std::unexpected(result);
     }
@@ -90,12 +106,25 @@ public:
   }
 
 private:
+  void
+  resolve_format_() {
+    if (m_format.type != PcmFormat::Type::Unknown && m_format.channels != 0) {
+      return;
+    }
+    ma_format native_format = ma_format_unknown;
+    ma_uint32 channels = 0;
+    ma_uint32 sample_rate = 0;
+    throw_on_failure(ma_decoder_get_data_format(
+        &m_decoder, &native_format, &channels, &sample_rate, nullptr, 0));
+    m_format = {from_native(native_format), channels, sample_rate};
+  }
+
   [[nodiscard]] static ma_decoder_config
   native_(const PcmFormat& format) PF_NOEXCEPT {
     return ma_decoder_config_init(to_native(format), format.channels, format.sample_rate);
   }
 
-  const PcmFormat m_format;
+  PcmFormat m_format;
 
   // Zeroed storage is filled by ma_decoder_init*.
   // NOLINTNEXTLINE(bugprone-invalid-enum-default-initialization)
