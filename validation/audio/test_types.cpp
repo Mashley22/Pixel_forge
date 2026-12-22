@@ -1,6 +1,8 @@
+#include <algorithm>
 #include <array>
 #include <cstddef>
 #include <cstdint>
+#include <span>
 #include <string_view>
 #include <type_traits>
 
@@ -123,6 +125,70 @@ PF_TEST_CASE("PcmFrame supports every sample format", "[audio]") {
   s32[0] = -100000;
   CHECK(s32[0] == -100000);
   SUCCEED();
+}
+
+template <typename TSample>
+constexpr TSample
+make_sample(std::size_t index) {
+  if constexpr (std::is_same_v<TSample, std::array<std::uint8_t, 3>>) {
+    return {static_cast<std::uint8_t>(index),
+            static_cast<std::uint8_t>(index + 1U),
+            static_cast<std::uint8_t>(index + 2U)};
+  } else if constexpr (std::is_same_v<TSample, float>) {
+    return static_cast<float>(index) * 0.25F;
+  } else {
+    return static_cast<TSample>(index + 1U);
+  }
+}
+
+template <pf::audio::PcmFormat::Type TFormat,
+          std::uint32_t TChannels,
+          std::size_t TFrameCount>
+void
+check_frame_array_layout() {
+  using pf::audio::frame_size_in_bytes;
+  using pf::audio::PcmFrame;
+  using pf::audio::sample_size_in_bytes;
+
+  using Frame = PcmFrame<TFormat, TChannels>;
+  using Sample = typename Frame::sample_type;
+  constexpr std::size_t sample_count = TFrameCount * TChannels;
+
+  STATIC_REQUIRE(sizeof(Frame) == Frame::size_in_bytes);
+  STATIC_REQUIRE(Frame::size_in_bytes == frame_size_in_bytes(TFormat, TChannels));
+  STATIC_REQUIRE(sizeof(std::array<Frame, TFrameCount>) ==
+                 sample_count * sample_size_in_bytes(TFormat));
+  STATIC_REQUIRE(alignof(Frame) == alignof(Sample));
+  STATIC_REQUIRE(alignof(std::array<Frame, TFrameCount>) == alignof(Sample));
+
+  std::array<Frame, TFrameCount> frames{};
+  std::array<Sample, sample_count> flat{};
+  for (std::size_t i = 0; i < sample_count; ++i) {
+    const Sample value = make_sample<Sample>(i);
+    flat[i] = value;
+    frames[i / TChannels][static_cast<std::uint32_t>(i % TChannels)] = value;
+  }
+
+  const auto frame_bytes = std::as_bytes(std::span{frames});
+  const auto flat_bytes = std::as_bytes(std::span{flat});
+  REQUIRE(frame_bytes.size() == flat_bytes.size());
+  CHECK(std::equal(frame_bytes.begin(), frame_bytes.end(), flat_bytes.begin()));
+  for (std::size_t i = 1; i < TFrameCount; ++i) {
+    const auto delta = reinterpret_cast<const std::byte*>(&frames[i]) -
+                       reinterpret_cast<const std::byte*>(&frames[0]);
+    CHECK(delta == static_cast<std::ptrdiff_t>(i * Frame::size_in_bytes));
+  }
+}
+
+PF_TEST_CASE("arrays of PcmFrame match flat arrays of the underlying sample type",
+             "[audio]") {
+  using pf::audio::PcmFormat;
+
+  check_frame_array_layout<PcmFormat::Type::U8, 1, 5>();
+  check_frame_array_layout<PcmFormat::Type::S16, 2, 4>();
+  check_frame_array_layout<PcmFormat::Type::S24, 2, 3>();
+  check_frame_array_layout<PcmFormat::Type::S32, 3, 4>();
+  check_frame_array_layout<PcmFormat::Type::F32, 2, 8>();
 }
 
 PF_TEST_CASE("throw_on_failure accepts success", "[audio]") {
