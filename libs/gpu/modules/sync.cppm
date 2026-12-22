@@ -28,7 +28,7 @@ export namespace pf::gpu {
  * semaphore and must not overlap device execution that still signals or
  * waits on it. The semaphore must not outlive the logical device it was
  * created on, and requires that device to have been created with timeline
- * semaphores enabled (LogicalDevice enables the feature when supported).
+ * semaphores enabled (LogicalDevice requires and enables the feature).
  */
 class TimelineSemaphore {
 public:
