@@ -1,4 +1,5 @@
 #include <algorithm>
+#include <array>
 #include <cstddef>
 #include <span>
 #include <string>
@@ -14,7 +15,7 @@ namespace pf {
 namespace {
 
 // ============================================================================
-// strcpy Tests (string_view overload)
+// c_str: strcpy Tests (string_view overload)
 // ============================================================================
 
 // strcpy(span dest, string_view src, maxNullTerminators) returns the number of
@@ -49,7 +50,7 @@ strcpyEmbeddedNullConstexpr() {
 }
 static_assert(strcpyEmbeddedNullConstexpr());
 
-PF_TEST_CASE("Basic functionality", "[core][utils][strcpy]") {
+PF_TEST_CASE("Basic functionality", "[core][utils][c_str]") {
   SECTION("Copy simple string") {
     std::string_view src = "hello";
     char dest[10] = {};
@@ -85,7 +86,7 @@ PF_TEST_CASE("Basic functionality", "[core][utils][strcpy]") {
   }
 }
 
-PF_TEST_CASE("Buffer overflow protection", "[core][utils][strcpy]") {
+PF_TEST_CASE("Buffer overflow protection", "[core][utils][c_str]") {
   SECTION("Truncate when source exceeds destination") {
     std::string_view src = "hello world this is long";
     char dest[6] = {'X', 'X', 'X', 'X', 'X', 'X'};
@@ -119,7 +120,7 @@ PF_TEST_CASE("Buffer overflow protection", "[core][utils][strcpy]") {
   }
 }
 
-PF_TEST_CASE("Empty source", "[core][utils][strcpy]") {
+PF_TEST_CASE("Empty source", "[core][utils][c_str]") {
   SECTION("Empty string_view") {
     char dest[10] = {'X', 'X', 'X', 'X', 'X', 'X', 'X', 'X', 'X', 'X'};
     std::string_view empty_view;
@@ -146,7 +147,7 @@ PF_TEST_CASE("Empty source", "[core][utils][strcpy]") {
   }
 }
 
-PF_TEST_CASE("Empty destination", "[core][utils][strcpy]") {
+PF_TEST_CASE("Empty destination", "[core][utils][c_str]") {
   SECTION("Non-empty source into empty buffer fails the requirement") {
     char storage[1] = {'X'};
 
@@ -160,7 +161,7 @@ PF_TEST_CASE("Empty destination", "[core][utils][strcpy]") {
   }
 }
 
-PF_TEST_CASE("maxNullTerminators parameter", "[core][utils][strcpy]") {
+PF_TEST_CASE("maxNullTerminators parameter", "[core][utils][c_str]") {
   SECTION("Default (0) with no embedded nulls behaves like standard copy") {
     std::string_view src = "hello";
     char dest[20] = {};
@@ -230,7 +231,7 @@ PF_TEST_CASE("maxNullTerminators parameter", "[core][utils][strcpy]") {
   }
 }
 
-PF_TEST_CASE("Content preservation", "[core][utils][strcpy]") {
+PF_TEST_CASE("Content preservation", "[core][utils][c_str]") {
   SECTION("Special characters") {
     std::string_view src = "!@#$%^&*()";
     char dest[15] = {};
@@ -272,7 +273,7 @@ PF_TEST_CASE("Content preservation", "[core][utils][strcpy]") {
   }
 }
 
-PF_TEST_CASE("Return value correctness", "[core][utils][strcpy]") {
+PF_TEST_CASE("Return value correctness", "[core][utils][c_str]") {
   SECTION("Return value includes null terminator in count") {
     std::string_view src = "hi";
     char dest[10] = {};
@@ -303,7 +304,7 @@ PF_TEST_CASE("Return value correctness", "[core][utils][strcpy]") {
   }
 }
 
-PF_TEST_CASE("Large buffers", "[core][utils][strcpy]") {
+PF_TEST_CASE("Large buffers", "[core][utils][c_str]") {
   SECTION("Copy into large buffer") {
     std::string_view src = "test";
     std::vector<char> dest(1000, 'X');
@@ -340,7 +341,7 @@ PF_TEST_CASE("Large buffers", "[core][utils][strcpy]") {
   }
 }
 
-PF_TEST_CASE("Boundary conditions", "[core][utils][strcpy]") {
+PF_TEST_CASE("Boundary conditions", "[core][utils][c_str]") {
   SECTION("Exact fit (buffer_size = string length + 1)") {
     std::string_view src = "fit";
     char dest[4] = {'X', 'X', 'X', 'X'};
@@ -389,7 +390,7 @@ PF_TEST_CASE("Boundary conditions", "[core][utils][strcpy]") {
   }
 }
 
-PF_TEST_CASE("Multiple consecutive calls", "[core][utils][strcpy]") {
+PF_TEST_CASE("Multiple consecutive calls", "[core][utils][c_str]") {
   SECTION("Overwrite previous content") {
     char dest[10] = {};
 
@@ -416,7 +417,7 @@ PF_TEST_CASE("Multiple consecutive calls", "[core][utils][strcpy]") {
   }
 }
 
-PF_TEST_CASE("Various string content", "[core][utils][strcpy]") {
+PF_TEST_CASE("Various string content", "[core][utils][c_str]") {
   SECTION("Single character") {
     std::string_view src = "a";
     char dest[5] = {};
@@ -459,7 +460,7 @@ PF_TEST_CASE("Various string content", "[core][utils][strcpy]") {
   }
 }
 
-PF_TEST_CASE("Dest buffer exactly filled", "[core][utils][strcpy]") {
+PF_TEST_CASE("Dest buffer exactly filled", "[core][utils][c_str]") {
   SECTION("Fill entire buffer except last byte") {
     std::string_view src = "abcd";
     char dest[5] = {'X', 'X', 'X', 'X', 'X'};
@@ -472,7 +473,7 @@ PF_TEST_CASE("Dest buffer exactly filled", "[core][utils][strcpy]") {
   }
 }
 
-PF_TEST_CASE("Sweep over buffer sizes", "[core][utils][strcpy]") {
+PF_TEST_CASE("Sweep over buffer sizes", "[core][utils][c_str]") {
   const std::string src_str = "abcdefgh";
   const std::string_view src = src_str;
 
@@ -497,7 +498,7 @@ PF_TEST_CASE("Sweep over buffer sizes", "[core][utils][strcpy]") {
 // copy_until Tests (building block used by strcpy)
 // ============================================================================
 
-PF_TEST_CASE("copy_until Basic functionality", "[core][utils][strcpy]") {
+PF_TEST_CASE("copy_until Basic functionality", "[core][utils][c_str]") {
   SECTION("Copies all elements when nothing is a terminator") {
     const std::string_view src = "hello";
     char dest[10] = {};
@@ -571,6 +572,45 @@ PF_TEST_CASE("copy_until Basic functionality", "[core][utils][strcpy]") {
 
     REQUIRE(result == 0);
     REQUIRE(dest[0] == 'X');
+  }
+}
+
+// ============================================================================
+// c_str_length / c_str_view Tests
+// ============================================================================
+
+constexpr bool
+c_str_length_constexpr() {
+  return c_str_length("hello", 16) == 5 && c_str_length("hello", 3) == 3 &&
+         c_str_length("hello", 0) == 0 && c_str_length("", 16) == 0 &&
+         c_str_length("ab\0cd", 5) == 2;
+}
+static_assert(c_str_length_constexpr());
+
+constexpr bool
+c_str_view_constexpr() {
+  const auto view = c_str_view("hello", 16);
+  return view == "hello" && c_str_view("hello", 3) == "hel" &&
+         c_str_view(nullptr, 0).empty();
+}
+static_assert(c_str_view_constexpr());
+
+PF_TEST_CASE("c_str_length and c_str_view", "[core][utils][c_str]") {
+  SECTION("Bounded scan of unterminated storage") {
+    const std::array<char, 4> unterminated{'a', 'b', 'c', 'd'};
+    REQUIRE(c_str_length(unterminated.data(), unterminated.size()) == 4);
+    REQUIRE(c_str_view(unterminated.data(), unterminated.size()) == "abcd");
+  }
+
+  SECTION("Stops at embedded null") {
+    const std::array<char, 6> data{'h', 'i', '\0', 'b', 'y', 'e'};
+    REQUIRE(c_str_length(data.data(), data.size()) == 2);
+    REQUIRE(c_str_view(data.data(), data.size()) == "hi");
+  }
+
+  SECTION("Zero maximum length does not dereference the pointer") {
+    REQUIRE(c_str_length(nullptr, 0) == 0);
+    REQUIRE(c_str_view(nullptr, 0).empty());
   }
 }
 

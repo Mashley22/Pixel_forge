@@ -311,19 +311,6 @@ device_extensions(PhysicalDevice physical, std::span<DeviceExtension> out);
 
 namespace pf::gpu {
 
-namespace {
-
-[[nodiscard]] constexpr std::size_t
-c_string_length(const char* data, std::size_t max_length) PF_NOEXCEPT {
-  std::size_t length = 0;
-  while (length < max_length && data[length] != '\0') {
-    ++length;
-  }
-  return length;
-}
-
-} // namespace
-
 [[nodiscard]] DeviceLimits
 from_native(const VkPhysicalDeviceLimits& limits) PF_NOEXCEPT {
   return DeviceLimits{limits.maxStorageBufferRange,
@@ -374,9 +361,7 @@ from_native(const VkPhysicalDeviceProperties& properties) PF_NOEXCEPT {
       properties.vendorID,
       properties.deviceID,
       from_native(properties.deviceType),
-      std::string_view{
-          properties.deviceName,
-          c_string_length(properties.deviceName, VK_MAX_PHYSICAL_DEVICE_NAME_SIZE)},
+      c_str_view(properties.deviceName, VK_MAX_PHYSICAL_DEVICE_NAME_SIZE),
       from_native(properties.limits)};
 }
 
@@ -409,9 +394,7 @@ constexpr DeviceExtension::DeviceExtension(std::string_view name,
 
 [[nodiscard]] DeviceExtension
 from_native(const VkExtensionProperties& properties) PF_NOEXCEPT {
-  return DeviceExtension{std::string_view{properties.extensionName,
-                                          c_string_length(properties.extensionName,
-                                                          VK_MAX_EXTENSION_NAME_SIZE)},
+  return DeviceExtension{c_str_view(properties.extensionName, VK_MAX_EXTENSION_NAME_SIZE),
                          properties.specVersion};
 }
 
