@@ -18,4 +18,5 @@ function(add_perf_val VAL_NAME)
 endfunction()
 
 add_subdirectory(containers)
+add_subdirectory(audio)
 add_subdirectory(log)
