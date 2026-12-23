@@ -1218,16 +1218,15 @@ copy_buffer(CommandDispatcher<1>& dispatcher,
             const Buffer& source,
             const Buffer& destination,
             std::uint64_t size_bytes) {
-  PF_REQUIRE(
-      (destination.usage() & BufferUsageFlagBits::TransferDst).val() != 0);
+  PF_REQUIRE((destination.usage() & BufferUsageFlagBits::TransferDst).val() != 0);
 
-  PF_REQUIRE(
-      (source.usage() & BufferUsageFlagBits::TransferSrc).val() != 0);
+  PF_REQUIRE((source.usage() & BufferUsageFlagBits::TransferSrc).val() != 0);
 
   dispatcher.reset();
   dispatcher.record([&](VkCommandBuffer command) {
     const VkBufferCopy region{0, 0, size_bytes};
-    vkCmdCopyBuffer(command, source.native_buffer(), destination.native_buffer(), 1, &region);
+    vkCmdCopyBuffer(
+        command, source.native_buffer(), destination.native_buffer(), 1, &region);
   });
 
   const auto tickets =
@@ -1249,26 +1248,20 @@ upload(CommandDispatcher<1>& dispatcher,
   PF_REQUIRE(bytes.size != 0, "upload payload is empty");
   PF_REQUIRE(static_cast<std::uint64_t>(bytes.size) <= destination.size_bytes(),
              "upload payload is larger than the destination buffer");
-  PF_REQUIRE(
-      (destination.usage() & BufferUsageFlagBits::TransferDst).val() != 0,
-      "destination buffer is not created with transfer destination usage");
+  PF_REQUIRE((destination.usage() & BufferUsageFlagBits::TransferDst).val() != 0,
+             "destination buffer is not created with transfer destination usage");
   PF_REQUIRE(!staging.is_null(), "staging buffer handle is null");
   PF_REQUIRE(staging.is_host_mapped(), "staging buffer is not host mapped");
-  PF_REQUIRE(
-      (staging.usage() & BufferUsageFlagBits::TransferSrc).val() != 0,
-      "staging buffer is not created with transfer source usage");
+  PF_REQUIRE((staging.usage() & BufferUsageFlagBits::TransferSrc).val() != 0,
+             "staging buffer is not created with transfer source usage");
   PF_REQUIRE(static_cast<std::uint64_t>(bytes.size) <= staging.size_bytes(),
              "upload payload is larger than the staging buffer");
 
   std::memcpy(staging.host_mapping().data, bytes.data, bytes.size);
   staging.flush();
 
-  TimelineSemaphore::ticket_t signal_value = copy_buffer(
-      dispatcher,
-      signal,
-      staging,
-      destination,
-      bytes.size);
+  const TimelineSemaphore::ticket_t signal_value =
+      copy_buffer(dispatcher, signal, staging, destination, bytes.size);
 
   signal.wait(signal_value);
 
@@ -1299,8 +1292,8 @@ download(CommandDispatcher<1>& dispatcher,
   PF_REQUIRE(static_cast<std::uint64_t>(out.size) <= staging.size_bytes(),
              "download storage is larger than the staging buffer");
 
-  const TimelineSemaphore::ticket_t signal_value = copy_buffer(
-      dispatcher, signal, source, staging, out.size);
+  const TimelineSemaphore::ticket_t signal_value =
+      copy_buffer(dispatcher, signal, source, staging, out.size);
 
   signal.wait(signal_value);
 
