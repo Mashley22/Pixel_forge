@@ -5,6 +5,7 @@ target_link_libraries(PixelForge_audio_lib
     PixelForge_audio
     PixelForge_core
     PixelForge_containers
+    PixelForge_mem
 )
 
 function(add_audio_unit_test TEST_NAME)
@@ -61,6 +62,12 @@ add_executable(test_audio_mix
 )
 
 add_audio_unit_test(test_audio_mix)
+
+add_executable(test_audio_frame_pool
+  test_frame_pool.cpp
+)
+
+add_audio_unit_test(test_audio_frame_pool)
 
 add_executable(test_audio_commands
   test_commands.cpp

@@ -8,7 +8,7 @@ The library is organized into layers, each depending only on the layers below:
 Core (including logging) → Containers/Mem Lower → Job system → Mem Upper
 ```
 
-Audio is an independent optional layer above Core, wrapping miniaudio behind named modules.
+Audio is an independent optional layer above Core and Mem Lower, wrapping miniaudio behind named modules.
 
 ### Core
 Foundational data structures and algorithms, plus the `pf::log` logging primitives (records, logger refs, backends, and jobs).
@@ -26,7 +26,7 @@ Job execution above Containers. Depends on Core (jobs, logging) and Containers (
 Observability facilities in Core. Traces operations and records metrics using only Core utilities.
 
 ### Audio
-Optional layer exposing low-level miniaudio wrappers (`Context`, `Device`, `Decoder`). Depends on Core only.
+Optional layer exposing low-level miniaudio wrappers (`Context`, `Device`, `Decoder`) and PCM frame storage (`PcmFramePool`). Depends on Core, Containers, and Mem Lower (caller-provided pool arenas).
 
 ### Alloc
 Orchestration layer. Handles `commit`/`reserve`/flag management and **makes the actual syscalls** (e.g., `mmap`, `VirtualAlloc`). Depends on Core (including logging) and Mem Lower.
