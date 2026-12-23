@@ -16,17 +16,13 @@
 import PixelForge.audio;
 import PixelForge.core;
 
-using pf::Exception;
 using pf::RequireFail;
 
-using pf::audio::InvalidSoundIdError;
 using pf::audio::SoundId;
 using pf::audio::Ticket;
 using pf::audio::Voice;
 using pf::audio::VoicePool;
 using pf::audio::VoiceSlot;
-
-static_assert(std::is_base_of_v<Exception, InvalidSoundIdError>);
 
 namespace {
 
@@ -251,16 +247,16 @@ PF_TEST_CASE("VoicePool voice writes are visible through voice_view",
   CHECK(view->looping);
 }
 
-PF_TEST_CASE("VoicePool voice_view returns nullopt and voice throws on stale generations",
-             "[audio][VoicePool]") {
+PF_TEST_CASE(
+    "VoicePool voice_view returns nullopt and voice asserts on stale generations",
+    "[audio][VoicePool]") {
   PoolStorage storage;
   VoicePool pool(storage.objects());
   const auto id = pool.acquire();
   REQUIRE(id.has_value());
 
   CHECK_FALSE(pool.voice_view(SoundId{.slot = id->slot, .generation = 0U}).has_value());
-  REQUIRE_THROWS_AS(pool.voice(SoundId{.slot = id->slot, .generation = 0U}),
-                    InvalidSoundIdError);
+  REQUIRE_PF_REQUIRE_FAIL(pool.voice(SoundId{.slot = id->slot, .generation = 0U}));
 
   REQUIRE(pool.release(*id));
   const auto reused = pool.acquire();
@@ -268,27 +264,26 @@ PF_TEST_CASE("VoicePool voice_view returns nullopt and voice throws on stale gen
   CHECK(reused->generation != id->generation);
 
   CHECK_FALSE(pool.voice_view(*id).has_value());
-  REQUIRE_THROWS_AS(pool.voice(*id), Exception);
-  REQUIRE_THROWS_AS(pool.voice(*id), InvalidSoundIdError);
+  REQUIRE_PF_REQUIRE_FAIL(pool.voice(*id));
 
   REQUIRE(pool.voice(*reused) != nullptr);
   CHECK(pool.voice(*reused)->gain == 1.0F);
 }
 
 PF_TEST_CASE(
-    "VoicePool voice_view returns nullopt and voice throws on out-of-range slots",
+    "VoicePool voice_view returns nullopt and voice asserts on out-of-range slots",
     "[audio][VoicePool]") {
   PoolStorage storage;
   VoicePool pool(storage.objects());
 
   const SoundId out_of_range{.slot = pool_capacity, .generation = 1U};
   CHECK_FALSE(pool.voice_view(out_of_range).has_value());
-  REQUIRE_THROWS_AS(pool.voice(out_of_range), InvalidSoundIdError);
+  REQUIRE_PF_REQUIRE_FAIL(pool.voice(out_of_range));
 
   const SoundId max_slot{.slot = std::numeric_limits<std::uint32_t>::max(),
                          .generation = 1U};
   CHECK_FALSE(pool.voice_view(max_slot).has_value());
-  REQUIRE_THROWS_AS(pool.voice(max_slot), InvalidSoundIdError);
+  REQUIRE_PF_REQUIRE_FAIL(pool.voice(max_slot));
 }
 
 // The playing bit has no public setter, so the !is_playing() requirement in

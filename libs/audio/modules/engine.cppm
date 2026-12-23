@@ -117,16 +117,6 @@ is_last(const VoiceSlot& voice) {
   return voice.next == std::numeric_limits<decltype(voice.next)>::max();
 }
 
-/**
- *@brief SoundId is out of bounds or its generation no longer matches the slot
- */
-PF_TEST_EXPORT
-class InvalidSoundIdError : public pf::Exception {
-public:
-  InvalidSoundIdError() PF_NOEXCEPT
-    : pf::Exception("SoundId does not match a live voice slot") {}
-};
-
 PF_TEST_EXPORT
 class VoicePool {
 public:
@@ -207,15 +197,14 @@ public:
   /**
    *@brief Mutable voice properties for the control thread while !ticket.is_playing()
    *
-   * Throws InvalidSoundIdError if @p id is out of range or stale. The pointer
-   * must not be retained once playback starts or the slot is released.
+   * The pointer must not be retained once playback starts or the slot is released.
    */
   [[nodiscard]] Voice*
-  voice(const SoundId& id) {
-    if (id.slot >= m_size || m_pool[id.slot].ticket.generation() != id.generation) {
-      throw InvalidSoundIdError();
-    }
-    PF_REQUIRE(!m_pool[id.slot].ticket.is_playing());
+  voice(const SoundId& id) PF_NOEXCEPT {
+    PF_REQUIRE(id.slot < m_size);
+    const Ticket& ticket = m_pool[id.slot].ticket;
+    PF_REQUIRE(!ticket.is_playing());
+    PF_REQUIRE(ticket.generation() == id.generation);
     return &m_pool[id.slot].voice;
   }
 
