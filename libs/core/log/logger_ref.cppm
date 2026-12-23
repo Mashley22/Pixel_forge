@@ -20,6 +20,8 @@ import :utils;
 
 export namespace pf::log {
 
+struct DiscardLogger {};
+
 /**
  * @brief Non-owning type-erased reference to any @ref Backend_c
  *
@@ -54,6 +56,15 @@ public:
         static_cast<Backend*>(object)->log(record);
       }),
       m_min_level(detail::min_level_of(backend)) {}
+
+  LoggerRef([[maybe_unused]] const DiscardLogger& discard) PF_NOEXCEPT
+    : m_object(nullptr),
+      m_log([](
+        [[maybe_unused]] void* object,
+        [[maybe_unused]] const Record& record,
+        [[maybe_unused]] Level min_level) {
+      }),
+      m_min_level(Level::Error) {}
 
   [[nodiscard]] Level
   min_level() const PF_NOEXCEPT {
