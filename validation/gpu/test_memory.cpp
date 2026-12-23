@@ -720,6 +720,71 @@ PF_TEST_CASE("reservation commits a bound buffer", "[gpu]") {
   CHECK(at_zero.size_bytes() == 2 * atom);
 }
 
+PF_TEST_CASE("sibling buffers map one host-visible reservation", "[gpu]") {
+  if (!loader_available()) {
+    SKIP("no vulkan loader present");
+  }
+  pf::gpu::LoaderGuard guard;
+
+  auto instance = make_instance();
+  REQUIRE(instance.has_value());
+
+  const auto result = make_logical_device(*instance);
+  if (!result.has_value()) {
+    SKIP("no compute-capable vulkan device present");
+  }
+
+  const auto atom = result->physical.properties().limits().non_coherent_atom_size();
+  const Buffer::Desc desc{.size_bytes = 2 * atom,
+                          .use = BufferUsageFlags(BufferUsageFlagBits::TransferSrc) |
+                                 BufferUsageFlags(BufferUsageFlagBits::TransferDst)};
+  Buffer probe{result->device, desc};
+  const auto requirements = probe.memory_requirements();
+  const std::uint64_t offset = std::max(requirements.alignment_bytes, atom);
+  const std::uint64_t stride = atom_align_up(requirements.size_bytes, offset);
+  const Reservation::Desc memory_desc{
+      .size_bytes = offset + 2 * stride,
+      .memory = MemoryPropertyFlags(MemoryPropertyFlagBits::HostVisible) |
+                MemoryPropertyFlags(MemoryPropertyFlagBits::HostCoherent),
+      .class_index_bits = requirements.class_index_bits};
+  Reservation memory{result->device, memory_desc};
+
+  Buffer first = memory.commit(result->device, desc, offset);
+  Buffer second = memory.commit(result->device, desc, offset + stride);
+  REQUIRE(first.is_bound());
+  REQUIRE(second.is_bound());
+
+  const pf::Buffer first_view = first.map();
+  const pf::Buffer second_view = second.map();
+  REQUIRE(first_view.data != nullptr);
+  REQUIRE(second_view.data != nullptr);
+  REQUIRE(first_view.size == desc.size_bytes);
+  REQUIRE(second_view.size == desc.size_bytes);
+  CHECK(first_view.data != second_view.data);
+  CHECK(second_view.data - first_view.data == static_cast<std::ptrdiff_t>(stride));
+  CHECK(first.is_host_mapped());
+  CHECK(second.is_host_mapped());
+  CHECK(first.host_mapping().data == first_view.data);
+  CHECK(second.host_mapping().data == second_view.data);
+
+  for (std::size_t i = 0; i < first_view.size; ++i) {
+    first_view.data[i] = static_cast<std::byte>(i);
+    second_view.data[i] = static_cast<std::byte>(255u - i);
+  }
+  first.flush();
+  second.flush();
+  first.invalidate();
+  second.invalidate();
+  for (std::size_t i = 0; i < first_view.size; ++i) {
+    CHECK(first_view.data[i] == static_cast<std::byte>(i));
+    CHECK(second_view.data[i] == static_cast<std::byte>(255u - i));
+  }
+  first.unmap();
+  second.unmap();
+  CHECK_FALSE(first.is_host_mapped());
+  CHECK_FALSE(second.is_host_mapped());
+}
+
 PF_TEST_CASE("host-visible buffer binding and mapping round trip", "[gpu]") {
   if (!loader_available()) {
     SKIP("no vulkan loader present");
@@ -1180,7 +1245,7 @@ PF_TEST_CASE("buffer move carries a live mapping", "[gpu]") {
   for (std::size_t i = 0; i < reread.size; ++i) {
     CHECK(reread.data[i] == static_cast<std::byte>(255 - i));
   }
-  // Leaves the mapping live: the Reservation frees the memory on destruction.
+  // Leaves the view live: the Reservation unmaps and frees the memory on destruction.
 }
 
 PF_TEST_CASE("buffer flush on non-coherent memory", "[gpu]") {

@@ -407,8 +407,12 @@ class Buffer;
  * properties and class mask, or through a class selected by the caller. The
  * owner is singular and the handle may be moved; destruction frees the memory
  * and must not overlap device execution that still uses it. The reservation
- * must not outlive the logical device it was created on. Once bound to a
- * Buffer, host access is provided by that Buffer's map().
+ * must not outlive the logical device it was created on.
+ *
+ * A host-visible reservation maps its entire allocation once and owns that
+ * mapping for its lifetime; bound Buffers expose views into it through map().
+ * The reservation must outlive every Buffer bound to it, including any with a
+ * live view.
  */
 class Reservation {
 public:
@@ -483,13 +487,9 @@ public:
   }
 
   /**
-   *@brief Release the memory on destruction
+   *@brief Unmap host-visible memory and release the allocation on destruction
    */
-  ~Reservation() {
-    if (m_memory != VK_NULL_HANDLE) {
-      vkFreeMemory(m_device, m_memory, nullptr);
-    }
-  }
+  ~Reservation() { release_(); }
 
   /**
    *@brief Non-copyable: a memory allocation has a single owner
@@ -509,12 +509,10 @@ public:
     : m_device(other.m_device),
       m_memory(other.m_memory),
       m_allocation_size(other.m_allocation_size),
+      m_mapped_base(other.m_mapped_base),
       m_class(other.m_class),
       m_non_coherent_atom_size(other.m_non_coherent_atom_size) {
-    other.m_memory = VK_NULL_HANDLE;
-    other.m_allocation_size = 0;
-    other.m_class = MemoryClass{};
-    other.m_non_coherent_atom_size = 1;
+    other.reset_();
   }
 
   /**
@@ -524,18 +522,14 @@ public:
   Reservation&
   operator=(Reservation&& other) PF_NOEXCEPT {
     if (this != &other) {
-      if (m_memory != VK_NULL_HANDLE) {
-        vkFreeMemory(m_device, m_memory, nullptr);
-      }
+      release_();
       m_device = other.m_device;
       m_memory = other.m_memory;
       m_allocation_size = other.m_allocation_size;
+      m_mapped_base = other.m_mapped_base;
       m_class = other.m_class;
       m_non_coherent_atom_size = other.m_non_coherent_atom_size;
-      other.m_memory = VK_NULL_HANDLE;
-      other.m_allocation_size = 0;
-      other.m_class = MemoryClass{};
-      other.m_non_coherent_atom_size = 1;
+      other.reset_();
     }
     return *this;
   }
@@ -559,6 +553,18 @@ public:
   [[nodiscard]] VkDeviceMemory
   native_memory() const PF_NOEXCEPT {
     return m_memory;
+  }
+
+  /**
+   *@brief Base of the whole-allocation host mapping
+   *
+   * Null for a null reservation or a reservation that is not host visible.
+   * The pointer is valid until this reservation is destroyed, moved from, or
+   * reassigned.
+   */
+  [[nodiscard]] std::byte*
+  mapped_base() const PF_NOEXCEPT PF_LIFETIMEBOUND {
+    return m_mapped_base;
   }
 
   /**
@@ -604,11 +610,44 @@ private:
     allocate_info.memoryTypeIndex = class_index;
     throw_on_failure(vkAllocateMemory(m_device, &allocate_info, nullptr, &m_memory));
     m_allocation_size = size_bytes;
+
+    if ((m_class.flags() & MemoryPropertyFlags(MemoryPropertyFlagBits::HostVisible))
+            .val() != 0) {
+      void* address = nullptr;
+      const VkResult result =
+          vkMapMemory(m_device, m_memory, 0, VK_WHOLE_SIZE, 0, &address);
+      if (result != VK_SUCCESS) {
+        release_();
+        throw_on_failure(result);
+      }
+      m_mapped_base = static_cast<std::byte*>(address);
+    }
+  }
+
+  void
+  release_() PF_NOEXCEPT {
+    if (m_memory != VK_NULL_HANDLE) {
+      if (m_mapped_base != nullptr) {
+        vkUnmapMemory(m_device, m_memory);
+      }
+      vkFreeMemory(m_device, m_memory, nullptr);
+    }
+    reset_();
+  }
+
+  void
+  reset_() PF_NOEXCEPT {
+    m_memory = VK_NULL_HANDLE;
+    m_allocation_size = 0;
+    m_mapped_base = nullptr;
+    m_class = MemoryClass{};
+    m_non_coherent_atom_size = 1;
   }
 
   VkDevice m_device{VK_NULL_HANDLE};
   VkDeviceMemory m_memory{VK_NULL_HANDLE};
   std::uint64_t m_allocation_size{0};
+  std::byte* m_mapped_base{nullptr};
   MemoryClass m_class{};
   std::uint64_t m_non_coherent_atom_size{1};
 };
@@ -618,11 +657,12 @@ private:
  *
  * Creates a buffer with the requested usage and no backing memory; bind() a
  * Reservation before the device uses it. bind() records the device memory
- * handle for is_bound() and map(), but ownership stays with the Reservation,
- * which must outlive the buffer. The owner is singular and the handle may be
- * moved, carrying a live mapping to the new owner; destruction destroys the
- * buffer and must not overlap device execution that still uses it. The buffer
- * must not outlive the logical device it was created on.
+ * handle and its host mapping base for is_bound() and map(), but ownership of
+ * both the memory and its mapping stays with the Reservation, which must
+ * outlive the buffer. The owner is singular and the handle may be moved,
+ * carrying a live host view to the new owner; destruction destroys the buffer
+ * and must not overlap device execution that still uses it. The buffer must
+ * not outlive the logical device it was created on.
  */
 class Buffer {
 public:
@@ -682,6 +722,7 @@ public:
   Buffer(Buffer&& other) PF_NOEXCEPT : m_device(other.m_device),
                                        m_buffer(other.m_buffer),
                                        m_memory(other.m_memory),
+                                       m_mapped_base(other.m_mapped_base),
                                        m_mapped(other.m_mapped),
                                        m_offset(other.m_offset),
                                        m_memory_class(other.m_memory_class),
@@ -690,6 +731,7 @@ public:
                                        m_requirements(other.m_requirements) {
     other.m_buffer = VK_NULL_HANDLE;
     other.m_memory = VK_NULL_HANDLE;
+    other.m_mapped_base = nullptr;
     other.m_mapped = nullptr;
     other.m_offset = 0;
     other.m_memory_class = MemoryClass{};
@@ -710,6 +752,7 @@ public:
       m_device = other.m_device;
       m_buffer = other.m_buffer;
       m_memory = other.m_memory;
+      m_mapped_base = other.m_mapped_base;
       m_mapped = other.m_mapped;
       m_offset = other.m_offset;
       m_memory_class = other.m_memory_class;
@@ -718,6 +761,7 @@ public:
       m_requirements = other.m_requirements;
       other.m_buffer = VK_NULL_HANDLE;
       other.m_memory = VK_NULL_HANDLE;
+      other.m_mapped_base = nullptr;
       other.m_mapped = nullptr;
       other.m_offset = 0;
       other.m_memory_class = MemoryClass{};
@@ -732,7 +776,8 @@ public:
    *@brief Bind a region of a reservation as this buffer's backing memory
    *
    * A Vulkan buffer can be bound only once; is_bound() reports whether this
-   * buffer has already been bound. map() covers this region only.
+   * buffer has already been bound. bind() records the reservation's mapping
+   * base, and map() covers this region only.
    *
    *@pre the buffer is not already bound, the buffer and reservation are not
    * null, @p offset_bytes is aligned to the buffer's memory requirements,
@@ -770,6 +815,7 @@ public:
     throw_on_failure(vkBindBufferMemory(
         m_device, m_buffer, reservation.native_memory(), offset_bytes));
     m_memory = reservation.native_memory();
+    m_mapped_base = reservation.mapped_base();
     m_offset = offset_bytes;
     m_memory_class = memory_class;
   }
@@ -777,8 +823,8 @@ public:
   /**
    *@brief Whether bind() has attached device memory to this buffer
    *
-   * The recorded handle is non-owning; the Reservation that supplied it must
-   * outlive this buffer, which also holds the mapping state.
+   * The recorded handle and mapping base are non-owning; the Reservation that
+   * supplied them must outlive this buffer, which also holds its view state.
    */
   [[nodiscard]] bool
   is_bound() const PF_NOEXCEPT {
@@ -786,11 +832,13 @@ public:
   }
 
   /**
-   *@brief Map the buffer's region of the bound memory for host access
+   *@brief Activate a host view over the buffer's region of the bound memory
    *
-   * Returns a view over just the buffer's bytes, excluding any padding in the
-   * reservation. For memory without HostCoherent, make writes device-visible
-   * with flush() and host-visible device writes with invalidate().
+   * Returns a view over just the buffer's bytes inside the Reservation's
+   * mapping, excluding any padding in the reservation. Sibling buffers bound
+   * to the same reservation can hold views simultaneously. For memory without
+   * HostCoherent, make writes device-visible with flush() and host-visible
+   * device writes with invalidate().
    *
    *@pre the buffer is bound, its memory is host visible, and it is not
    * already mapped
@@ -804,15 +852,15 @@ public:
                "bound memory is not host visible");
     PF_REQUIRE(m_mapped == nullptr, "buffer memory is already mapped");
 
-    void* address = nullptr;
-    throw_on_failure(
-        vkMapMemory(m_device, m_memory, m_offset, m_size_bytes, 0, &address));
-    m_mapped = static_cast<std::byte*>(address);
+    PF_REQUIRE(m_mapped_base != nullptr, "reservation mapping is unavailable");
+    m_mapped = m_mapped_base + m_offset;
     return pf::Buffer{.data = m_mapped, .size = static_cast<std::size_t>(m_size_bytes)};
   }
 
   /**
-   *@brief Unmap the bound memory
+   *@brief Release this buffer's host view
+   *
+   * The Reservation owns the underlying Vulkan mapping and remains mapped.
    *
    *@pre the buffer is bound and its memory is mapped
    */
@@ -820,7 +868,6 @@ public:
   unmap() PF_NOEXCEPT {
     PF_REQUIRE(is_bound(), "buffer is not bound to memory");
     PF_REQUIRE(m_mapped != nullptr, "buffer memory is not mapped");
-    vkUnmapMemory(m_device, m_memory);
     m_mapped = nullptr;
   }
 
@@ -925,6 +972,7 @@ private:
   VkDevice m_device{VK_NULL_HANDLE};
   VkBuffer m_buffer{VK_NULL_HANDLE};
   VkDeviceMemory m_memory{VK_NULL_HANDLE};
+  std::byte* m_mapped_base{nullptr};
   std::byte* m_mapped{nullptr};
   std::uint64_t m_offset{0};
   MemoryClass m_memory_class{};
