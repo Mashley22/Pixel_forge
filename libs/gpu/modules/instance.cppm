@@ -452,9 +452,9 @@ public:
 
     if (validation_layers) {
       if (validation_layer_available()) {
-        const char* layer = validation_layer_name.data();
+        static constexpr const char* enabled_layers[] = {validation_layer_name.data()};
         create_info.enabledLayerCount = 1;
-        create_info.ppEnabledLayerNames = &layer;
+        create_info.ppEnabledLayerNames = enabled_layers;
       } else if (strict_validation_layers) {
         throw VulkanError(VK_ERROR_LAYER_NOT_PRESENT,
                           "VK_LAYER_KHRONOS_validation is not available");
