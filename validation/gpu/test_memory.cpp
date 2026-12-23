@@ -3,6 +3,7 @@
 #include <cstddef>
 #include <cstdint>
 #include <optional>
+#include <span>
 #include <utility>
 #include <vector>
 
@@ -21,6 +22,8 @@ using pf::gpu::BufferUsageFlags;
 using pf::gpu::CommandDispatcher;
 using pf::gpu::DeviceMemoryProperties;
 using pf::gpu::download;
+using pf::gpu::find_download_staging_class;
+using pf::gpu::find_upload_staging_class;
 using pf::gpu::MemoryClass;
 using pf::gpu::MemoryHeap;
 using pf::gpu::MemoryHeapFlagBits;
@@ -69,9 +72,41 @@ first_physical_device(const pf::gpu::Instance& instance) {
   return devices[0];
 }
 
+constexpr MemoryPropertyFlags flag_device_local{MemoryPropertyFlagBits::DeviceLocal};
+constexpr MemoryPropertyFlags flag_visible{MemoryPropertyFlagBits::HostVisible};
+constexpr MemoryPropertyFlags flag_coherent{MemoryPropertyFlagBits::HostCoherent};
+constexpr MemoryPropertyFlags flag_cached{MemoryPropertyFlagBits::HostCached};
+
 [[nodiscard]] constexpr std::uint64_t
 atom_align_up(std::uint64_t value, std::uint64_t atom) {
   return ((value + atom - 1) / atom) * atom;
+}
+
+[[nodiscard]] constexpr DeviceMemoryProperties
+make_memory_properties(std::span<const MemoryPropertyFlags> flags) {
+  std::array<MemoryClass, DeviceMemoryProperties::max_classes> classes{};
+  for (std::size_t i = 0; i < flags.size(); ++i) {
+    classes[i] = MemoryClass{flags[i], 0};
+  }
+  const std::array<MemoryHeap, 1> heaps{
+      MemoryHeap{std::uint64_t{1} << 22u, MemoryHeapFlags(MemoryHeapFlagBits::None)}};
+  return DeviceMemoryProperties{
+      std::span<const MemoryClass>{classes.data(), flags.size()}, heaps};
+}
+
+[[nodiscard]] std::optional<MemoryClass>
+find_non_coherent_class(const DeviceMemoryProperties& properties,
+                        std::uint32_t allowed_classes) {
+  for (std::uint32_t i = 0; i < properties.class_count(); ++i) {
+    if ((allowed_classes & (1u << i)) == 0u) {
+      continue;
+    }
+    const auto flags = properties.memory_class(i).flags();
+    if ((flags & flag_visible).val() != 0 && (flags & flag_coherent).val() == 0) {
+      return properties.memory_class(i);
+    }
+  }
+  return std::nullopt;
 }
 
 [[nodiscard]] std::pair<Buffer, Reservation>
@@ -82,13 +117,16 @@ make_bound_staging(const pf::gpu::LogicalDevice& device,
   Buffer buffer{device, desc};
   const auto requirements = buffer.memory_requirements();
   const auto atom = device.physical().properties().limits().non_coherent_atom_size();
-  Reservation memory{
-      device,
-      Reservation::Desc{.size_bytes = atom_align_up(requirements.size_bytes, atom),
-                        .memory =
-                            MemoryPropertyFlags(MemoryPropertyFlagBits::HostVisible) |
-                            MemoryPropertyFlags(MemoryPropertyFlagBits::HostCoherent),
-                        .class_index_bits = requirements.class_index_bits}};
+  const DeviceMemoryProperties properties{device.physical()};
+  const auto preferred =
+      use == BufferUsageFlagBits::TransferSrc
+          ? find_upload_staging_class(properties, requirements.class_index_bits)
+          : find_download_staging_class(properties, requirements.class_index_bits);
+  REQUIRE(preferred.has_value());
+  const MemoryClass staging_class = *preferred;
+  Reservation memory{device,
+                     staging_class,
+                     atom_align_up(std::max(requirements.size_bytes, size_bytes), atom)};
   buffer.bind(memory);
   return {std::move(buffer), std::move(memory)};
 }
@@ -239,6 +277,78 @@ PF_TEST_CASE("find memory class on synthetic properties", "[gpu]") {
   const auto excluded = pf::gpu::find_class(
       properties, MemoryPropertyFlags(MemoryPropertyFlagBits::DeviceLocal), 0b100u);
   CHECK_FALSE(excluded.has_value());
+}
+
+constexpr bool
+staging_class_helpers_are_constexpr() {
+  const std::array<MemoryPropertyFlags, 3> flags{
+      flag_visible | flag_cached, flag_visible | flag_coherent, flag_device_local};
+  const auto properties = make_memory_properties(flags);
+  const auto upload = find_upload_staging_class(properties);
+  const auto download = find_download_staging_class(properties);
+  return upload.has_value() && upload->index() == 1u && download.has_value() &&
+         download->index() == 0u &&
+         !find_upload_staging_class(properties, 0b100u).has_value();
+}
+
+static_assert(staging_class_helpers_are_constexpr());
+
+PF_TEST_CASE("upload staging class preference and fallback", "[gpu]") {
+  const std::array<MemoryPropertyFlags, 5> flags{flag_visible | flag_cached,
+                                                 flag_visible,
+                                                 flag_visible | flag_coherent |
+                                                     flag_cached,
+                                                 flag_visible | flag_coherent,
+                                                 flag_device_local};
+  const auto properties = make_memory_properties(flags);
+
+  const auto ideal = find_upload_staging_class(properties);
+  REQUIRE(ideal.has_value());
+  CHECK(ideal->index() == 3u);
+
+  const auto unified = find_upload_staging_class(properties, 0b00100u);
+  REQUIRE(unified.has_value());
+  CHECK(unified->index() == 2u);
+
+  const auto non_coherent = find_upload_staging_class(properties, 0b00011u);
+  REQUIRE(non_coherent.has_value());
+  CHECK(non_coherent->index() == 1u);
+
+  const auto cached_fallback = find_upload_staging_class(properties, 0b00001u);
+  REQUIRE(cached_fallback.has_value());
+  CHECK(cached_fallback->index() == 0u);
+
+  CHECK_FALSE(find_upload_staging_class(properties, 0b10000u).has_value());
+  CHECK_FALSE(find_upload_staging_class(DeviceMemoryProperties{}).has_value());
+}
+
+PF_TEST_CASE("download staging class preference and fallback", "[gpu]") {
+  const std::array<MemoryPropertyFlags, 5> flags{flag_visible | flag_coherent,
+                                                 flag_visible | flag_coherent |
+                                                     flag_cached,
+                                                 flag_visible | flag_cached,
+                                                 flag_visible,
+                                                 flag_device_local};
+  const auto properties = make_memory_properties(flags);
+
+  const auto ideal = find_download_staging_class(properties);
+  REQUIRE(ideal.has_value());
+  CHECK(ideal->index() == 2u);
+
+  const auto unified = find_download_staging_class(properties, 0b00010u);
+  REQUIRE(unified.has_value());
+  CHECK(unified->index() == 1u);
+
+  const auto no_cached = find_download_staging_class(properties, 0b00001u);
+  REQUIRE(no_cached.has_value());
+  CHECK(no_cached->index() == 0u);
+
+  const auto any_visible = find_download_staging_class(properties, 0b01000u);
+  REQUIRE(any_visible.has_value());
+  CHECK(any_visible->index() == 3u);
+
+  CHECK_FALSE(find_download_staging_class(properties, 0b10000u).has_value());
+  CHECK_FALSE(find_download_staging_class(DeviceMemoryProperties{}).has_value());
 }
 
 #ifdef PIXELFORGE_REQUIRE_THROWS_ON_FAILURE
@@ -1373,10 +1483,81 @@ PF_TEST_CASE("staging upload and download round trip", "[gpu]") {
       make_bound_staging(result->device,
                          BufferUsageFlagBits::TransferDst,
                          atom_align_up(read_back.size(), atom));
+  const auto preferred_upload = find_upload_staging_class(
+      properties, upload_staging.memory_requirements().class_index_bits);
+  REQUIRE(preferred_upload.has_value());
+  CHECK(upload_memory.memory_class().index() == preferred_upload->index());
+  const auto preferred_download = find_download_staging_class(
+      properties, download_staging.memory_requirements().class_index_bits);
+  REQUIRE(preferred_download.has_value());
+  CHECK(download_memory.memory_class().index() == preferred_download->index());
+
   (void) download_staging.map();
   const std::uint64_t download_value =
       download(dispatcher, signal, download_staging, device_buffer, read_back_view);
   CHECK(download_value == 2);
   download_staging.unmap();
   CHECK(read_back == pattern);
+}
+
+PF_TEST_CASE("buffer invalidate exposes device writes on non-coherent memory", "[gpu]") {
+  if (!loader_available()) {
+    SKIP("no vulkan loader present");
+  }
+  pf::gpu::LoaderGuard guard;
+
+  auto instance = make_instance();
+  REQUIRE(instance.has_value());
+
+  const auto result = make_logical_device(*instance);
+  if (!result.has_value()) {
+    SKIP("no compute-capable vulkan device present");
+  }
+
+  const auto atom = result->physical.properties().limits().non_coherent_atom_size();
+  const std::uint64_t size = 2 * atom;
+  Buffer source{result->device,
+                Buffer::Desc{.size_bytes = size,
+                             .use = BufferUsageFlags(BufferUsageFlagBits::TransferSrc)}};
+  Buffer destination{
+      result->device,
+      Buffer::Desc{.size_bytes = size,
+                   .use = BufferUsageFlags(BufferUsageFlagBits::TransferDst)}};
+  const auto source_requirements = source.memory_requirements();
+  const auto destination_requirements = destination.memory_requirements();
+  const auto shared_bits =
+      source_requirements.class_index_bits & destination_requirements.class_index_bits;
+  const DeviceMemoryProperties properties{result->physical};
+  const auto staging_class = find_non_coherent_class(properties, shared_bits);
+  if (!staging_class.has_value()) {
+    SKIP("no host-visible non-coherent memory class");
+  }
+
+  const std::uint64_t reservation_size = atom_align_up(
+      std::max(source_requirements.size_bytes, destination_requirements.size_bytes),
+      atom);
+  Reservation source_memory{result->device, *staging_class, reservation_size};
+  Reservation destination_memory{result->device, *staging_class, reservation_size};
+  source.bind(source_memory);
+  destination.bind(destination_memory);
+
+  const pf::Buffer source_bytes = source.map();
+  const pf::Buffer destination_bytes = destination.map();
+  for (std::size_t i = 0; i < size; ++i) {
+    source_bytes.data[i] = static_cast<std::byte>(0xA5);
+    destination_bytes.data[i] = static_cast<std::byte>(0x00);
+  }
+  source.flush();
+  destination.flush();
+
+  const pf::gpu::DeviceQueue queue{result->device, result->family};
+  CommandDispatcher dispatcher{result->device, queue};
+  TimelineSemaphore signal{result->device};
+  const auto value = pf::gpu::copy_buffer(dispatcher, signal, source, destination, size);
+  signal.wait(value);
+
+  destination.invalidate();
+  for (std::size_t i = 0; i < size; ++i) {
+    CHECK(destination_bytes.data[i] == static_cast<std::byte>(0xA5));
+  }
 }
