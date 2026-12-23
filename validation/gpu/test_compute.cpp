@@ -200,7 +200,7 @@ PF_TEST_CASE("compute kernel doubles a storage buffer", "[gpu]") {
   descriptors.update(0, 0, data.buffer);
 
   const auto dispatch_ticket = pf::gpu::dispatch_compute(
-      dispatcher, signal, pipeline, descriptors.native_set(0), data.buffer, 1);
+      dispatcher, signal, pipeline, descriptors, data.buffer, 1);
   CHECK(dispatch_ticket == 2);
 
   (void) download_staging.buffer.map();
@@ -220,7 +220,7 @@ PF_TEST_CASE("compute kernel doubles a storage buffer", "[gpu]") {
   descriptors.reset();
   descriptors.update(0, 0, data.buffer);
   const auto repeat_ticket = pf::gpu::dispatch_compute(
-      dispatcher, signal, pipeline, descriptors.native_set(0), data.buffer, 1);
+      dispatcher, signal, pipeline, descriptors, data.buffer, 1);
   CHECK(repeat_ticket == 4);
   (void) download_staging.buffer.map();
   const auto readback_ticket =
@@ -285,9 +285,9 @@ PF_TEST_CASE("compute kernel and dispatch validate their arguments", "[gpu]") {
   TimelineSemaphore signal{result->device};
 
   REQUIRE_PF_REQUIRE_FAIL(pf::gpu::dispatch_compute(
-      dispatcher, signal, pipeline, descriptors.native_set(0), data.buffer, 0));
+      dispatcher, signal, pipeline, descriptors, data.buffer, 0));
   REQUIRE_PF_REQUIRE_FAIL(pf::gpu::dispatch_compute(
-      dispatcher, signal, pipeline, descriptors.native_set(0), data.buffer, 5));
+      dispatcher, signal, pipeline, descriptors, data.buffer, 5));
 }
 
 #endif
