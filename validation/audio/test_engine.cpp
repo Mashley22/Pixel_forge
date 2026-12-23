@@ -11,6 +11,7 @@
 
 #include <catch2/catch_test_macros.hpp>
 
+#include <PixelForge/core/macros.hpp>
 #include <PixelForgeValidationHelpers/helpers.hpp>
 
 import PixelForge.audio;
@@ -18,6 +19,8 @@ import PixelForge.core;
 
 using pf::RequireFail;
 
+using pf::audio::PcmFormat;
+using pf::audio::PcmFrame;
 using pf::audio::SoundId;
 using pf::audio::Ticket;
 using pf::audio::Voice;
@@ -27,13 +30,19 @@ using pf::audio::VoiceSlot;
 namespace {
 
 constexpr std::size_t pool_capacity = 8;
+constexpr std::size_t frames_per_slot = 8;
+constexpr std::size_t frame_bytes = 16;
+using StereoF32 = PcmFrame<PcmFormat::Type::F32, 2>;
 
 struct PoolStorage {
-  alignas(VoiceSlot) std::array<std::byte, pool_capacity * sizeof(VoiceSlot)> bytes{};
+  alignas(PF_CACHE_LINE_SIZE)
+      std::array<std::byte,
+                 VoicePool::required_storage_size(
+                     pool_capacity, frames_per_slot, frame_bytes)> bytes{};
 
-  [[nodiscard]] pf::ObjectStorage<VoiceSlot>
-  objects() {
-    return pf::Buffer::from(bytes).as_objects<VoiceSlot>(pool_capacity);
+  [[nodiscard]] pf::Buffer
+  buffer() {
+    return pf::Buffer::from(bytes);
   }
 };
 
@@ -96,7 +105,7 @@ PF_TEST_CASE(
     "VoicePool acquires all slots and reuses released slots with new generations",
     "[audio][VoicePool]") {
   PoolStorage storage;
-  VoicePool pool(storage.objects());
+  VoicePool pool(storage.buffer(), pool_capacity, frames_per_slot, frame_bytes);
 
   std::vector<SoundId> ids;
   for (std::size_t i = 0; i < pool_capacity; ++i) {
@@ -129,22 +138,41 @@ PF_TEST_CASE(
   CHECK(!pool.acquire().has_value());
 }
 
-PF_TEST_CASE("VoicePool supports buffer storage and requires power-of-two capacity",
+PF_TEST_CASE("VoicePool derives record geometry from caller-provided storage",
              "[audio][VoicePool]") {
   PoolStorage storage;
-  VoicePool pool(pf::Buffer::from(storage.bytes), pool_capacity);
+  VoicePool pool(storage.buffer(), pool_capacity, frames_per_slot, frame_bytes);
   const auto id = pool.acquire();
   REQUIRE(id.has_value());
   CHECK(id->slot == 0U);
 
+  CHECK(pool.capacity() == pool_capacity);
+  CHECK(pool.frames_per_slot() == frames_per_slot);
+  CHECK(pool.frame_bytes() == frame_bytes);
+  CHECK(pool.frame_bytes_per_slot() == frames_per_slot * frame_bytes);
+  CHECK(pool.stride() == PF_CACHE_LINE_SIZE + frames_per_slot * frame_bytes);
+  CHECK(pool.storage().data == storage.bytes.data());
+  CHECK(pool.storage().size == pool_capacity * pool.stride());
+
+  REQUIRE_PF_REQUIRE_FAIL(VoicePool(storage.buffer(), 3, frames_per_slot, frame_bytes));
+  REQUIRE_PF_REQUIRE_FAIL(VoicePool(pf::Buffer::null(), pool_capacity, 1U, 1U));
   REQUIRE_PF_REQUIRE_FAIL(
-      VoicePool(pf::ObjectStorage<VoiceSlot>{storage.objects().data, 3}));
+      VoicePool(pf::Buffer::from(storage.bytes), pool_capacity, 0U, frame_bytes));
+  REQUIRE_PF_REQUIRE_FAIL(
+      VoicePool(pf::Buffer::from(storage.bytes), pool_capacity, frames_per_slot, 0U));
+  REQUIRE_PF_REQUIRE_FAIL(VoicePool(
+      pf::Buffer::from(storage.bytes), 2U * pool_capacity, frames_per_slot, frame_bytes));
+  REQUIRE_PF_REQUIRE_FAIL(
+      VoicePool(pf::Buffer::from(storage.bytes.data() + 1U, storage.bytes.size() - 1U),
+                pool_capacity,
+                frames_per_slot,
+                frame_bytes));
 }
 
 PF_TEST_CASE("VoicePool concurrent acquires return unique slots", "[audio][VoicePool]") {
   constexpr std::size_t thread_count = 4;
   PoolStorage storage;
-  VoicePool pool(storage.objects());
+  VoicePool pool(storage.buffer(), pool_capacity, frames_per_slot, frame_bytes);
 
   std::array<std::vector<SoundId>, thread_count> acquired{};
   std::array<std::thread, thread_count> threads{};
@@ -179,7 +207,7 @@ PF_TEST_CASE("VoicePool concurrent acquire/release churn keeps handles unique",
   constexpr std::size_t thread_count = 4;
   constexpr std::size_t iterations = 500;
   PoolStorage storage;
-  VoicePool pool(storage.objects());
+  VoicePool pool(storage.buffer(), pool_capacity, frames_per_slot, frame_bytes);
 
   std::atomic<std::size_t> failures{0};
   std::atomic<std::size_t> successes{0};
@@ -207,7 +235,7 @@ PF_TEST_CASE("VoicePool concurrent acquire/release churn keeps handles unique",
 PF_TEST_CASE("VoicePool voice_view exposes read-only voice properties",
              "[audio][VoicePool]") {
   PoolStorage storage;
-  VoicePool pool(storage.objects());
+  VoicePool pool(storage.buffer(), pool_capacity, frames_per_slot, frame_bytes);
   const auto id = pool.acquire();
   REQUIRE(id.has_value());
 
@@ -215,7 +243,7 @@ PF_TEST_CASE("VoicePool voice_view exposes read-only voice properties",
       std::is_same_v<decltype(pool.voice_view(*id)), std::optional<const Voice>>);
   const auto view = pool.voice_view(*id);
   REQUIRE(view.has_value());
-  CHECK(view->data == nullptr);
+  CHECK(view->data == storage.bytes.data() + PF_CACHE_LINE_SIZE);
   CHECK(view->frame_count == 0U);
   CHECK(view->current_frame == 0U);
   CHECK(view->gain == 1.0F);
@@ -225,14 +253,13 @@ PF_TEST_CASE("VoicePool voice_view exposes read-only voice properties",
 PF_TEST_CASE("VoicePool voice writes are visible through voice_view",
              "[audio][VoicePool]") {
   PoolStorage storage;
-  VoicePool pool(storage.objects());
+  VoicePool pool(storage.buffer(), pool_capacity, frames_per_slot, frame_bytes);
   const auto id = pool.acquire();
   REQUIRE(id.has_value());
 
   static_assert(std::is_same_v<decltype(pool.voice(*id)), Voice*>);
   Voice* voice = pool.voice(*id);
   REQUIRE(voice != nullptr);
-  voice->data = storage.bytes.data();
   voice->frame_count = 4800U;
   voice->current_frame = 120U;
   voice->gain = 0.5F;
@@ -240,7 +267,7 @@ PF_TEST_CASE("VoicePool voice writes are visible through voice_view",
 
   const auto view = pool.voice_view(*id);
   REQUIRE(view.has_value());
-  CHECK(view->data == storage.bytes.data());
+  CHECK(view->data == voice->data);
   CHECK(view->frame_count == 4800U);
   CHECK(view->current_frame == 120U);
   CHECK(view->gain == 0.5F);
@@ -251,7 +278,7 @@ PF_TEST_CASE(
     "VoicePool voice_view returns nullopt and voice asserts on stale generations",
     "[audio][VoicePool]") {
   PoolStorage storage;
-  VoicePool pool(storage.objects());
+  VoicePool pool(storage.buffer(), pool_capacity, frames_per_slot, frame_bytes);
   const auto id = pool.acquire();
   REQUIRE(id.has_value());
 
@@ -274,7 +301,7 @@ PF_TEST_CASE(
     "VoicePool voice_view returns nullopt and voice asserts on out-of-range slots",
     "[audio][VoicePool]") {
   PoolStorage storage;
-  VoicePool pool(storage.objects());
+  VoicePool pool(storage.buffer(), pool_capacity, frames_per_slot, frame_bytes);
 
   const SoundId out_of_range{.slot = pool_capacity, .generation = 1U};
   CHECK_FALSE(pool.voice_view(out_of_range).has_value());
@@ -284,6 +311,75 @@ PF_TEST_CASE(
                          .generation = 1U};
   CHECK_FALSE(pool.voice_view(max_slot).has_value());
   REQUIRE_PF_REQUIRE_FAIL(pool.voice(max_slot));
+}
+
+PF_TEST_CASE("each voice slot owns distinct frame data immediately behind it",
+             "[audio][VoicePool]") {
+  PoolStorage storage;
+  VoicePool pool(storage.buffer(), pool_capacity, frames_per_slot, frame_bytes);
+
+  std::vector<SoundId> ids;
+  for (std::size_t i = 0; i < pool_capacity; ++i) {
+    const auto id = pool.acquire();
+    REQUIRE(id.has_value());
+    ids.push_back(*id);
+  }
+
+  for (const auto& id : ids) {
+    std::byte* const expected =
+        storage.bytes.data() + id.slot * pool.stride() + PF_CACHE_LINE_SIZE;
+    CHECK(pool.voice_view(id)->data == expected);
+    CHECK(pool.voice(id)->data == expected);
+    CHECK(pool.frame_data(id).size() == frames_per_slot * frame_bytes);
+    CHECK(pf::pointer_cast<std::uintptr_t>(expected) % alignof(StereoF32) == 0U);
+
+    const auto frames = pool.frame_span<PcmFormat::Type::F32, 2>(id);
+    REQUIRE(frames.size() == frames_per_slot);
+    for (std::size_t frame = 0; frame < frames.size(); ++frame) {
+      for (std::uint32_t ch = 0; ch < StereoF32::channel_count; ++ch) {
+        frames[frame][ch] = static_cast<float>(id.slot * 1000U + frame * 16U + ch + 1U);
+      }
+    }
+  }
+
+  for (const auto& id : ids) {
+    const auto frames = pool.frame_span<PcmFormat::Type::F32, 2>(id);
+    for (std::size_t frame = 0; frame < frames.size(); ++frame) {
+      for (std::uint32_t ch = 0; ch < StereoF32::channel_count; ++ch) {
+        CHECK(frames[frame][ch] ==
+              static_cast<float>(id.slot * 1000U + frame * 16U + ch + 1U));
+      }
+    }
+    REQUIRE(pool.release(id));
+  }
+}
+
+PF_TEST_CASE("frame storage rounds capacity to cache lines and checks generations",
+             "[audio][VoicePool]") {
+  constexpr std::size_t slots = 4;
+  constexpr std::size_t frames = 3;
+  constexpr std::size_t bytes = 12;
+  constexpr std::size_t expected_stride = 2U * PF_CACHE_LINE_SIZE;
+  static_assert(VoicePool::required_storage_size(slots, frames, bytes) ==
+                slots * expected_stride);
+
+  alignas(PF_CACHE_LINE_SIZE) std::array<std::byte, slots * expected_stride>
+      bytes_storage{};
+  VoicePool pool(pf::Buffer::from(bytes_storage), slots, frames, bytes);
+  const auto id = pool.acquire();
+  REQUIRE(id.has_value());
+
+  CHECK(pool.stride() == expected_stride);
+  CHECK(pool.frame_bytes_per_slot() == frames * bytes);
+  CHECK(pool.frame_data(*id).size() == frames * bytes);
+  CHECK(pool.frame_span<PcmFormat::Type::F32, 3>(*id).size() == frames);
+
+  const SoundId stale{.slot = id->slot, .generation = 0U};
+  const SoundId out_of_range{.slot = slots, .generation = 1U};
+  REQUIRE_PF_REQUIRE_FAIL(pool.frame_data(stale));
+  REQUIRE_PF_REQUIRE_FAIL(pool.frame_data(out_of_range));
+  REQUIRE_PF_REQUIRE_FAIL((pool.frame_span<PcmFormat::Type::F32, 3>(stale)));
+  REQUIRE_PF_REQUIRE_FAIL((pool.frame_span<PcmFormat::Type::F32, 4>(*id)));
 }
 
 // The playing bit has no public setter, so the !is_playing() requirement in
