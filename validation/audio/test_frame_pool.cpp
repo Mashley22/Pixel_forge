@@ -26,12 +26,12 @@ using ThreeChannelF32 = PcmFrame<PcmFormat::Type::F32, 3>;
 using ThreeChannelU8 = PcmFrame<PcmFormat::Type::U8, 3>;
 
 constexpr std::size_t frames_per_block = 8;
-constexpr std::size_t max_frame_bytes = 16;
+constexpr std::size_t frame_bytes = 16;
 constexpr std::size_t block_count = 8;
 
 struct PoolStorage {
   alignas(std::hardware_destructive_interference_size)
-      std::array<std::byte, frames_per_block * max_frame_bytes * block_count> bytes{};
+      std::array<std::byte, frames_per_block * frame_bytes * block_count> bytes{};
 
   [[nodiscard]] pf::Buffer
   buffer() {
@@ -100,16 +100,16 @@ PF_TEST_CASE("frame pool derives geometry from caller-provided storage",
   constexpr std::size_t frames_per_blk = 1024;
   constexpr std::size_t blocks = 4;
   alignas(std::hardware_destructive_interference_size)
-      std::array<std::byte, frames_per_blk * max_frame_bytes * blocks>
+      std::array<std::byte, frames_per_blk * frame_bytes * blocks>
           bytes{};
   const pf::Buffer buffer = pf::Buffer::from(bytes);
 
-  PcmFramePool pool{buffer, frames_per_blk, max_frame_bytes};
+  PcmFramePool pool{buffer, frames_per_blk, frame_bytes};
 
   REQUIRE(pool.frames_per_block() == frames_per_blk);
-  REQUIRE(pool.max_frame_bytes() == max_frame_bytes);
+  REQUIRE(pool.frame_bytes() == frame_bytes);
   REQUIRE(pool.capacity() == blocks);
-  REQUIRE(pool.block_size() == frames_per_blk * max_frame_bytes);
+  REQUIRE(pool.block_size() == frames_per_blk * frame_bytes);
   REQUIRE(pool.storage().size == blocks * pool.block_size());
   REQUIRE(pool.storage().data == buffer.data);
   REQUIRE_FALSE(pool.full());
@@ -131,7 +131,7 @@ PF_TEST_CASE("frame pool accepts ObjectStorage and rounds capacity down",
       3U};
 
   REQUIRE(pool.frames_per_block() == frames_per_block);
-  REQUIRE(pool.max_frame_bytes() == 3U);
+  REQUIRE(pool.frame_bytes() == 3U);
   REQUIRE(pool.block_size() == 32U);
   REQUIRE(pool.storage().size == 4U * 32U);
   REQUIRE(pool.capacity() == 4U);
@@ -147,10 +147,45 @@ PF_TEST_CASE("frame pool accepts ObjectStorage and rounds capacity down",
   REQUIRE_FALSE(pool.full());
 }
 
+PF_TEST_CASE("frame pool derives frame bytes from PcmFormat or frame storage",
+             "[audio][framePool]") {
+  alignas(std::hardware_destructive_interference_size)
+      std::array<std::byte, frames_per_block * 16U>
+          bytes{};
+
+  PcmFramePool from_format{pf::Buffer::from(bytes),
+                           frames_per_block,
+                           PcmFormat{.type = PcmFormat::Type::F32, .channels = 3}};
+  REQUIRE(from_format.frame_bytes() == 12U);
+  REQUIRE(from_format.block_size() == 128U);
+  const auto slot = from_format.allocate<PcmFormat::Type::F32, 3>();
+  REQUIRE_FALSE(slot.is_null());
+  REQUIRE(from_format.frame_span(slot).size() == frames_per_block);
+#ifdef PIXELFORGE_REQUIRE_THROWS_ON_FAILURE
+  REQUIRE_PF_REQUIRE_FAIL((from_format.allocate<PcmFormat::Type::F32, 4>()));
+#endif
+  from_format.deallocate(slot);
+
+  alignas(std::hardware_destructive_interference_size)
+      std::array<StereoF32, frames_per_block>
+          typed_frames{};
+  PcmFramePool from_storage{pf::ObjectStorage<StereoF32>{.data = typed_frames.data(),
+                                                         .size = typed_frames.size()},
+                            frames_per_block};
+  REQUIRE(from_storage.frame_bytes() == sizeof(StereoF32));
+  REQUIRE(from_storage.block_size() == sizeof(StereoF32) * frames_per_block);
+  REQUIRE(from_storage.capacity() == 1U);
+  const auto typed_slot = from_storage.allocate<PcmFormat::Type::F32, 2>();
+  REQUIRE_FALSE(typed_slot.is_null());
+  REQUIRE(typed_slot.frames == typed_frames.data());
+  REQUIRE(from_storage.full());
+  from_storage.deallocate(typed_slot);
+}
+
 PF_TEST_CASE("frame pool allocates fixed frame blocks for multiple formats",
              "[audio][framePool]") {
   PoolStorage storage;
-  PcmFramePool pool{storage.buffer(), frames_per_block, max_frame_bytes};
+  PcmFramePool pool{storage.buffer(), frames_per_block, frame_bytes};
 
   const auto slots = drain<PcmFramePool, PcmFormat::Type::F32, 2>(pool);
   REQUIRE(pool.full());
@@ -201,7 +236,7 @@ PF_TEST_CASE("frame pool allocates fixed frame blocks for multiple formats",
 PF_TEST_CASE("frame pool keeps non power of two frames aligned and intact",
              "[audio][framePool]") {
   PoolStorage storage;
-  PcmFramePool pool{storage.buffer(), frames_per_block, max_frame_bytes};
+  PcmFramePool pool{storage.buffer(), frames_per_block, frame_bytes};
 
   const auto slots = drain<PcmFramePool, PcmFormat::Type::F32, 3>(pool);
   for (const auto& slot : slots) {
@@ -224,7 +259,7 @@ PF_TEST_CASE("frame pool concurrent churn never double hands out a block",
   constexpr std::size_t iterations = 2000;
 
   PoolStorage storage;
-  PcmFramePool pool{storage.buffer(), frames_per_block, max_frame_bytes};
+  PcmFramePool pool{storage.buffer(), frames_per_block, frame_bytes};
 
   std::array<std::atomic<std::uint32_t>, block_count> claims{};
   std::atomic<std::size_t> double_claims{0};
