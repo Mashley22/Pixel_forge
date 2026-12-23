@@ -196,9 +196,7 @@ PF_TEST_CASE("compute kernel doubles a storage buffer", "[gpu]") {
   CHECK(upload_ticket == 1);
   upload_staging.buffer.unmap();
 
-  DescriptorDispatcher<1> descriptors{
-      result->device,
-      DescriptorDispatcher<1>::Desc{.layout = pipeline.native_descriptor_layout()}};
+  DescriptorDispatcher<1> descriptors{result->device, shader};
   descriptors.update(0, 0, data.buffer);
 
   const auto dispatch_ticket = pf::gpu::dispatch_compute(
@@ -260,17 +258,14 @@ PF_TEST_CASE("compute kernel and dispatch validate their arguments", "[gpu]") {
       (Shader{result->device, Shader::Desc{.spirv = spirv, .local_size_x = 0}}));
   REQUIRE_PF_REQUIRE_FAIL(
       (Shader{result->device, Shader::Desc{.spirv = spirv, .entry_point = ""}}));
+  REQUIRE_PF_REQUIRE_FAIL(
+      (Shader{result->device, Shader::Desc{.spirv = spirv, .storage_bindings = 0}}));
 
   Shader shader{result->device, Shader::Desc{.spirv = spirv, .local_size_x = 64}};
   const Pipeline pipeline{result->device, shader};
   Shader moved_shader{std::move(shader)};
   REQUIRE_PF_REQUIRE_FAIL((Pipeline{result->device, shader}));
-  REQUIRE_PF_REQUIRE_FAIL(
-      (DescriptorDispatcher<1>{result->device, DescriptorDispatcher<1>::Desc{}}));
-  REQUIRE_PF_REQUIRE_FAIL((DescriptorDispatcher<1>{
-      result->device,
-      DescriptorDispatcher<1>::Desc{.layout = pipeline.native_descriptor_layout(),
-                                    .storage_bindings = 0}}));
+  REQUIRE_PF_REQUIRE_FAIL((DescriptorDispatcher<1>{result->device, shader}));
 
   constexpr auto usage = BufferUsageFlags(BufferUsageFlagBits::StorageBuffer) |
                          BufferUsageFlags(BufferUsageFlagBits::TransferSrc) |
@@ -280,9 +275,7 @@ PF_TEST_CASE("compute kernel and dispatch validate their arguments", "[gpu]") {
       256,
       usage,
       pf::gpu::MemoryPropertyFlags(pf::gpu::MemoryPropertyFlagBits::DeviceLocal));
-  DescriptorDispatcher<1> descriptors{
-      result->device,
-      DescriptorDispatcher<1>::Desc{.layout = pipeline.native_descriptor_layout()}};
+  DescriptorDispatcher<1> descriptors{result->device, moved_shader};
   REQUIRE_PF_REQUIRE_FAIL(descriptors.update(1, 0, data.buffer));
   REQUIRE_PF_REQUIRE_FAIL(descriptors.update(0, 1, data.buffer));
   descriptors.update(0, 0, data.buffer);
