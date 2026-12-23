@@ -36,33 +36,57 @@ struct PoolStorage {
 
 }
 
-PF_TEST_CASE("Ticket acquire and release preserve generation", "[audio][VoicePool]") {
-  Ticket ticket;
-  CHECK(!ticket.is_free());
-  CHECK(ticket.generation() == 0U);
-  CHECK(!ticket.try_acquire().has_value());
+PF_TEST_CASE("VoiceSlot tickets start not playing at generation zero",
+             "[audio][VoicePool]") {
+  const VoiceSlot slot{};
+  CHECK(!slot.ticket.is_playing());
+  CHECK(slot.ticket.generation() == 0U);
+}
 
-  REQUIRE(ticket.release());
-  CHECK(ticket.is_free());
+PF_TEST_CASE("Ticket bumps generation on acquire without claiming playback",
+             "[audio][VoicePool]") {
+  Ticket ticket;
+  CHECK(!ticket.is_playing());
   CHECK(ticket.generation() == 0U);
 
   const auto first = ticket.try_acquire();
   REQUIRE(first.has_value());
   CHECK(*first == 1U);
   CHECK(ticket.generation() == *first);
-  CHECK(!ticket.is_free());
-  CHECK(!ticket.try_acquire().has_value());
-
-  CHECK(!ticket.release(0U));
-  CHECK(!ticket.is_free());
-  REQUIRE(ticket.release(*first));
-  CHECK(ticket.is_free());
-  CHECK(ticket.generation() == *first);
-  CHECK(!ticket.release());
+  CHECK(!ticket.is_playing());
 
   const auto second = ticket.try_acquire();
   REQUIRE(second.has_value());
   CHECK(*second == 2U);
+  CHECK(ticket.generation() == *second);
+  CHECK(!ticket.is_playing());
+}
+
+// The playing bit is audio-thread-owned and has no public setter yet, so tests
+// can only check the cleared state after mark_as_stopped_playing().
+PF_TEST_CASE("Ticket stop notification preserves generation", "[audio][VoicePool]") {
+  Ticket ticket;
+  const auto generation = ticket.try_acquire();
+  REQUIRE(generation.has_value());
+  ticket.mark_as_stopped_playing();
+  CHECK(!ticket.is_playing());
+  CHECK(ticket.generation() == *generation);
+}
+
+PF_TEST_CASE("Ticket release validates generation and bumps it", "[audio][VoicePool]") {
+  Ticket ticket;
+  const auto first = ticket.try_acquire();
+  REQUIRE(first.has_value());
+  CHECK(!ticket.release(0U));
+  CHECK(ticket.generation() == *first);
+
+  REQUIRE(ticket.release(*first));
+  CHECK(ticket.generation() == *first + 1U);
+  CHECK(!ticket.release(*first));
+
+  const auto second = ticket.try_acquire();
+  REQUIRE(second.has_value());
+  CHECK(*second == *first + 2U);
 }
 
 PF_TEST_CASE(
@@ -88,7 +112,7 @@ PF_TEST_CASE(
   const auto reused = pool.acquire();
   REQUIRE(reused.has_value());
   CHECK(reused->slot == 0U);
-  CHECK(reused->generation == 2U);
+  CHECK(reused->generation == 3U);
   CHECK(!pool.acquire().has_value());
 
   CHECK(!pool.release(ids[0]));
@@ -98,7 +122,8 @@ PF_TEST_CASE(
   const auto reused_again = pool.acquire();
   REQUIRE(reused_again.has_value());
   CHECK(reused_again->slot == 0U);
-  CHECK(reused_again->generation == 3U);
+  CHECK(reused_again->generation == 5U);
+  CHECK(!pool.acquire().has_value());
 }
 
 PF_TEST_CASE("VoicePool supports buffer storage and requires power-of-two capacity",
