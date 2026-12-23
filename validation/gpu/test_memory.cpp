@@ -1263,8 +1263,10 @@ PF_TEST_CASE("staging upload and download round trip", "[gpu]") {
   CHECK(dispatcher.queue() == &queue);
   TimelineSemaphore signal{result->device};
 
+  constexpr std::size_t payload_size = 100;
+  const auto atom = result->physical.properties().limits().non_coherent_atom_size();
   const Buffer::Desc device_buffer_desc{
-      .size_bytes = 100,
+      .size_bytes = atom_align_up(payload_size, atom),
       .use = BufferUsageFlags(BufferUsageFlagBits::StorageBuffer) |
              BufferUsageFlags(BufferUsageFlagBits::TransferSrc) |
              BufferUsageFlags(BufferUsageFlagBits::TransferDst)};
@@ -1279,17 +1281,16 @@ PF_TEST_CASE("staging upload and download round trip", "[gpu]") {
     SKIP("no device-local memory class for the buffer");
   }
   const Reservation::Desc device_memory_desc{
-      .size_bytes = requirements.size_bytes,
+      .size_bytes = atom_align_up(requirements.size_bytes, atom),
       .memory = MemoryPropertyFlags(MemoryPropertyFlagBits::DeviceLocal),
       .class_index_bits = requirements.class_index_bits};
   Reservation device_memory{result->device, device_memory_desc};
   device_buffer.bind(device_memory);
 
-  std::array<std::byte, 100> pattern{};
+  std::array<std::byte, payload_size> pattern{};
   for (std::size_t i = 0; i < pattern.size(); ++i) {
     pattern[i] = static_cast<std::byte>(i * 7u + 3u);
   }
-  const auto atom = result->physical.properties().limits().non_coherent_atom_size();
   auto [upload_staging, upload_memory] =
       make_bound_staging(result->device,
                          BufferUsageFlagBits::TransferSrc,
@@ -1301,7 +1302,7 @@ PF_TEST_CASE("staging upload and download round trip", "[gpu]") {
   CHECK(upload_value == 1);
   upload_staging.unmap();
 
-  std::array<std::byte, 100> read_back{};
+  std::array<std::byte, payload_size> read_back{};
   pf::Buffer read_back_view = pf::Buffer::from(read_back);
   auto [download_staging, download_memory] =
       make_bound_staging(result->device,
