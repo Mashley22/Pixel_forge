@@ -20,8 +20,10 @@ using pf::gpu::Buffer;
 using pf::gpu::BufferUsageFlagBits;
 using pf::gpu::BufferUsageFlags;
 using pf::gpu::CommandDispatcher;
+using pf::gpu::DescriptorDispatcher;
 using pf::gpu::download;
-using pf::gpu::Kernel;
+using pf::gpu::Pipeline;
+using pf::gpu::Shader;
 using pf::gpu::TimelineSemaphore;
 using pf::gpu::upload;
 
@@ -143,9 +145,12 @@ PF_TEST_CASE("compute kernel doubles a storage buffer", "[gpu]") {
   constexpr std::size_t element_count = 64;
   constexpr std::uint64_t data_size = element_count * sizeof(std::uint32_t);
   const auto spirv = load_spirv();
-  const Kernel kernel{result->device, Kernel::Desc{.spirv = spirv, .local_size_x = 64}};
-  CHECK_FALSE(kernel.is_null());
-  CHECK(kernel.local_size_x() == 64u);
+  const Shader shader{result->device, Shader::Desc{.spirv = spirv, .local_size_x = 64}};
+  CHECK_FALSE(shader.is_null());
+  CHECK(shader.local_size_x() == 64u);
+  const Pipeline pipeline{result->device, shader};
+  CHECK_FALSE(pipeline.is_null());
+  CHECK(pipeline.local_size_x() == 64u);
 
   constexpr BufferUsageFlags storage_usage =
       BufferUsageFlags(BufferUsageFlagBits::StorageBuffer) |
@@ -191,12 +196,13 @@ PF_TEST_CASE("compute kernel doubles a storage buffer", "[gpu]") {
   CHECK(upload_ticket == 1);
   upload_staging.buffer.unmap();
 
-  std::array<VkDescriptorSet, 1> sets{VK_NULL_HANDLE};
-  kernel.allocate_descriptor_sets(sets);
-  kernel.bind_storage_buffer(sets[0], data.buffer);
+  DescriptorDispatcher<1> descriptors{
+      result->device,
+      DescriptorDispatcher<1>::Desc{.layout = pipeline.native_descriptor_layout()}};
+  descriptors.update(0, 0, data.buffer);
 
-  const auto dispatch_ticket =
-      pf::gpu::dispatch_compute(dispatcher, signal, kernel, sets[0], data.buffer, 1);
+  const auto dispatch_ticket = pf::gpu::dispatch_compute(
+      dispatcher, signal, pipeline, descriptors.native_set(0), data.buffer, 1);
   CHECK(dispatch_ticket == 2);
 
   (void) download_staging.buffer.map();
@@ -211,6 +217,24 @@ PF_TEST_CASE("compute kernel doubles a storage buffer", "[gpu]") {
 
   for (std::size_t i = 0; i < output.size(); ++i) {
     CHECK(output[i] == input[i] * 2u);
+  }
+
+  descriptors.reset();
+  descriptors.update(0, 0, data.buffer);
+  const auto repeat_ticket = pf::gpu::dispatch_compute(
+      dispatcher, signal, pipeline, descriptors.native_set(0), data.buffer, 1);
+  CHECK(repeat_ticket == 4);
+  (void) download_staging.buffer.map();
+  const auto readback_ticket =
+      download(dispatcher,
+               signal,
+               download_staging.buffer,
+               data.buffer,
+               pf::Buffer::from(std::as_writable_bytes(std::span{output})));
+  CHECK(readback_ticket == 5);
+  download_staging.buffer.unmap();
+  for (std::size_t i = 0; i < output.size(); ++i) {
+    CHECK(output[i] == input[i] * 4u);
   }
 }
 
@@ -231,19 +255,22 @@ PF_TEST_CASE("compute kernel and dispatch validate their arguments", "[gpu]") {
 
   const auto spirv = load_spirv();
   REQUIRE_PF_REQUIRE_FAIL(
-      (Kernel{result->device, Kernel::Desc{.spirv = {}, .local_size_x = 64}}));
+      (Shader{result->device, Shader::Desc{.spirv = {}, .local_size_x = 64}}));
   REQUIRE_PF_REQUIRE_FAIL(
-      (Kernel{result->device, Kernel::Desc{.spirv = spirv, .local_size_x = 0}}));
+      (Shader{result->device, Shader::Desc{.spirv = spirv, .local_size_x = 0}}));
   REQUIRE_PF_REQUIRE_FAIL(
-      (Kernel{result->device, Kernel::Desc{.spirv = spirv, .max_sets = 0}}));
-  REQUIRE_PF_REQUIRE_FAIL(
-      (Kernel{result->device, Kernel::Desc{.spirv = spirv, .entry_point = ""}}));
+      (Shader{result->device, Shader::Desc{.spirv = spirv, .entry_point = ""}}));
 
-  Kernel kernel{result->device, Kernel::Desc{.spirv = spirv, .local_size_x = 64}};
-  std::array<VkDescriptorSet, 5> sets{VK_NULL_HANDLE};
-  REQUIRE_PF_REQUIRE_FAIL(kernel.allocate_descriptor_sets(std::span<VkDescriptorSet>{}));
-  REQUIRE_PF_REQUIRE_FAIL(kernel.allocate_descriptor_sets(sets));
-  kernel.allocate_descriptor_sets(std::span<VkDescriptorSet>{sets.data(), 1});
+  Shader shader{result->device, Shader::Desc{.spirv = spirv, .local_size_x = 64}};
+  const Pipeline pipeline{result->device, shader};
+  Shader moved_shader{std::move(shader)};
+  REQUIRE_PF_REQUIRE_FAIL((Pipeline{result->device, shader}));
+  REQUIRE_PF_REQUIRE_FAIL(
+      (DescriptorDispatcher<1>{result->device, DescriptorDispatcher<1>::Desc{}}));
+  REQUIRE_PF_REQUIRE_FAIL((DescriptorDispatcher<1>{
+      result->device,
+      DescriptorDispatcher<1>::Desc{.layout = pipeline.native_descriptor_layout(),
+                                    .storage_bindings = 0}}));
 
   constexpr auto usage = BufferUsageFlags(BufferUsageFlagBits::StorageBuffer) |
                          BufferUsageFlags(BufferUsageFlagBits::TransferSrc) |
@@ -253,14 +280,21 @@ PF_TEST_CASE("compute kernel and dispatch validate their arguments", "[gpu]") {
       256,
       usage,
       pf::gpu::MemoryPropertyFlags(pf::gpu::MemoryPropertyFlagBits::DeviceLocal));
+  DescriptorDispatcher<1> descriptors{
+      result->device,
+      DescriptorDispatcher<1>::Desc{.layout = pipeline.native_descriptor_layout()}};
+  REQUIRE_PF_REQUIRE_FAIL(descriptors.update(1, 0, data.buffer));
+  REQUIRE_PF_REQUIRE_FAIL(descriptors.update(0, 1, data.buffer));
+  descriptors.update(0, 0, data.buffer);
+
   const pf::gpu::DeviceQueue queue{result->device, result->family};
   CommandDispatcher dispatcher{result->device, queue};
   TimelineSemaphore signal{result->device};
 
-  REQUIRE_PF_REQUIRE_FAIL(
-      pf::gpu::dispatch_compute(dispatcher, signal, kernel, sets[0], data.buffer, 0));
-  REQUIRE_PF_REQUIRE_FAIL(
-      pf::gpu::dispatch_compute(dispatcher, signal, kernel, sets[0], data.buffer, 5));
+  REQUIRE_PF_REQUIRE_FAIL(pf::gpu::dispatch_compute(
+      dispatcher, signal, pipeline, descriptors.native_set(0), data.buffer, 0));
+  REQUIRE_PF_REQUIRE_FAIL(pf::gpu::dispatch_compute(
+      dispatcher, signal, pipeline, descriptors.native_set(0), data.buffer, 5));
 }
 
 #endif
