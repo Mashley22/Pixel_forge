@@ -10,11 +10,10 @@ import PixelForge.core;
 export namespace pf::audio {
 
 /**
- *@brief Stable handle identifying a voice slot; generation invalidates stale handles
+ *@brief Stable handle identifying a voice slot
  */
 struct SoundId {
   std::uint32_t slot{};
-  std::uint32_t generation{};
 
   bool
   operator==(const SoundId&) const = default;

@@ -38,8 +38,7 @@ make_command(std::uint64_t seq) {
   Command command;
   command.type =
       all_command_types[static_cast<std::size_t>(seq % all_command_types.size())];
-  command.id = SoundId{.slot = static_cast<std::uint32_t>(seq),
-                       .generation = static_cast<std::uint32_t>(seq >> 16U)};
+  command.id = SoundId{.slot = static_cast<std::uint32_t>(seq)};
   switch (command.type) {
   case CommandType::LoadPcm:
     command.load_pcm = {.source = static_cast<const void*>(&pcm_owner),
@@ -97,8 +96,8 @@ PF_TEST_CASE("SoundId and Command are trivially copyable", "[audio]") {
   STATIC_REQUIRE(std::is_trivially_copyable_v<SoundId>);
   STATIC_REQUIRE(std::is_trivially_copyable_v<Command>);
   STATIC_REQUIRE(std::is_default_constructible_v<Command>);
-  STATIC_REQUIRE(SoundId{1U, 2U} == SoundId{1U, 2U});
-  STATIC_REQUIRE(SoundId{1U, 2U} != SoundId{1U, 3U});
+  STATIC_REQUIRE(SoundId{1U} == SoundId{1U});
+  STATIC_REQUIRE(SoundId{1U} != SoundId{2U});
 }
 
 PF_TEST_CASE("command ring preserves FIFO order and payload across wraps", "[audio]") {

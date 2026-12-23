@@ -69,26 +69,20 @@ and wiring PF allocators into miniaudio.
    (no voice stealing) and a monotonic atomic dropped-trigger counter is
    incremented so drops are observable from the control thread rather than
    silent.
-7. **Slots and generations, no object pointers.** `Engine` owns a
-   control-side free-list of `SoundId{slot, generation}` values and the
-   audio-thread-owned voice pool; `slot` selects the voice and `generation`
-   invalidates stale handles when a slot is reused. No `Sound*` is stored
-   anywhere: control-side `Sound` objects hold only `Engine&` and a
-   `SoundId`, and the audio thread never reads control-side state — it only
-   validates `id.generation` against its own slot from commands.
-8. **Block-quantized scheduling now, sample-accurate later; completion via
-   an atomic bitmap.** Commands are drained once at the start of each
-   callback and voices start at callback frame 0 (0–1 period jitter). The
-   `Play` command reserves a `start_frame` field (`0` = immediate) and
-   `Engine` exposes an atomic frame clock so bounded-lookahead,
-   sample-accurate starts can be added without reshaping the command ring
-   or public API. Completion is a per-slot playing bitmap: the audio thread
-   is the sole writer (set when a voice starts, cleared when it finishes),
-   the control thread only reads, so stale generations cannot race slot
-   reuse. `Sound::is_playing()` reads the bitmap (true within one callback
-   period of `play()`). Finish notifications are deferred: `render()`
-   already detects every completion, so a small audio → control event ring
-   can be added later without reshaping anything (Phase 5).
+7. **Slots without handles or object pointers.** `Engine` owns a
+   control-side intrusive free-list over caller-provided storage handing out
+   `SoundId{slot}` values, plus the audio-thread-owned voice pool. No
+   `Sound*` is stored anywhere and commands are applied in strict FIFO order,
+   so no generation counters are needed. Callers submit sounds to the engine
+   fire-and-forget; a separate, handle-based managed path for longer sounds
+   (status / completion notifications) is designed later when needed.
+8. **Block-quantized scheduling now, sample-accurate later.** Commands are
+   drained once at the start of each callback and voices start at callback
+   frame 0 (0–1 period jitter). The `Play` command reserves a `start_frame`
+   field (`0` = immediate) and `Engine` exposes an atomic frame clock so
+   bounded-lookahead, sample-accurate starts can be added without reshaping
+   the command ring or public API. Completion is detected inside `render()`;
+   reporting it to the control thread is deferred to the managed path.
 9. **Engine owns all PCM storage; loading fails loudly.** Sources are
    decoded at load time into fixed-capacity Engine-owned storage sized at
    construction; a load that exceeds the remaining capacity throws on the
@@ -208,30 +202,29 @@ on top of them.
 
 ### Phase 3 — Real-time data path
 
-- [x] **3.1** Define `SoundId{slot, generation}` and a preallocated command
+- [x] **3.1** Define `SoundId{slot}` and a preallocated command
       ring using `pf::adapters::SPSCRingQueue<Command>` with caller-provided
       `ObjectStorage<Command>` owned by `Engine`: power of two capacity,
       storage outliving the queue, `try_push` / `try_pop` only. Commands
       (LoadPcm / Play / Stop / SetGain / Seek / SetLooping / Release)
       form a tagged union carrying `SoundId`; `LoadPcm` transfers an
       Engine-owned decoded PCM span to the voice slot, and `Play` reserves
-      a `start_frame` field (`0` = start at callback frame 0). If more than one control thread
-      can enqueue, switch to `pf::adapters::MPSCRingQueue` instead. Add
+      a `start_frame` field (`0` = start at callback frame 0). If more than
+      one control thread can enqueue, switch to
+      `pf::adapters::MPSCRingQueue` instead. Add
       `PixelForge_containers` to the `PixelForge_audio` link interface.
       *Verify:* `validation/audio/test_commands.cpp` — single-threaded ring
       ordering and concurrent producer/consumer tests.
 - [ ] **3.2** Add the audio-side fixed-capacity voice pool (decoded PCM
-      span, frame cursor, gain, loop flag, generation) and `Engine`'s
+      span, frame cursor, gain, loop flag) and `Engine`'s
       control-side slot free-list. Wire `Device`'s data callback to a pure
-      `render()` function: drain commands at callback start, validate
-      `id.generation` against the slot, drop new triggers when the pool is
-      full (incrementing the dropped-trigger atomic), sum active voices in
-      canonical F32 with `mix_into` + `clip`, set/clear the slot's
-      playing-bitmap bit on start and end-of-source, and record callback
-      errors in atomics. Never throw.
+      `render()` function: drain commands at callback start, drop new
+      triggers when the pool is full (incrementing the dropped-trigger
+      atomic), sum active voices in canonical F32 with `mix_into` + `clip`,
+      and record callback errors in atomics. Never throw.
       *Verify:* deterministic `render()` output test (PCM span voices,
       clipping, drop-when-full), null-backend callback advances a
-      frame counter and the bitmap reflects starts/finishes.
+      frame counter.
 - [ ] **3.3** Add a lifecycle test that repeatedly starts/stops the device
       while the control thread acquires/releases slots and mutates gain and
       loop state; verify stale `SoundId`s are ignored and teardown order is
@@ -247,7 +240,7 @@ on top of them.
 
 - [ ] **4.1** Add `libs/audio/modules/engine.cppm` so `Engine` owns `Context`,
       `Device`, the command ring, the voice pool, short-sound PCM storage,
-      the playing bitmap, and the error/dropped-trigger atomics:
+      and the error/dropped-trigger atomics:
       `EngineConfig` selects backend(s), canonical format/rate, period,
       voice-pool capacity, and PCM storage size; expose `start`, `stop`,
       `set_volume`, `volume`, `sample_rate`, `channels`, `frame_position`
@@ -256,27 +249,23 @@ on top of them.
       short sounds offline using `mix_into`.
       *Verify:* engine tests, including prebake helper.
 - [ ] **4.2** Add `Sound` as a control-thread handle owning only `Engine&`
-      (`PF_LIFETIMEBOUND`) and a `SoundId`: constructor acquires a slot from
-      the free-list, destructor releases it and bumps the generation; `play`,
-      `stop`, `seek`, `set_looping`, `set_volume`, `is_playing` push commands
-      (or read the bitmap). Construct from a file/memory source (decoded
-      with `Decoder` into Engine-owned PCM, throwing when full);
-      non-copyable and non-movable. *Verify:* sound tests with the WAV
-      fixture, including generation invalidation and storage-overflow
-      failure.
-- [ ] **4.3** Back `Sound::is_playing()` with the per-slot playing bitmap
-      (audio-thread-written, control-thread-read); finish notifications are
-      deferred to Phase 5. Keep `test_types.cpp` focused on types and
-      result translation.
+      (`PF_LIFETIMEBOUND`) and a `SoundId`, reserved for the managed
+      (long-sound) path; `play`, `stop`, `seek`, `set_looping`, `set_volume`
+      push commands. Construct by decoding a file/memory source with
+      `Decoder` into Engine-owned PCM, throwing when full; non-copyable and
+      non-movable. *Verify:* sound tests with the WAV fixture and
+      storage-overflow failure.
+- [ ] **4.3** Completion reporting for the managed path (status queries
+      or finish notifications), designed with that path. Keep
+      `test_types.cpp` focused on types and result translation.
 - [ ] **4.4** Refresh the `PixelForge.audio` umbrella exports, and update
       `docs/architecture/general.md` ("Audio" section now depends on Core and
       Containers), `README.md`, and any stale comments. *Verify:* only
       low-level miniaudio calls remain outside `extern/`.
 - [ ] **4.5** Remove the Phase 0 scratch test; keep focused coverage for
       error translation, config conversion, engine lifetime, decoder
-      success/failure, multi-source mixing, slot generation safety, and
-      callback error surfacing. *Verify:* full suite on clang debug/release,
-      GCC debug, ASan, TSan.
+      success/failure, multi-source mixing, callback error surfacing.
+      *Verify:* full suite on clang debug/release, GCC debug, ASan, TSan.
 
 ### Phase 5 — Hardening and follow-ups
 
@@ -304,11 +293,10 @@ on top of them.
 - [ ] **5.6** Manual real-device smoke test checklist (device selection,
       start/stop, volume, no glitches) run outside CI, since CI has no audio
       hardware. *Verify:* checklist results recorded in the PR.
-- [ ] **5.7** Finish notifications: a small preallocated SPSC event ring
-      carrying `SoundFinished{slot, generation}`, fed where `render()`
-      already detects completions, exposing completion callbacks or an
-      event poll on the control thread. *Verify:* FIFO order across
-      multiple concurrent finishes; stale generations ignored.
+- [ ] **5.7** Managed/long-sound path: handle-based status and finish
+      notifications (e.g. a small preallocated SPSC event ring carrying
+      `SoundFinished{slot}` fed where `render()` detects completions).
+      *Verify:* FIFO order across multiple concurrent finishes.
 
 ## Verification checklist for every phase
 
