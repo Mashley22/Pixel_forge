@@ -205,6 +205,10 @@ PF_TEST_CASE("physical device properties and features query", "[gpu]") {
   }
 
   const DeviceProperties properties{*physical};
+  CHECK(physical->properties().device_name() == properties.device_name());
+  CHECK(physical->properties().api_version() == properties.api_version());
+  CHECK(physical->properties().limits().non_coherent_atom_size() ==
+        properties.limits().non_coherent_atom_size());
   CHECK_FALSE(properties.device_name().empty());
   CHECK(properties.api_version() >= VK_API_VERSION_1_0);
   CHECK(properties.limits().max_storage_buffer_range() > 0u);

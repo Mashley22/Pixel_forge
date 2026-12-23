@@ -432,9 +432,17 @@ public:
    * class indices
    */
   explicit Reservation(const LogicalDevice& device, const Desc& desc)
-    : m_device(device.native_handle()) {
+    : m_device(device.native_handle()),
+      m_non_coherent_atom_size(
+          device.physical().properties().limits().non_coherent_atom_size()) {
     PF_REQUIRE(!device.is_null(), "logical device handle is null");
     PF_REQUIRE(desc.size_bytes > 0, "reservation size is zero");
+    PF_REQUIRE(
+        (desc.memory & MemoryPropertyFlags(MemoryPropertyFlagBits::HostVisible)).val() ==
+                0 ||
+            desc.size_bytes % m_non_coherent_atom_size == 0,
+        "host-visible reservation size is not a multiple of "
+        "nonCoherentAtomSize");
 
     const DeviceMemoryProperties properties{device.physical()};
     const auto found = find_class(properties, desc.memory, desc.class_index_bits);
@@ -460,9 +468,17 @@ public:
   explicit Reservation(const LogicalDevice& device,
                        const MemoryClass& memory_class,
                        std::uint64_t size_bytes)
-    : m_device(device.native_handle()), m_class(memory_class) {
+    : m_device(device.native_handle()), m_class(memory_class),
+      m_non_coherent_atom_size(
+          device.physical().properties().limits().non_coherent_atom_size()) {
     PF_REQUIRE(!device.is_null(), "logical device handle is null");
     PF_REQUIRE(size_bytes > 0, "reservation size is zero");
+    PF_REQUIRE(
+        (memory_class.flags() & MemoryPropertyFlags(MemoryPropertyFlagBits::HostVisible))
+                    .val() == 0 ||
+            size_bytes % m_non_coherent_atom_size == 0,
+        "host-visible reservation size is not a multiple of "
+        "nonCoherentAtomSize");
     allocate_(size_bytes, memory_class.index());
   }
 
@@ -493,10 +509,12 @@ public:
     : m_device(other.m_device),
       m_memory(other.m_memory),
       m_allocation_size(other.m_allocation_size),
-      m_class(other.m_class) {
+      m_class(other.m_class),
+      m_non_coherent_atom_size(other.m_non_coherent_atom_size) {
     other.m_memory = VK_NULL_HANDLE;
     other.m_allocation_size = 0;
     other.m_class = MemoryClass{};
+    other.m_non_coherent_atom_size = 1;
   }
 
   /**
@@ -513,9 +531,11 @@ public:
       m_memory = other.m_memory;
       m_allocation_size = other.m_allocation_size;
       m_class = other.m_class;
+      m_non_coherent_atom_size = other.m_non_coherent_atom_size;
       other.m_memory = VK_NULL_HANDLE;
       other.m_allocation_size = 0;
       other.m_class = MemoryClass{};
+      other.m_non_coherent_atom_size = 1;
     }
     return *this;
   }
@@ -526,6 +546,11 @@ public:
   [[nodiscard]] constexpr std::uint64_t
   allocation_size() const PF_NOEXCEPT {
     return m_allocation_size;
+  }
+
+  [[nodiscard]] constexpr std::uint64_t
+  non_coherent_atom_size() const PF_NOEXCEPT {
+    return m_non_coherent_atom_size;
   }
 
   /**
@@ -585,6 +610,7 @@ private:
   VkDeviceMemory m_memory{VK_NULL_HANDLE};
   std::uint64_t m_allocation_size{0};
   MemoryClass m_class{};
+  std::uint64_t m_non_coherent_atom_size{1};
 };
 
 /**
@@ -710,8 +736,9 @@ public:
    *
    *@pre the buffer is not already bound, the buffer and reservation are not
    * null, @p offset_bytes is aligned to the buffer's memory requirements,
-   * the region fits in the reservation, and the reservation's memory class
-   * is permitted for this buffer
+   * the region fits in the reservation, the reservation's memory class
+   * is permitted for this buffer, and for host-visible reservations both
+   * @p offset_bytes and the buffer size are multiples of nonCoherentAtomSize
    *@param reservation reservation to bind
    *@param offset_bytes offset into the reservation where the buffer starts
    */
@@ -729,6 +756,17 @@ public:
     const MemoryClass memory_class = reservation.memory_class();
     PF_REQUIRE((m_requirements.class_index_bits & (1u << memory_class.index())) != 0,
                "reservation memory class is not permitted for this buffer");
+    if ((memory_class.flags() & MemoryPropertyFlags(MemoryPropertyFlagBits::HostVisible))
+            .val() != 0) {
+      const auto atom = reservation.non_coherent_atom_size();
+      PF_REQUIRE(offset_bytes % atom == 0,
+                 "host-visible buffer offset is not a multiple of "
+                 "nonCoherentAtomSize");
+      PF_REQUIRE(m_size_bytes % atom == 0 ||
+                     offset_bytes + m_size_bytes == reservation.allocation_size(),
+                 "host-visible buffer size is not a multiple of "
+                 "nonCoherentAtomSize");
+    }
     throw_on_failure(vkBindBufferMemory(
         m_device, m_buffer, reservation.native_memory(), offset_bytes));
     m_memory = reservation.native_memory();
