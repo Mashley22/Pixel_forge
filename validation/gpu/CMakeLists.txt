@@ -77,6 +77,17 @@ add_executable(test_command
 
 add_gpu_unit_test(test_command)
 
+add_executable(test_compute
+  test_compute.cpp
+)
+
+target_compile_definitions(test_compute
+  PRIVATE
+    PF_GPU_COMPUTE_SHADER_PATH="${CMAKE_CURRENT_SOURCE_DIR}/kernels/double_buffer.spv"
+)
+
+add_gpu_unit_test(test_compute)
+
 # Deliberately failing case: run via the JUnit checker below rather than catch_discover_tests.
 add_executable(test_validation_listener
   test_validation_listener.cpp
