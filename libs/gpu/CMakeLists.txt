@@ -3,7 +3,6 @@ target_link_libraries(PixelForge_gpu
     volk::volk
   PRIVATE
     PixelForge_core
-    atomic
 )
 
 # PUBLIC so importers see the same definitions used in exported default
@@ -31,6 +30,7 @@ endif()
 
 target_cxx_modules_public(PixelForge_gpu
   modules/command.cppm
+  modules/debug_messenger.cppm
   modules/instance.cppm
   modules/properties.cppm
   modules/queue_families.cppm
