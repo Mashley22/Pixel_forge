@@ -19,14 +19,26 @@ import :commands;
 
 namespace pf::audio {
 
+/**
+ *@brief Per-slot generation and audio-thread playback marker
+ *
+ * Registration is tracked by VoicePool's free list; Ticket only bumps the
+ * generation on registration and tracks whether the audio thread owns the slot.
+ */
 PF_TEST_EXPORT
 class Ticket {
 public:
+  /**
+   *@brief True while the audio thread owns the slot
+   */
   [[nodiscard]] bool
   is_playing() const PF_NOEXCEPT {
     return is_playing_val(m_ticket.load(std::memory_order::acquire));
   }
 
+  /**
+   *@brief Bump the generation for a new registration; requires the slot is not playing
+   */
   std::optional<std::uint32_t>
   try_acquire() PF_NOEXCEPT {
     std::size_t ticket = m_ticket.load(std::memory_order::acquire);
@@ -39,7 +51,17 @@ public:
     }
     return std::nullopt;
   }
-  
+
+  /**
+   *@brief Bump the generation on release if not playing and generation matches
+   */
+  [[nodiscard]] bool
+  release(std::uint32_t expected_generation) PF_NOEXCEPT {
+    std::uint64_t expected = expected_generation;
+    return m_ticket.compare_exchange_strong(
+        expected, next_generation(expected_generation), std::memory_order::acq_rel);
+  }
+
   // Only to be called by the audio thread
   void
   mark_as_stopped_playing() PF_NOEXCEPT {
@@ -53,16 +75,16 @@ public:
   }
 
 private:
-  static constexpr std::uint64_t free_bit = std::uint64_t{1} << 63;
+  static constexpr std::uint64_t playing_bit = std::uint64_t{1} << 63;
 
   [[nodiscard]] static constexpr bool
   is_playing_val(std::uint64_t ticket) PF_NOEXCEPT {
-    return (ticket & free_bit) != 0;
+    return (ticket & playing_bit) != 0;
   }
 
-  [[nodiscard]] static constexpr bool 
+  [[nodiscard]] static constexpr std::uint64_t
   make_not_playing_val(std::uint64_t ticket) PF_NOEXCEPT {
-    return ~(free_bit) & ticket;
+    return ~playing_bit & ticket;
   }
 
   [[nodiscard]] static constexpr std::uint32_t
@@ -143,9 +165,15 @@ public:
     }
   }
 
+  /**
+   *@brief Return a slot to the control-side free list, invalidating stale handles
+   *
+   * Fails without pushing the slot if it is playing or @p id.generation is stale.
+   */
   [[nodiscard]] bool
   release(const SoundId& id) PF_NOEXCEPT {
     PF_REQUIRE(id.slot < m_size);
+    if (!m_pool[id.slot].ticket.release(id.generation)) return false;
 
     push_free_(id.slot);
     return true;
