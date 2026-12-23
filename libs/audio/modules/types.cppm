@@ -14,6 +14,15 @@ import PixelForge.core;
 
 export namespace pf::audio {
 
+
+struct Voice {
+  std::byte* data{nullptr};
+  std::uint64_t frame_count{0};
+  std::uint64_t current_frame{0};
+  float gain{1.0f};
+  bool looping{false};
+};
+
 struct PcmFormat {
   // NOLINTNEXTLINE(performance-enum-size) — mirrors the 32-bit ma_format
   enum class Type : std::int32_t {
