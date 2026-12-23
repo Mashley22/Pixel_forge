@@ -87,6 +87,7 @@ to_native(PhysicalDeviceType type) PF_NOEXCEPT {
 class DeviceLimits {
 public:
   static constexpr std::size_t dimensions = 3;
+  static constexpr std::uint32_t default_max_push_constants_size = 128u;
 
   constexpr DeviceLimits() PF_NOEXCEPT = default;
 
@@ -96,13 +97,15 @@ public:
       std::array<std::uint32_t, dimensions> max_compute_work_group_count,
       std::array<std::uint32_t, dimensions> max_compute_work_group_size,
       std::uint32_t max_compute_work_group_invocations,
-      std::uint64_t non_coherent_atom_size) PF_NOEXCEPT
+      std::uint64_t non_coherent_atom_size,
+      std::uint32_t max_push_constants_size = default_max_push_constants_size) PF_NOEXCEPT
     : m_max_storage_buffer_range(max_storage_buffer_range),
       m_max_compute_shared_memory_size(max_compute_shared_memory_size),
       m_max_compute_work_group_count(max_compute_work_group_count),
       m_max_compute_work_group_size(max_compute_work_group_size),
       m_max_compute_work_group_invocations(max_compute_work_group_invocations),
-      m_non_coherent_atom_size(non_coherent_atom_size) {}
+      m_non_coherent_atom_size(non_coherent_atom_size),
+      m_max_push_constants_size(max_push_constants_size) {}
 
   [[nodiscard]] constexpr std::uint32_t
   max_storage_buffer_range() const PF_NOEXCEPT {
@@ -134,6 +137,11 @@ public:
     return m_non_coherent_atom_size;
   }
 
+  [[nodiscard]] constexpr std::uint32_t
+  max_push_constants_size() const PF_NOEXCEPT {
+    return m_max_push_constants_size;
+  }
+
 private:
   std::uint32_t m_max_storage_buffer_range{0};
   std::uint32_t m_max_compute_shared_memory_size{0};
@@ -141,6 +149,7 @@ private:
   std::array<std::uint32_t, dimensions> m_max_compute_work_group_size{};
   std::uint32_t m_max_compute_work_group_invocations{0};
   std::uint64_t m_non_coherent_atom_size{1};
+  std::uint32_t m_max_push_constants_size{default_max_push_constants_size};
 };
 
 /**
@@ -632,7 +641,8 @@ from_native(const VkPhysicalDeviceLimits& limits) PF_NOEXCEPT {
                        limits.maxComputeWorkGroupSize[1],
                        limits.maxComputeWorkGroupSize[2]},
                       limits.maxComputeWorkGroupInvocations,
-                      limits.nonCoherentAtomSize};
+                      limits.nonCoherentAtomSize,
+                      limits.maxPushConstantsSize};
 }
 
 constexpr DeviceProperties::DeviceProperties(std::uint32_t api_version,

@@ -79,6 +79,7 @@ synthetic_properties(std::string_view name) {
   native.limits.maxComputeWorkGroupSize[2] = 64u;
   native.limits.maxComputeWorkGroupInvocations = 1024u;
   native.limits.nonCoherentAtomSize = 64u;
+  native.limits.maxPushConstantsSize = 256u;
   return native;
 }
 
@@ -122,9 +123,15 @@ PF_TEST_CASE("device properties and limits values", "[gpu]") {
   CHECK(empty.device_name().empty());
   CHECK(empty.limits().max_storage_buffer_range() == 0u);
   CHECK(empty.limits().non_coherent_atom_size() == 1u);
+  CHECK(empty.limits().max_push_constants_size() == 128u);
 
-  const DeviceLimits limits{
-      1u << 26u, 1u << 14u, {65535u, 65535u, 65535u}, {1024u, 1024u, 64u}, 1024u, 128u};
+  const DeviceLimits limits{1u << 26u,
+                            1u << 14u,
+                            {65535u, 65535u, 65535u},
+                            {1024u, 1024u, 64u},
+                            1024u,
+                            128u,
+                            256u};
   const DeviceProperties value{VK_API_VERSION_1_3,
                                42u,
                                0x1002u,
@@ -146,6 +153,7 @@ PF_TEST_CASE("device properties and limits values", "[gpu]") {
         std::array<std::uint32_t, 3>{1024u, 1024u, 64u});
   CHECK(value.limits().max_compute_work_group_invocations() == 1024u);
   CHECK(value.limits().non_coherent_atom_size() == 128u);
+  CHECK(value.limits().max_push_constants_size() == 256u);
 
   const auto native = synthetic_properties("Native GPU");
   const auto converted = pf::gpu::from_native(native);
@@ -160,6 +168,7 @@ PF_TEST_CASE("device properties and limits values", "[gpu]") {
   CHECK(converted.limits().max_compute_work_group_size()[2] == 64u);
   CHECK(converted.limits().max_compute_work_group_invocations() == 1024u);
   CHECK(converted.limits().non_coherent_atom_size() == 64u);
+  CHECK(converted.limits().max_push_constants_size() == 256u);
 }
 
 PF_TEST_CASE("device features and extension values", "[gpu]") {
