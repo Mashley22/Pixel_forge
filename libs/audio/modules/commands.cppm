@@ -24,7 +24,6 @@ struct SoundId {
  *@brief Control-to-audio-thread command kind
  */
 enum class CommandType : std::uint8_t {
-  LoadPcm,
   Play,
   Stop,
   SetGain,
@@ -34,25 +33,14 @@ enum class CommandType : std::uint8_t {
 };
 
 /**
- *@brief Tagged trivially copyable command for the preallocated SPSC ring
+ *@brief Tagged trivially copyable playback-control command for the
+ *        preallocated SPSC ring
  *
- * Only the union member matching @ref type is meaningful.
+ * Only the union member matching @ref type is meaningful. Decoded PCM is
+ * published separately by the control thread as an immutable descriptor;
+ * commands only control playback state.
  */
 struct Command {
-  /**
-   *@brief Decoded PCM the voice slot should render; Engine-internal, never
-   *        caller memory
-   *
-   * @a source points into Engine-owned decoded PCM of @a frame_count
-   * frames; callers decode whole sources with `Decoder::read_pcm_frames`
-   * before loading them. The audio thread learns what to render only
-   * through this payload.
-   */
-  struct LoadPcm {
-    const void* source{nullptr};
-    std::uint64_t frame_count{0};
-  };
-
   /**
    *@brief 0 starts the voice at callback frame 0
    */
@@ -76,8 +64,7 @@ struct Command {
   SoundId id{};
 
   union {
-    LoadPcm load_pcm{};
-    Play play;
+    Play play{};
     SetGain set_gain;
     Seek seek;
     SetLooping set_looping;
@@ -86,7 +73,6 @@ struct Command {
 
 static_assert(std::is_trivially_copyable_v<SoundId>);
 static_assert(std::is_trivially_copyable_v<Command>);
-static_assert(std::is_trivially_copyable_v<Command::LoadPcm>);
 static_assert(std::is_trivially_copyable_v<Command::Play>);
 static_assert(std::is_trivially_copyable_v<Command::SetGain>);
 static_assert(std::is_trivially_copyable_v<Command::Seek>);

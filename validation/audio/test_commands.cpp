@@ -21,8 +21,7 @@ using pf::audio::SoundId;
 
 namespace {
 
-constexpr std::array<CommandType, 7> all_command_types{
-    CommandType::LoadPcm,
+constexpr std::array<CommandType, 6> all_command_types{
     CommandType::Play,
     CommandType::Stop,
     CommandType::SetGain,
@@ -30,8 +29,6 @@ constexpr std::array<CommandType, 7> all_command_types{
     CommandType::SetLooping,
     CommandType::Release,
 };
-
-constexpr int pcm_owner = 0;
 
 Command
 make_command(std::uint64_t seq) {
@@ -41,10 +38,6 @@ make_command(std::uint64_t seq) {
   command.id = SoundId{.slot = static_cast<std::uint32_t>(seq),
                        .generation = static_cast<std::uint32_t>(seq >> 16U)};
   switch (command.type) {
-  case CommandType::LoadPcm:
-    command.load_pcm = {.source = static_cast<const void*>(&pcm_owner),
-                        .frame_count = seq * 3U};
-    break;
   case CommandType::Play:
     command.play = {.start_frame = seq};
     break;
@@ -69,10 +62,6 @@ check_command_equal(const Command& actual, const Command& expected) {
   CHECK(actual.type == expected.type);
   CHECK(actual.id == expected.id);
   switch (actual.type) {
-  case CommandType::LoadPcm:
-    CHECK(actual.load_pcm.source == expected.load_pcm.source);
-    CHECK(actual.load_pcm.frame_count == expected.load_pcm.frame_count);
-    break;
   case CommandType::Play:
     CHECK(actual.play.start_frame == expected.play.start_frame);
     break;
