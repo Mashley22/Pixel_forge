@@ -2,10 +2,13 @@ module;
 
 #include <algorithm>
 #include <array>
+#include <atomic>
 #include <cstddef>
 #include <cstdint>
+#include <mutex>
 #include <span>
 #include <string_view>
+#include <type_traits>
 
 #include <volk.h>
 
@@ -39,6 +42,13 @@ import PixelForge.core;
 #endif
 
 namespace pf::gpu {
+
+VKAPI_ATTR VkBool32 VKAPI_CALL
+validation_messenger_callback(VkDebugUtilsMessageSeverityFlagBitsEXT severity,
+                              VkDebugUtilsMessageTypeFlagsEXT type,
+                              const VkDebugUtilsMessengerCallbackDataEXT* data,
+                              void* user_data) noexcept;
+
 inline bool g_loader_initialized = false;
 
 #ifdef PIXELFORGE_GPU_VALIDATION_LAYERS
@@ -338,6 +348,45 @@ finalize();
 inline constexpr std::string_view validation_layer_name = "VK_LAYER_KHRONOS_validation";
 
 /**
+ *@brief Handler invoked for each Vulkan validation-layer error
+ */
+// NOLINTNEXTLINE(readability-identifier-naming)
+using ValidationErrorHandler = void (*)(std::string_view message) PF_NOEXCEPT;
+
+/**
+ *@brief Number of Vulkan validation-layer errors observed since the last reset
+ */
+[[nodiscard]] std::size_t
+validation_error_count() PF_NOEXCEPT;
+
+/**
+ *@brief Clear the Vulkan validation-layer error count
+ */
+void
+reset_validation_error_count() PF_NOEXCEPT;
+
+/**
+ *@brief Install a validation-layer error handler, returning the previous one
+ */
+ValidationErrorHandler
+set_validation_error_handler(ValidationErrorHandler handler) PF_NOEXCEPT;
+
+/**
+ *@brief Logger used by default for validation-layer messages
+ */
+[[nodiscard]] log::LoggerRef
+default_validation_logger() noexcept;
+
+/**
+ *@brief Set the logger receiving validation-layer messages, returning the
+ * previous one
+ *
+ * The referenced backend must outlive any active validation messenger.
+ */
+log::LoggerRef
+set_validation_logger(log::LoggerRef logger) PF_NOEXCEPT;
+
+/**
  *@brief Whether the Khronos validation layer is available to the loader
  *
  * Searches at most 64 instance layers.
@@ -407,10 +456,21 @@ validation_layer_available() {
 }
 
 /**
- *@brief Owning handle to a Vulkan instance
+ *@brief Whether VK_EXT_debug_utils is available to the loader
  *
- * Creates an instance with no layers or extensions enabled. The owner is
- * singular and the handle may be moved; destruction releases the instance.
+ * Searches at most 256 instance extensions.
+ *
+ *@pre the Vulkan loader is initialized (see LoaderGuard)
+ */
+[[nodiscard]] bool
+debug_utils_extension_available();
+
+/**
+ *@brief Owning handle to a Vulkan instance and its validation messenger
+ *
+ * Enables VK_EXT_debug_utils and installs a VkDebugUtilsMessengerEXT when
+ * validation layers and the extension are active. The owner is singular and
+ * the handle may be moved; destruction releases the messenger and the instance.
  * Creation and destruction update process-global volk entry points, so
  * they must not overlap other GPU activity and require the Vulkan loader to
  * already be initialized (hold a LoaderGuard).
@@ -420,10 +480,12 @@ public:
   /**
    *@brief Create a Vulkan instance for the named application
    *
-   * Enables VK_LAYER_KHRONOS_validation when requested and available.
-   * With PIXELFORGE_GPU_VALIDATION_LAYERS=ON a missing layer throws
-   * VulkanError with VK_ERROR_LAYER_NOT_PRESENT; in the Debug-only automatic
-   * mode a missing layer is skipped.
+   * Enables VK_LAYER_KHRONOS_validation when requested and available, along
+   * with VK_EXT_debug_utils and a debug utils messenger when available,
+   * routing layer messages through pf::log. With
+   * PIXELFORGE_GPU_VALIDATION_LAYERS=ON a missing layer throws VulkanError
+   * with VK_ERROR_LAYER_NOT_PRESENT; in the Debug-only automatic mode a
+   * missing layer is skipped.
    *
    *@pre the Vulkan loader is initialized (see LoaderGuard)
    *@param app_name application name reported to the driver; defaults to the
@@ -446,33 +508,54 @@ public:
     app_info.pEngineName = PF_GPU_ENGINE_NAME;
     app_info.apiVersion = api_version;
 
+    VkDebugUtilsMessengerCreateInfoEXT messenger_info{};
+    messenger_info.sType = VK_STRUCTURE_TYPE_DEBUG_UTILS_MESSENGER_CREATE_INFO_EXT;
+    messenger_info.messageSeverity = VK_DEBUG_UTILS_MESSAGE_SEVERITY_WARNING_BIT_EXT |
+                                     VK_DEBUG_UTILS_MESSAGE_SEVERITY_ERROR_BIT_EXT;
+    messenger_info.messageType = VK_DEBUG_UTILS_MESSAGE_TYPE_GENERAL_BIT_EXT |
+                                 VK_DEBUG_UTILS_MESSAGE_TYPE_VALIDATION_BIT_EXT |
+                                 VK_DEBUG_UTILS_MESSAGE_TYPE_PERFORMANCE_BIT_EXT;
+    messenger_info.pfnUserCallback = &validation_messenger_callback;
+    messenger_info.pUserData = nullptr;
+
+    static constexpr const char* enabled_extensions[] = {
+        VK_EXT_DEBUG_UTILS_EXTENSION_NAME};
+    bool messenger_enabled = false;
     VkInstanceCreateInfo create_info{};
     create_info.sType = VK_STRUCTURE_TYPE_INSTANCE_CREATE_INFO;
     create_info.pApplicationInfo = &app_info;
 
-    if (validation_layers) {
-      if (validation_layer_available()) {
-        static constexpr const char* enabled_layers[] = {validation_layer_name.data()};
-        create_info.enabledLayerCount = 1;
-        create_info.ppEnabledLayerNames = enabled_layers;
-      } else if (strict_validation_layers) {
-        throw VulkanError(VK_ERROR_LAYER_NOT_PRESENT,
-                          "VK_LAYER_KHRONOS_validation is not available");
+    if (validation_layers && validation_layer_available()) {
+      static constexpr const char* enabled_layers[] = {validation_layer_name.data()};
+      create_info.enabledLayerCount = 1;
+      create_info.ppEnabledLayerNames = enabled_layers;
+      if (debug_utils_extension_available()) {
+        create_info.enabledExtensionCount = 1;
+        create_info.ppEnabledExtensionNames = enabled_extensions;
+        messenger_enabled = true;
       }
+    } else if (validation_layers && strict_validation_layers) {
+      throw VulkanError(VK_ERROR_LAYER_NOT_PRESENT,
+                        "VK_LAYER_KHRONOS_validation is not available");
     }
 
     throw_on_failure(vkCreateInstance(&create_info, nullptr, &m_instance));
     volkLoadInstance(m_instance);
+    if (messenger_enabled) {
+      const VkResult result = vkCreateDebugUtilsMessengerEXT(
+          m_instance, &messenger_info, nullptr, &m_messenger);
+      if (result != VK_SUCCESS) {
+        vkDestroyInstance(m_instance, nullptr);
+        m_instance = VK_NULL_HANDLE;
+        throw VulkanError(result, "failed to create debug utils messenger");
+      }
+    }
   }
 
   /**
-   *@brief Release the Vulkan instance on destruction
+   *@brief Release the debug utils messenger and the Vulkan instance
    */
-  ~Instance() {
-    if (m_instance != VK_NULL_HANDLE) {
-      vkDestroyInstance(m_instance, nullptr);
-    }
-  }
+  ~Instance() { destroy_(); }
 
   /**
    *@brief Non-copyable: a Vulkan instance has a single owner
@@ -488,8 +571,10 @@ public:
   /**
    *@brief Move-construct from another instance, leaving it empty
    */
-  Instance(Instance&& other) PF_NOEXCEPT : m_instance(other.m_instance) {
+  Instance(Instance&& other) PF_NOEXCEPT : m_instance(other.m_instance),
+                                           m_messenger(other.m_messenger) {
     other.m_instance = VK_NULL_HANDLE;
+    other.m_messenger = VK_NULL_HANDLE;
   }
 
   /**
@@ -498,11 +583,11 @@ public:
   Instance&
   operator=(Instance&& other) PF_NOEXCEPT {
     if (this != &other) {
-      if (m_instance != VK_NULL_HANDLE) {
-        vkDestroyInstance(m_instance, nullptr);
-      }
+      destroy_();
       m_instance = other.m_instance;
+      m_messenger = other.m_messenger;
       other.m_instance = VK_NULL_HANDLE;
+      other.m_messenger = VK_NULL_HANDLE;
     }
     return *this;
   }
@@ -552,12 +637,127 @@ public:
   }
 
 private:
+  void
+  destroy_() PF_NOEXCEPT {
+    if (m_messenger != VK_NULL_HANDLE) {
+      vkDestroyDebugUtilsMessengerEXT(m_instance, m_messenger, nullptr);
+      m_messenger = VK_NULL_HANDLE;
+    }
+    if (m_instance != VK_NULL_HANDLE) {
+      vkDestroyInstance(m_instance, nullptr);
+      m_instance = VK_NULL_HANDLE;
+    }
+  }
+
   VkInstance m_instance{VK_NULL_HANDLE};
+  VkDebugUtilsMessengerEXT m_messenger{VK_NULL_HANDLE};
 };
 
 } // namespace pf::gpu
 
 namespace pf::gpu {
+
+[[nodiscard]] bool
+debug_utils_extension_available() {
+  std::uint32_t count = 0;
+  throw_on_failure(vkEnumerateInstanceExtensionProperties(nullptr, &count, nullptr));
+  if (count == 0) {
+    return false;
+  }
+
+  constexpr std::size_t max_extensions = 256;
+  std::array<VkExtensionProperties, max_extensions> extensions{};
+  std::uint32_t query_count =
+      static_cast<std::uint32_t>(std::min<std::size_t>(count, max_extensions));
+  const auto result =
+      vkEnumerateInstanceExtensionProperties(nullptr, &query_count, extensions.data());
+  if (result != VK_SUCCESS && result != VK_INCOMPLETE) {
+    throw VulkanError(result, "failed to enumerate instance extensions");
+  }
+
+  for (std::uint32_t i = 0; i < query_count; ++i) {
+    if (std::string_view{extensions[i].extensionName} ==
+        VK_EXT_DEBUG_UTILS_EXTENSION_NAME) {
+      return true;
+    }
+  }
+  return false;
+}
+
+static_assert(std::is_trivially_copyable_v<log::LoggerRef>,
+              "validation logger must be atomically replaceable");
+
+inline std::atomic<std::size_t> g_validation_errors{0};
+inline std::atomic<ValidationErrorHandler> g_validation_error_handler{nullptr};
+inline log::ConsoleBackend g_default_validation_backend{};
+inline std::atomic<log::LoggerRef> g_validation_logger{default_validation_logger()};
+inline std::mutex g_validation_callback_mutex;
+
+[[nodiscard]] constexpr log::Level
+severity_level(VkDebugUtilsMessageSeverityFlagBitsEXT severity) PF_NOEXCEPT {
+  if ((severity & VK_DEBUG_UTILS_MESSAGE_SEVERITY_ERROR_BIT_EXT) != 0) {
+    return log::Level::Error;
+  }
+  if ((severity & VK_DEBUG_UTILS_MESSAGE_SEVERITY_WARNING_BIT_EXT) != 0) {
+    return log::Level::Warning;
+  }
+  if ((severity & VK_DEBUG_UTILS_MESSAGE_SEVERITY_INFO_BIT_EXT) != 0) {
+    return log::Level::Info;
+  }
+  return log::Level::Trace;
+}
+
+VKAPI_ATTR VkBool32 VKAPI_CALL
+validation_messenger_callback(VkDebugUtilsMessageSeverityFlagBitsEXT severity,
+                              VkDebugUtilsMessageTypeFlagsEXT /*type*/,
+                              const VkDebugUtilsMessengerCallbackDataEXT* data,
+                              void* /*user_data*/) noexcept {
+  try {
+    const std::lock_guard lock(g_validation_callback_mutex);
+    const std::string_view message = (data != nullptr && data->pMessage != nullptr)
+                                         ? std::string_view{data->pMessage}
+                                         : std::string_view{};
+    if (!message.empty()) {
+      const auto logger = g_validation_logger.load(std::memory_order_relaxed);
+      logger.log(severity_level(severity), "{}", message);
+    }
+    if ((severity & VK_DEBUG_UTILS_MESSAGE_SEVERITY_ERROR_BIT_EXT) != 0) {
+      g_validation_errors.fetch_add(1, std::memory_order_relaxed);
+      if (const auto handler = g_validation_error_handler.load(std::memory_order_relaxed);
+          handler != nullptr) {
+        handler(message);
+      }
+    }
+    // NOLINTNEXTLINE(bugprone-empty-catch): must not unwind through the Vulkan C ABI
+  } catch (...) {
+  }
+  return VK_FALSE;
+}
+
+[[nodiscard]] std::size_t
+validation_error_count() PF_NOEXCEPT {
+  return g_validation_errors.load(std::memory_order_relaxed);
+}
+
+void
+reset_validation_error_count() PF_NOEXCEPT {
+  g_validation_errors.store(0, std::memory_order_relaxed);
+}
+
+ValidationErrorHandler
+set_validation_error_handler(ValidationErrorHandler handler) PF_NOEXCEPT {
+  return g_validation_error_handler.exchange(handler, std::memory_order_relaxed);
+}
+
+[[nodiscard]] log::LoggerRef
+default_validation_logger() noexcept {
+  return g_default_validation_backend;
+}
+
+log::LoggerRef
+set_validation_logger(log::LoggerRef logger) PF_NOEXCEPT {
+  return g_validation_logger.exchange(logger, std::memory_order_relaxed);
+}
 
 [[nodiscard]] DeviceLimits
 from_native(const VkPhysicalDeviceLimits& limits) PF_NOEXCEPT {
