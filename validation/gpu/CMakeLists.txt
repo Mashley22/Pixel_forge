@@ -76,3 +76,37 @@ add_executable(test_command
 )
 
 add_gpu_unit_test(test_command)
+
+# Deliberately failing case: run via the JUnit checker below rather than catch_discover_tests.
+add_executable(test_validation_listener
+  test_validation_listener.cpp
+  ../helpers/vulkan_validation_listener.cpp
+)
+
+target_link_libraries(test_validation_listener
+  PRIVATE
+    PixelForge_gpu_lib
+    Catch2::Catch2WithMain
+    PixelForge_validation_helpers
+)
+
+target_compile_options(test_validation_listener
+  PRIVATE
+    ${PEDANTIC_COMPILE_OPTIONS}
+    -Wno-double-promotion
+    -Wno-c2y-extensions
+)
+
+find_package(Python3 REQUIRED COMPONENTS Interpreter)
+
+add_test(NAME validation_listener_junit
+  COMMAND Python3::Interpreter
+    ${CMAKE_CURRENT_LIST_DIR}/../../tools/check_validation_listener_junit.py
+    $<TARGET_FILE:test_validation_listener>
+)
+
+if(PIXELFORGE_SANITIZE_ADDRESS)
+  set_tests_properties(validation_listener_junit
+    PROPERTIES ENVIRONMENT "ASAN_OPTIONS=detect_leaks=0"
+  )
+endif()

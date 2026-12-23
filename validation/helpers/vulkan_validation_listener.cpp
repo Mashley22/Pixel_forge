@@ -3,6 +3,7 @@
 #include <cstddef>
 #include <cstdint>
 #include <exception>
+#include <iostream>
 #include <mutex>
 #include <string>
 #include <string_view>
@@ -45,6 +46,11 @@ report_validation_error(std::string_view message) {
   }
 }
 
+void
+report_unattributed_error(std::string_view message) {
+  std::cerr << "Vulkan validation error (outside test case): " << message << '\n';
+}
+
 class PendingErrorQueue {
 public:
   void
@@ -64,8 +70,9 @@ public:
     }
   }
 
+  template <typename Sink>
   void
-  flush() {
+  flush(Sink&& sink) {
     for (;;) {
       std::string message;
       {
@@ -84,7 +91,7 @@ public:
           --m_count;
         }
       }
-      report_validation_error(message);
+      sink(message);
     }
   }
 
@@ -117,37 +124,56 @@ public:
   }
 
   ~VulkanValidationListener() override {
+    flush_unattributed();
     pf::gpu::set_validation_error_handler(m_previous);
-    pf::gpu::reset_validation_error_count();
   }
 
   void
-  testCasePartialStarting(Catch::TestCaseInfo const&, std::uint64_t) override {
-    g_pending_errors.flush();
-    pf::gpu::reset_validation_error_count();
+  testCaseStarting(Catch::TestCaseInfo const&) override {
+    // Errors left from the previous test case's teardown cannot be attributed
+    // to the upcoming test case, so drain them before its fixture is built.
+    flush_unattributed();
+  }
+
+  void
+  sectionStarting(Catch::SectionInfo const&) override {
+    ++m_active_sections;
   }
 
   void
   sectionEnded(Catch::SectionStats const&) override {
-    // Emitted while the test thread is still inside runCurrentTest(), so
-    // Catch2 includes these assertion failures in the test case totals.
-    g_pending_errors.flush();
+    if (m_active_sections == 0) {
+      return;
+    }
+    --m_active_sections;
+    // Listeners run before reporters for sectionEnded, so the cumulative
+    // reporter still has the current test's section on its stack and attributes
+    // these assertion failures to the right test case.
+    g_pending_errors.flush(
+        [](std::string_view message) { report_validation_error(message); });
+    pf::gpu::reset_validation_error_count();
   }
 
   void
   testCasePartialEnded(Catch::TestCaseStats const&, std::uint64_t) override {
-    g_pending_errors.flush();
-    pf::gpu::reset_validation_error_count();
+    flush_unattributed();
   }
 
   void
   testRunEnded(Catch::TestRunStats const&) override {
-    g_pending_errors.flush();
-    pf::gpu::reset_validation_error_count();
+    flush_unattributed();
   }
 
 private:
+  static void
+  flush_unattributed() {
+    g_pending_errors.flush(
+        [](std::string_view message) { report_unattributed_error(message); });
+    pf::gpu::reset_validation_error_count();
+  }
+
   pf::gpu::ValidationErrorHandler m_previous{nullptr};
+  std::size_t m_active_sections{0};
 };
 
 CATCH_REGISTER_LISTENER(VulkanValidationListener);
