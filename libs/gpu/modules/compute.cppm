@@ -400,12 +400,12 @@ public:
   /**
    *@brief Bind @p buffer to @p binding in the descriptor set at @p index
    *
-   *@pre @p index is less than N, @p binding is less than the shader's storage
-   * binding count, and @p buffer is not null, is bound to memory, and has
-   * StorageBuffer usage
+   *@pre @p buffer is not null, is bound to memory, and has StorageBuffer
+   * usage, @p binding is less than the shader's storage binding count, and
+   * @p index is less than N
    */
   void
-  update(std::size_t index, std::uint32_t binding, const Buffer& buffer) const {
+  update(const Buffer& buffer, std::uint32_t binding, std::size_t index) const {
     PF_REQUIRE(index < N, "descriptor set index is out of range");
     PF_REQUIRE(m_sets[index] != VK_NULL_HANDLE, "descriptor set handle is null");
     PF_REQUIRE(binding < m_storage_bindings, "descriptor binding is out of range");
