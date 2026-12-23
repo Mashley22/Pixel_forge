@@ -388,6 +388,38 @@ find_class(const DeviceMemoryProperties& properties,
            std::uint32_t allowed_classes = all_classes) PF_NOEXCEPT;
 
 /**
+ *@brief Best memory class for host-to-device staging copies
+ *
+ * Prefers uncached host-visible coherent memory (write-combined, avoids host
+ * cache pollution), then unified coherent+cached memory, then uncached
+ * non-coherent memory, then cached non-coherent memory. Returns std::nullopt
+ * when no class in @p allowed_classes is host visible.
+ *
+ *@param properties memory properties to search
+ *@param allowed_classes bitmask of permitted class indices, e.g.
+ * VkMemoryRequirements::memoryTypeBits
+ */
+[[nodiscard]] constexpr std::optional<MemoryClass>
+find_upload_staging_class(const DeviceMemoryProperties& properties,
+                          std::uint32_t allowed_classes = all_classes) PF_NOEXCEPT;
+
+/**
+ *@brief Best memory class for device-to-host staging copies
+ *
+ * Prefers host-visible cached memory for read-back (non-coherent with
+ * explicit invalidate(), or unified coherent+cached), then falls back to
+ * uncached host-visible coherent memory and any other host-visible class.
+ * Returns std::nullopt when no class in @p allowed_classes is host visible.
+ *
+ *@param properties memory properties to search
+ *@param allowed_classes bitmask of permitted class indices, e.g.
+ * VkMemoryRequirements::memoryTypeBits
+ */
+[[nodiscard]] constexpr std::optional<MemoryClass>
+find_download_staging_class(const DeviceMemoryProperties& properties,
+                            std::uint32_t allowed_classes = all_classes) PF_NOEXCEPT;
+
+/**
  *@brief Memory a resource needs: allocation size, permitted memory classes,
  * and binding offset alignment, mirroring the usable parts of
  * VkMemoryRequirements
@@ -861,7 +893,8 @@ public:
   /**
    *@brief Make device writes visible to the mapped host range
    *
-   * Unnecessary but legal for host-coherent memory.
+   * Necessary for memory without HostCoherent; unnecessary but legal for
+   * host-coherent memory.
    *
    *@pre the buffer memory is mapped
    */
@@ -871,7 +904,7 @@ public:
 
     if ((m_memory_class.flags() &
          MemoryPropertyFlags(MemoryPropertyFlagBits::HostCoherent))
-            .val() != 0) {
+            .val() == 0) {
       const VkMappedMemoryRange range{VK_STRUCTURE_TYPE_MAPPED_MEMORY_RANGE,
                                       nullptr,
                                       m_memory,
@@ -1060,6 +1093,67 @@ find_class(const DeviceMemoryProperties& properties,
     }
   }
   return std::nullopt;
+}
+
+[[nodiscard]] constexpr std::optional<MemoryClass>
+find_class_excluding(const DeviceMemoryProperties& properties,
+                     MemoryPropertyFlags required,
+                     MemoryPropertyFlags excluded,
+                     std::uint32_t allowed_classes) PF_NOEXCEPT {
+  for (std::uint32_t i = 0; i < properties.class_count(); ++i) {
+    if ((allowed_classes & (1u << i)) == 0u) {
+      continue;
+    }
+    const auto flags = properties.memory_class(i).flags();
+    if ((flags & required) == required && (flags & excluded).val() == 0u) {
+      return properties.memory_class(i);
+    }
+  }
+  return std::nullopt;
+}
+
+[[nodiscard]] constexpr std::optional<MemoryClass>
+find_upload_staging_class(const DeviceMemoryProperties& properties,
+                          std::uint32_t allowed_classes) PF_NOEXCEPT {
+  constexpr MemoryPropertyFlags visible{MemoryPropertyFlagBits::HostVisible};
+  constexpr MemoryPropertyFlags coherent{MemoryPropertyFlagBits::HostCoherent};
+  constexpr MemoryPropertyFlags cached{MemoryPropertyFlagBits::HostCached};
+
+  if (const auto found =
+          find_class_excluding(properties, visible | coherent, cached, allowed_classes)) {
+    return found;
+  }
+  if (const auto found =
+          find_class(properties, visible | coherent | cached, allowed_classes)) {
+    return found;
+  }
+  if (const auto found =
+          find_class_excluding(properties, visible, cached, allowed_classes)) {
+    return found;
+  }
+  return find_class(properties, visible | cached, allowed_classes);
+}
+
+[[nodiscard]] constexpr std::optional<MemoryClass>
+find_download_staging_class(const DeviceMemoryProperties& properties,
+                            std::uint32_t allowed_classes) PF_NOEXCEPT {
+  constexpr MemoryPropertyFlags visible{MemoryPropertyFlagBits::HostVisible};
+  constexpr MemoryPropertyFlags coherent{MemoryPropertyFlagBits::HostCoherent};
+  constexpr MemoryPropertyFlags cached{MemoryPropertyFlagBits::HostCached};
+
+  if (const auto found =
+          find_class_excluding(properties, visible | cached, coherent, allowed_classes)) {
+    return found;
+  }
+  if (const auto found =
+          find_class(properties, visible | coherent | cached, allowed_classes)) {
+    return found;
+  }
+  if (const auto found =
+          find_class_excluding(properties, visible | coherent, cached, allowed_classes)) {
+    return found;
+  }
+  return find_class(properties, visible, allowed_classes);
 }
 
 [[nodiscard]] TimelineSemaphore::ticket_t
