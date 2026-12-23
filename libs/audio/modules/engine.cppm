@@ -23,46 +23,28 @@ PF_TEST_EXPORT
 class Ticket {
 public:
   [[nodiscard]] bool
-  is_free() const PF_NOEXCEPT {
-    return is_free_val(m_ticket.load(std::memory_order::acquire));
+  is_playing() const PF_NOEXCEPT {
+    return is_playing_val(m_ticket.load(std::memory_order::acquire));
   }
 
-  [[nodiscard]] std::optional<std::uint32_t>
+  std::optional<std::uint32_t>
   try_acquire() PF_NOEXCEPT {
-    std::uint64_t ticket = m_ticket.load(std::memory_order::acquire);
+    std::size_t ticket = m_ticket.load(std::memory_order::acquire);
+    PF_REQUIRE(!is_playing_val(ticket));
+    std::size_t old_generation = generation_of(ticket);
+    std::uint32_t new_generation = next_generation(static_cast<std::uint32_t>(old_generation));
 
-    for (;;) {
-      if (!is_free_val(ticket)) {
-        return std::nullopt;
-      }
-
-      const std::uint32_t generation = next_generation(generation_of(ticket));
-      if (m_ticket.compare_exchange_weak(
-              ticket, generation, std::memory_order::acq_rel)) {
-        return generation;
-      }
+    if (m_ticket.compare_exchange_strong(old_generation, new_generation, std::memory_order::acq_rel)) {
+      return new_generation;
     }
+    return std::nullopt;
   }
-
-  bool
-  release() PF_NOEXCEPT {
-    std::uint64_t ticket = m_ticket.load(std::memory_order::acquire);
-
-    for (;;) {
-      if (is_free_val(ticket)) return false;
-
-      if (m_ticket.compare_exchange_weak(
-              ticket, make_free_val(ticket), std::memory_order::acq_rel)) {
-        return true;
-      }
-    }
-  }
-
-  [[nodiscard]] bool
-  release(std::uint32_t expected_generation) PF_NOEXCEPT {
-    std::uint64_t ticket = expected_generation;
-    return m_ticket.compare_exchange_strong(
-        ticket, make_free_val(ticket), std::memory_order::acq_rel);
+  
+  // Only to be called by the audio thread
+  void
+  mark_as_stopped_playing() PF_NOEXCEPT {
+    const std::uint64_t ticket = m_ticket.load(std::memory_order::acquire);
+    m_ticket.store(make_not_playing_val(ticket), std::memory_order::release);
   }
 
   [[nodiscard]] std::uint32_t
@@ -74,13 +56,13 @@ private:
   static constexpr std::uint64_t free_bit = std::uint64_t{1} << 63;
 
   [[nodiscard]] static constexpr bool
-  is_free_val(std::uint64_t ticket) PF_NOEXCEPT {
+  is_playing_val(std::uint64_t ticket) PF_NOEXCEPT {
     return (ticket & free_bit) != 0;
   }
 
-  [[nodiscard]] static constexpr std::uint64_t
-  make_free_val(std::uint64_t ticket) PF_NOEXCEPT {
-    return ticket | free_bit;
+  [[nodiscard]] static constexpr bool 
+  make_not_playing_val(std::uint64_t ticket) PF_NOEXCEPT {
+    return ~(free_bit) & ticket;
   }
 
   [[nodiscard]] static constexpr std::uint32_t
@@ -98,7 +80,7 @@ private:
 
 PF_TEST_EXPORT
 struct alignas(PF_CACHE_LINE_SIZE) VoiceSlot {
-  Ticket ticket;
+  Ticket ticket{};
   std::uint32_t next{0};
   std::uint32_t slot{0};
   Voice voice{};
@@ -121,7 +103,6 @@ public:
     for (std::size_t i = 0; i < m_size; i++) {
       std::construct_at(&m_pool[i]);
       m_pool[i].next = static_cast<std::uint32_t>(i + 1);
-      PF_REQUIRE(m_pool[i].ticket.release());
     }
     m_pool[m_size - 1].next = invalid_slot;
   }
@@ -134,7 +115,7 @@ public:
 
   ~VoicePool() PF_NOEXCEPT {
     for (std::size_t i = 0; i < m_size; i++) {
-      m_pool[i].ticket.release();
+      PF_REQUIRE(!m_pool[i].ticket.is_playing());
       std::destroy_at(&m_pool[i]);
     }
   }
@@ -165,7 +146,7 @@ public:
   [[nodiscard]] bool
   release(const SoundId& id) PF_NOEXCEPT {
     PF_REQUIRE(id.slot < m_size);
-    if (!m_pool[id.slot].ticket.release(id.generation)) return false;
+
     push_free_(id.slot);
     return true;
   }
