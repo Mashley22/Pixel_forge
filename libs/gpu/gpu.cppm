@@ -8,3 +8,4 @@ export import :queue_families;
 export import :device;
 export import :sync;
 export import :memory;
+export import :compute;

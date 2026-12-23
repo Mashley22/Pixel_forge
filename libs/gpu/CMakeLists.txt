@@ -37,5 +37,6 @@ target_cxx_modules_public(PixelForge_gpu
   modules/device.cppm
   modules/sync.cppm
   modules/memory.cppm
+  modules/compute.cppm
   gpu.cppm
 )
