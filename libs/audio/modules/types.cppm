@@ -14,7 +14,6 @@ import PixelForge.core;
 
 export namespace pf::audio {
 
-
 struct Voice {
   std::byte* data{nullptr};
   std::uint64_t frame_count{0};
