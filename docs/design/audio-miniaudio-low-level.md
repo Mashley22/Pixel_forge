@@ -64,7 +64,11 @@ and wiring PF allocators into miniaudio.
    Every voice renders from a decoded PCM span in Engine-owned storage,
    with a frame cursor, gain, and loop flag. Callers decode whole sources
    with `Decoder::read_pcm_frames` before loading them; no `ma_decoder`
-   ever crosses to the audio thread. All voices live in one fixed-capacity
+   ever crosses to the audio thread. The control thread publishes an
+   immutable `{data, frame_count}` descriptor into the voice slot with a
+   single release atomic store and the audio thread acquire-loads it, so
+   no PCM-loading command is needed and multiple voices can share one
+   descriptor. All voices live in one fixed-capacity
    pool owned by `Engine`. When the pool is full the new trigger is dropped
    (no voice stealing) and a monotonic atomic dropped-trigger counter is
    incremented so drops are observable from the control thread rather than
@@ -93,8 +97,9 @@ and wiring PF allocators into miniaudio.
    decoded at load time into fixed-capacity Engine-owned storage sized at
    construction; a load that exceeds the remaining capacity throws on the
    control thread through the existing `MiniaudioError` policy instead of
-   being silently dropped. Storage is reclaimed when its voice is released
-   and freed with the pool during teardown.
+   being silently dropped. Storage is reclaimed only after the audio
+   thread stops referencing its descriptor (an audio → control retire/ack
+   handoff) and freed with the pool during teardown.
 
 ## Non-negotiable invariants
 
@@ -212,10 +217,11 @@ on top of them.
       ring using `pf::adapters::SPSCRingQueue<Command>` with caller-provided
       `ObjectStorage<Command>` owned by `Engine`: power of two capacity,
       storage outliving the queue, `try_push` / `try_pop` only. Commands
-      (LoadPcm / Play / Stop / SetGain / Seek / SetLooping / Release)
-      form a tagged union carrying `SoundId`; `LoadPcm` transfers an
-      Engine-owned decoded PCM span to the voice slot, and `Play` reserves
-      a `start_frame` field (`0` = start at callback frame 0). If more than one control thread
+      (Play / Stop / SetGain / Seek / SetLooping / Release)
+      form a tagged union carrying `SoundId`; `Play` reserves
+      a `start_frame` field (`0` = start at callback frame 0). Decoded PCM
+      is published separately as an immutable descriptor through a single
+      atomic pointer. If more than one control thread
       can enqueue, switch to `pf::adapters::MPSCRingQueue` instead. Add
       `PixelForge_containers` to the `PixelForge_audio` link interface.
       *Verify:* `validation/audio/test_commands.cpp` — single-threaded ring
