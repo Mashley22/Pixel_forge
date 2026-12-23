@@ -1,6 +1,7 @@
 module;
 
 #include <cstdint>
+#include <optional>
 
 #include <miniaudio.h>
 
@@ -22,12 +23,14 @@ export namespace pf::audio {
  * periodSizeInMilliseconds. data_callback is invoked through
  * Device::dispatch_data_ with a DeviceHandle and @p user_data as its last
  * argument. null_backend selects an explicit {Backend::Null} list with a
- * self-managed context.
+ * self-managed context. An unset device_id selects the default playback
+ * device; set it from DeviceInfo::device_id to open a specific device.
  */
 struct DeviceConfig {
   PcmFormat format{};
   std::uint32_t period_size_ms{0};
   bool null_backend{false};
+  std::optional<DeviceId> device_id{};
   void* user_data{nullptr};
   DataCallback data_callback{nullptr};
 };
@@ -56,6 +59,9 @@ public:
         config.data_callback != nullptr ? &Device::dispatch_data_ : &Device::ignore_data_;
     native_config.pUserData = this;
     native_config.noClip = true;
+    if (config.device_id.has_value()) {
+      native_config.playback.pDeviceID = config.device_id->native_handle();
+    }
 
     if (config.null_backend) {
       const ma_backend backends[] = {ma_backend_null};

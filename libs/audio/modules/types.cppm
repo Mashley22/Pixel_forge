@@ -3,6 +3,8 @@ module;
 #include <array>
 #include <cstddef>
 #include <cstdint>
+#include <cstring>
+#include <type_traits>
 
 #include <miniaudio.h>
 
@@ -172,6 +174,35 @@ from_native(ma_backend backend) PF_NOEXCEPT {
 to_native(Backend backend) PF_NOEXCEPT {
   return static_cast<ma_backend>(backend);
 }
+
+/**
+ *@brief Copyable miniaudio device ID from device enumeration
+ *
+ * Plug into DeviceConfig::device_id to open a specific enumerated device.
+ */
+class DeviceId {
+public:
+  DeviceId() PF_NOEXCEPT { std::memset(&m_native, 0, sizeof(m_native)); }
+
+  explicit DeviceId(const ma_device_id& native) PF_NOEXCEPT {
+    std::memcpy(&m_native, &native, sizeof(m_native));
+  }
+
+  [[nodiscard]] bool
+  operator==(const DeviceId& other) const PF_NOEXCEPT {
+    return ma_device_id_equal(&m_native, &other.m_native) != MA_FALSE;
+  }
+
+  [[nodiscard]] const ma_device_id*
+  native_handle() const PF_NOEXCEPT {
+    return &m_native;
+  }
+
+private:
+  ma_device_id m_native{};
+};
+
+static_assert(std::is_trivially_copyable_v<DeviceId>);
 
 /**
  *@brief Non-owning handle passed to a device data callback

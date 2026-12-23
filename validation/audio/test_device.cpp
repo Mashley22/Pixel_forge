@@ -1,3 +1,4 @@
+#include <array>
 #include <atomic>
 #include <chrono>
 #include <cmath>
@@ -95,4 +96,29 @@ PF_TEST_CASE("device without a data callback can be started", "[audio][device]")
   CHECK(device.is_started());
   device.stop();
   CHECK_FALSE(device.is_started());
+}
+
+PF_TEST_CASE("enumerated device id selects a device", "[audio][device]") {
+  pf::audio::Context context({.backends = {}, .null_backend = true});
+  std::array<pf::audio::DeviceInfo, 2> devices{};
+  REQUIRE(context.playback_devices(devices) == 1);
+  const pf::audio::DeviceId id = devices[0].device_id;
+
+  (void) context.capture_devices(devices);
+
+  pf::audio::Device device({.device_id = id}, &context);
+  REQUIRE(device.native_handle()->playback.pID != nullptr);
+  CHECK(ma_device_id_equal(&device.native_handle()->playback.id, id.native_handle()) !=
+        MA_FALSE);
+
+  device.start();
+  CHECK(device.is_started());
+  device.stop();
+  CHECK_FALSE(device.is_started());
+}
+
+PF_TEST_CASE("device defaults to the backend's default device", "[audio][device]") {
+  pf::audio::Context context({.backends = {}, .null_backend = true});
+  pf::audio::Device device({}, &context);
+  CHECK(device.native_handle()->playback.pID == nullptr);
 }
