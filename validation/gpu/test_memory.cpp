@@ -1,5 +1,6 @@
 #include <algorithm>
 #include <array>
+#include <bitset>
 #include <cstddef>
 #include <cstdint>
 #include <optional>
@@ -24,6 +25,7 @@ using pf::gpu::DeviceMemoryProperties;
 using pf::gpu::download;
 using pf::gpu::find_download_staging_class;
 using pf::gpu::find_upload_staging_class;
+using pf::gpu::memory_class_bits_t;
 using pf::gpu::MemoryClass;
 using pf::gpu::MemoryHeap;
 using pf::gpu::MemoryHeapFlagBits;
@@ -96,9 +98,9 @@ make_memory_properties(std::span<const MemoryPropertyFlags> flags) {
 
 [[nodiscard]] std::optional<MemoryClass>
 find_non_coherent_class(const DeviceMemoryProperties& properties,
-                        std::uint32_t allowed_classes) {
+                        memory_class_bits_t allowed_classes) {
   for (std::uint32_t i = 0; i < properties.class_count(); ++i) {
-    if ((allowed_classes & (1u << i)) == 0u) {
+    if (!allowed_classes[i]) {
       continue;
     }
     const auto flags = properties.memory_class(i).flags();
@@ -148,10 +150,14 @@ find_class_is_constexpr() {
       properties, MemoryPropertyFlags(MemoryPropertyFlagBits::DeviceLocal));
   const auto host_coherent = pf::gpu::find_class(
       properties, MemoryPropertyFlags(MemoryPropertyFlagBits::HostCoherent));
-  const auto restricted = pf::gpu::find_class(
-      properties, MemoryPropertyFlags(MemoryPropertyFlagBits::DeviceLocal), 0b001u);
-  const auto excluded = pf::gpu::find_class(
-      properties, MemoryPropertyFlags(MemoryPropertyFlagBits::DeviceLocal), 0b010u);
+  const auto restricted =
+      pf::gpu::find_class(properties,
+                          MemoryPropertyFlags(MemoryPropertyFlagBits::DeviceLocal),
+                          memory_class_bits_t{"001"});
+  const auto excluded =
+      pf::gpu::find_class(properties,
+                          MemoryPropertyFlags(MemoryPropertyFlagBits::DeviceLocal),
+                          memory_class_bits_t{"010"});
 
   return device_local.has_value() && device_local->index() == 0u &&
          (device_local->flags() &
@@ -269,13 +275,17 @@ PF_TEST_CASE("find memory class on synthetic properties", "[gpu]") {
   REQUIRE(any_class.has_value());
   CHECK(any_class->index() == 0u);
 
-  const auto restricted = pf::gpu::find_class(
-      properties, MemoryPropertyFlags(MemoryPropertyFlagBits::DeviceLocal), 0b010u);
+  const auto restricted =
+      pf::gpu::find_class(properties,
+                          MemoryPropertyFlags(MemoryPropertyFlagBits::DeviceLocal),
+                          memory_class_bits_t{"010"});
   REQUIRE(restricted.has_value());
   CHECK(restricted->index() == 1u);
 
-  const auto excluded = pf::gpu::find_class(
-      properties, MemoryPropertyFlags(MemoryPropertyFlagBits::DeviceLocal), 0b100u);
+  const auto excluded =
+      pf::gpu::find_class(properties,
+                          MemoryPropertyFlags(MemoryPropertyFlagBits::DeviceLocal),
+                          memory_class_bits_t{"100"});
   CHECK_FALSE(excluded.has_value());
 }
 
@@ -288,7 +298,7 @@ staging_class_helpers_are_constexpr() {
   const auto download = find_download_staging_class(properties);
   return upload.has_value() && upload->index() == 1u && download.has_value() &&
          download->index() == 0u &&
-         !find_upload_staging_class(properties, 0b100u).has_value();
+         !find_upload_staging_class(properties, memory_class_bits_t{"100"}).has_value();
 }
 
 static_assert(staging_class_helpers_are_constexpr());
@@ -306,19 +316,23 @@ PF_TEST_CASE("upload staging class preference and fallback", "[gpu]") {
   REQUIRE(ideal.has_value());
   CHECK(ideal->index() == 3u);
 
-  const auto unified = find_upload_staging_class(properties, 0b00100u);
+  const auto unified =
+      find_upload_staging_class(properties, memory_class_bits_t{"00100"});
   REQUIRE(unified.has_value());
   CHECK(unified->index() == 2u);
 
-  const auto non_coherent = find_upload_staging_class(properties, 0b00011u);
+  const auto non_coherent =
+      find_upload_staging_class(properties, memory_class_bits_t{"00011"});
   REQUIRE(non_coherent.has_value());
   CHECK(non_coherent->index() == 1u);
 
-  const auto cached_fallback = find_upload_staging_class(properties, 0b00001u);
+  const auto cached_fallback =
+      find_upload_staging_class(properties, memory_class_bits_t{"00001"});
   REQUIRE(cached_fallback.has_value());
   CHECK(cached_fallback->index() == 0u);
 
-  CHECK_FALSE(find_upload_staging_class(properties, 0b10000u).has_value());
+  CHECK_FALSE(
+      find_upload_staging_class(properties, memory_class_bits_t{"10000"}).has_value());
   CHECK_FALSE(find_upload_staging_class(DeviceMemoryProperties{}).has_value());
 }
 
@@ -335,19 +349,23 @@ PF_TEST_CASE("download staging class preference and fallback", "[gpu]") {
   REQUIRE(ideal.has_value());
   CHECK(ideal->index() == 2u);
 
-  const auto unified = find_download_staging_class(properties, 0b00010u);
+  const auto unified =
+      find_download_staging_class(properties, memory_class_bits_t{"00010"});
   REQUIRE(unified.has_value());
   CHECK(unified->index() == 1u);
 
-  const auto no_cached = find_download_staging_class(properties, 0b00001u);
+  const auto no_cached =
+      find_download_staging_class(properties, memory_class_bits_t{"00001"});
   REQUIRE(no_cached.has_value());
   CHECK(no_cached->index() == 0u);
 
-  const auto any_visible = find_download_staging_class(properties, 0b01000u);
+  const auto any_visible =
+      find_download_staging_class(properties, memory_class_bits_t{"01000"});
   REQUIRE(any_visible.has_value());
   CHECK(any_visible->index() == 3u);
 
-  CHECK_FALSE(find_download_staging_class(properties, 0b10000u).has_value());
+  CHECK_FALSE(
+      find_download_staging_class(properties, memory_class_bits_t{"10000"}).has_value());
   CHECK_FALSE(find_download_staging_class(DeviceMemoryProperties{}).has_value());
 }
 
@@ -588,7 +606,7 @@ PF_TEST_CASE("buffer creation and move", "[gpu]") {
   CHECK_FALSE(buffer.is_bound());
   const auto requirements = buffer.memory_requirements();
   CHECK(requirements.size_bytes >= 4096);
-  CHECK(requirements.class_index_bits != 0);
+  CHECK(requirements.class_index_bits.any());
 
   Buffer moved{std::move(buffer)};
   CHECK(moved.size_bytes() == 4096);
@@ -978,7 +996,7 @@ PF_TEST_CASE("memory reservation rejects unsatisfiable properties", "[gpu]") {
   const Reservation::Desc unpermitted_desc{
       .size_bytes = 256,
       .memory = MemoryPropertyFlags(MemoryPropertyFlagBits::DeviceLocal),
-      .class_index_bits = 0};
+      .class_index_bits = {}};
   REQUIRE_THROWS_AS((Reservation{result->device, unpermitted_desc}), pf::Exception);
 }
 

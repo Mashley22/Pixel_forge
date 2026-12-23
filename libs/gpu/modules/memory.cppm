@@ -2,6 +2,7 @@ module;
 
 #include <algorithm>
 #include <array>
+#include <bitset>
 #include <cstddef>
 #include <cstdint>
 #include <cstring>
@@ -364,9 +365,14 @@ private:
 };
 
 /**
- *@brief Bitmask allowing every memory class index
+ *@brief Set of permitted memory class indices
  */
-constexpr std::uint32_t all_classes = 0xFFFFFFFFu;
+using memory_class_bits_t = std::bitset<DeviceMemoryProperties::max_classes>;
+
+/**
+ *@brief Bit set allowing every memory class index
+ */
+constexpr memory_class_bits_t all_classes{~std::uint64_t{0}};
 
 /**
  *@brief First memory class whose properties include all of @p required, if any
@@ -377,7 +383,7 @@ constexpr std::uint32_t all_classes = 0xFFFFFFFFu;
  *
  *@param properties memory properties to search
  *@param required property bits every candidate class must have
- *@param allowed_classes bitmask of permitted class indices, e.g.
+ *@param allowed_classes set of permitted class indices, e.g. from
  * VkMemoryRequirements::memoryTypeBits
  *@return the first matching memory class, or std::nullopt when no class
  * satisfies the constraints
@@ -385,7 +391,7 @@ constexpr std::uint32_t all_classes = 0xFFFFFFFFu;
 [[nodiscard]] constexpr std::optional<MemoryClass>
 find_class(const DeviceMemoryProperties& properties,
            MemoryPropertyFlags required,
-           std::uint32_t allowed_classes = all_classes) PF_NOEXCEPT;
+           memory_class_bits_t allowed_classes = all_classes) PF_NOEXCEPT;
 
 /**
  *@brief Best memory class for host-to-device staging copies
@@ -396,12 +402,12 @@ find_class(const DeviceMemoryProperties& properties,
  * when no class in @p allowed_classes is host visible.
  *
  *@param properties memory properties to search
- *@param allowed_classes bitmask of permitted class indices, e.g.
+ *@param allowed_classes set of permitted class indices, e.g. from
  * VkMemoryRequirements::memoryTypeBits
  */
 [[nodiscard]] constexpr std::optional<MemoryClass>
 find_upload_staging_class(const DeviceMemoryProperties& properties,
-                          std::uint32_t allowed_classes = all_classes) PF_NOEXCEPT;
+                          memory_class_bits_t allowed_classes = all_classes) PF_NOEXCEPT;
 
 /**
  *@brief Best memory class for device-to-host staging copies
@@ -412,12 +418,13 @@ find_upload_staging_class(const DeviceMemoryProperties& properties,
  * Returns std::nullopt when no class in @p allowed_classes is host visible.
  *
  *@param properties memory properties to search
- *@param allowed_classes bitmask of permitted class indices, e.g.
+ *@param allowed_classes set of permitted class indices, e.g. from
  * VkMemoryRequirements::memoryTypeBits
  */
 [[nodiscard]] constexpr std::optional<MemoryClass>
 find_download_staging_class(const DeviceMemoryProperties& properties,
-                            std::uint32_t allowed_classes = all_classes) PF_NOEXCEPT;
+                            memory_class_bits_t allowed_classes = all_classes)
+    PF_NOEXCEPT;
 
 /**
  *@brief Memory a resource needs: allocation size, permitted memory classes,
@@ -426,7 +433,7 @@ find_download_staging_class(const DeviceMemoryProperties& properties,
  */
 struct MemoryRequirements {
   std::uint64_t size_bytes{0};
-  std::uint32_t class_index_bits{0};
+  memory_class_bits_t class_index_bits{};
   std::uint64_t alignment_bytes{1};
 };
 
@@ -454,7 +461,7 @@ public:
   struct Desc {
     std::uint64_t size_bytes{0};
     MemoryPropertyFlags memory{MemoryPropertyFlagBits::None};
-    std::uint32_t class_index_bits{all_classes};
+    memory_class_bits_t class_index_bits{all_classes};
   };
 
   /**
@@ -723,9 +730,10 @@ public:
 
     VkMemoryRequirements native_requirements{};
     vkGetBufferMemoryRequirements(m_device, m_buffer, &native_requirements);
-    m_requirements = MemoryRequirements{native_requirements.size,
-                                        native_requirements.memoryTypeBits,
-                                        native_requirements.alignment};
+    m_requirements =
+        MemoryRequirements{native_requirements.size,
+                           memory_class_bits_t{native_requirements.memoryTypeBits},
+                           native_requirements.alignment};
   }
 
   /**
@@ -831,7 +839,7 @@ public:
     PF_REQUIRE(offset_bytes % m_requirements.alignment_bytes == 0,
                "buffer offset is not aligned to its memory requirements");
     const MemoryClass memory_class = reservation.memory_class();
-    PF_REQUIRE((m_requirements.class_index_bits & (1u << memory_class.index())) != 0,
+    PF_REQUIRE(m_requirements.class_index_bits[memory_class.index()],
                "reservation memory class is not permitted for this buffer");
     if ((memory_class.flags() & MemoryPropertyFlags(MemoryPropertyFlagBits::HostVisible))
             .val() != 0) {
@@ -1130,9 +1138,9 @@ Reservation::commit(const LogicalDevice& device,
 [[nodiscard]] constexpr std::optional<MemoryClass>
 find_class(const DeviceMemoryProperties& properties,
            MemoryPropertyFlags required,
-           std::uint32_t allowed_classes) PF_NOEXCEPT {
+           memory_class_bits_t allowed_classes) PF_NOEXCEPT {
   for (std::uint32_t i = 0; i < properties.class_count(); ++i) {
-    if ((allowed_classes & (1u << i)) == 0u) {
+    if (!allowed_classes[i]) {
       continue;
     }
     const auto flags = properties.memory_class(i).flags() & required;
@@ -1147,9 +1155,9 @@ find_class(const DeviceMemoryProperties& properties,
 find_class_excluding(const DeviceMemoryProperties& properties,
                      MemoryPropertyFlags required,
                      MemoryPropertyFlags excluded,
-                     std::uint32_t allowed_classes) PF_NOEXCEPT {
+                     memory_class_bits_t allowed_classes) PF_NOEXCEPT {
   for (std::uint32_t i = 0; i < properties.class_count(); ++i) {
-    if ((allowed_classes & (1u << i)) == 0u) {
+    if (!allowed_classes[i]) {
       continue;
     }
     const auto flags = properties.memory_class(i).flags();
@@ -1162,7 +1170,7 @@ find_class_excluding(const DeviceMemoryProperties& properties,
 
 [[nodiscard]] constexpr std::optional<MemoryClass>
 find_upload_staging_class(const DeviceMemoryProperties& properties,
-                          std::uint32_t allowed_classes) PF_NOEXCEPT {
+                          memory_class_bits_t allowed_classes) PF_NOEXCEPT {
   constexpr MemoryPropertyFlags visible{MemoryPropertyFlagBits::HostVisible};
   constexpr MemoryPropertyFlags coherent{MemoryPropertyFlagBits::HostCoherent};
   constexpr MemoryPropertyFlags cached{MemoryPropertyFlagBits::HostCached};
@@ -1184,7 +1192,7 @@ find_upload_staging_class(const DeviceMemoryProperties& properties,
 
 [[nodiscard]] constexpr std::optional<MemoryClass>
 find_download_staging_class(const DeviceMemoryProperties& properties,
-                            std::uint32_t allowed_classes) PF_NOEXCEPT {
+                            memory_class_bits_t allowed_classes) PF_NOEXCEPT {
   constexpr MemoryPropertyFlags visible{MemoryPropertyFlagBits::HostVisible};
   constexpr MemoryPropertyFlags coherent{MemoryPropertyFlagBits::HostCoherent};
   constexpr MemoryPropertyFlags cached{MemoryPropertyFlagBits::HostCached};
