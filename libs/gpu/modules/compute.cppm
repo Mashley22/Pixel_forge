@@ -22,54 +22,83 @@ import :sync;
 export namespace pf::gpu {
 
 /**
- *@brief Owning handle to a SPIR-V shader module
+ *@brief Owning handle to a SPIR-V shader module and its descriptor layout
  *
- * Owns the VkShaderModule created from SPIR-V words and remembers its entry
- * point and local workgroup size. The owner is singular and the handle may be
- * moved; destruction destroys the shader module and must not overlap device
- * execution using it. The shader must not outlive its logical device.
+ * Owns the VkShaderModule created from SPIR-V words and the
+ * VkDescriptorSetLayout matching the shader's declared storage-buffer
+ * bindings, and remembers its entry point and local workgroup size. The owner
+ * is singular and the handle may be moved; destruction releases both Vulkan
+ * objects and must not overlap device execution using them. The shader must
+ * not outlive its logical device.
  */
 class Shader {
 public:
   static constexpr std::size_t max_entry_point_size = 64;
+  static constexpr std::uint32_t max_storage_bindings = 8;
 
   struct Desc {
     std::span<const std::uint32_t> spirv;
     std::uint32_t local_size_x{1};
+    std::uint32_t storage_bindings{1};
     std::string_view entry_point{"main"};
   };
 
   /**
-   *@brief Create a shader module on @p device
+   *@brief Create a shader module and its descriptor layout on @p device
+   *
+   * Storage-buffer bindings are indexed contiguously from 0 up to
+   * storage_bindings - 1.
    *
    *@pre @p device is not null, @p desc.spirv is non-empty, local_size_x
-   * matches the SPIR-V module's LocalSize, and @p desc.entry_point is
-   * non-empty and shorter than max_entry_point_size
+   * matches the SPIR-V module's LocalSize, storage_bindings is positive and
+   * at most max_storage_bindings and matches the SPIR-V module's bindings,
+   * and @p desc.entry_point is non-empty and shorter than max_entry_point_size
    */
   explicit Shader(const LogicalDevice& device, const Desc& desc)
-    : m_device(device.native_handle()), m_local_size_x(desc.local_size_x) {
+    : m_device(device.native_handle()), m_local_size_x(desc.local_size_x),
+      m_storage_bindings(desc.storage_bindings) {
     PF_REQUIRE(!device.is_null(), "logical device handle is null");
     PF_REQUIRE(!desc.spirv.empty(), "shader SPIR-V is empty");
     PF_REQUIRE(desc.local_size_x > 0, "shader local size is zero");
+    PF_REQUIRE(desc.storage_bindings > 0 && desc.storage_bindings <= max_storage_bindings,
+               "shader storage binding count is out of range");
     PF_REQUIRE(!desc.entry_point.empty() &&
                    desc.entry_point.size() < max_entry_point_size,
                "shader entry point is empty or too long");
 
-    std::copy(desc.entry_point.begin(), desc.entry_point.end(), m_entry_point.begin());
-    const VkShaderModuleCreateInfo create_info{
-        VK_STRUCTURE_TYPE_SHADER_MODULE_CREATE_INFO,
-        nullptr,
-        0,
-        desc.spirv.size_bytes(),
-        desc.spirv.data()};
-    throw_on_failure(vkCreateShaderModule(m_device, &create_info, nullptr, &m_shader));
-  }
+    try {
+      std::copy(desc.entry_point.begin(), desc.entry_point.end(), m_entry_point.begin());
+      const VkShaderModuleCreateInfo create_info{
+          VK_STRUCTURE_TYPE_SHADER_MODULE_CREATE_INFO,
+          nullptr,
+          0,
+          desc.spirv.size_bytes(),
+          desc.spirv.data()};
+      throw_on_failure(vkCreateShaderModule(m_device, &create_info, nullptr, &m_shader));
 
-  ~Shader() {
-    if (m_shader != VK_NULL_HANDLE) {
-      vkDestroyShaderModule(m_device, m_shader, nullptr);
+      std::array<VkDescriptorSetLayoutBinding, max_storage_bindings> bindings{};
+      for (std::uint32_t i = 0; i < desc.storage_bindings; ++i) {
+        bindings[i] = {i,
+                       VK_DESCRIPTOR_TYPE_STORAGE_BUFFER,
+                       1,
+                       VK_SHADER_STAGE_COMPUTE_BIT,
+                       nullptr};
+      }
+      const VkDescriptorSetLayoutCreateInfo layout_info{
+          VK_STRUCTURE_TYPE_DESCRIPTOR_SET_LAYOUT_CREATE_INFO,
+          nullptr,
+          0,
+          desc.storage_bindings,
+          bindings.data()};
+      throw_on_failure(
+          vkCreateDescriptorSetLayout(m_device, &layout_info, nullptr, &m_set_layout));
+    } catch (...) {
+      destroy_();
+      throw;
     }
   }
+
+  ~Shader() { destroy_(); }
 
   Shader(const Shader&) PF_NOEXCEPT = delete;
   Shader&
@@ -77,21 +106,23 @@ public:
 
   Shader(Shader&& other) PF_NOEXCEPT : m_device(other.m_device),
                                        m_shader(other.m_shader),
+                                       m_set_layout(other.m_set_layout),
                                        m_entry_point(other.m_entry_point),
-                                       m_local_size_x(other.m_local_size_x) {
+                                       m_local_size_x(other.m_local_size_x),
+                                       m_storage_bindings(other.m_storage_bindings) {
     other.reset_();
   }
 
   Shader&
   operator=(Shader&& other) PF_NOEXCEPT {
     if (this != &other) {
-      if (m_shader != VK_NULL_HANDLE) {
-        vkDestroyShaderModule(m_device, m_shader, nullptr);
-      }
+      destroy_();
       m_device = other.m_device;
       m_shader = other.m_shader;
+      m_set_layout = other.m_set_layout;
       m_entry_point = other.m_entry_point;
       m_local_size_x = other.m_local_size_x;
+      m_storage_bindings = other.m_storage_bindings;
       other.reset_();
     }
     return *this;
@@ -100,6 +131,11 @@ public:
   [[nodiscard]] constexpr VkShaderModule
   native_module() const PF_NOEXCEPT {
     return m_shader;
+  }
+
+  [[nodiscard]] constexpr VkDescriptorSetLayout
+  native_descriptor_layout() const PF_NOEXCEPT {
+    return m_set_layout;
   }
 
   [[nodiscard]] constexpr const char*
@@ -112,6 +148,11 @@ public:
     return m_local_size_x;
   }
 
+  [[nodiscard]] constexpr std::uint32_t
+  storage_bindings() const PF_NOEXCEPT {
+    return m_storage_bindings;
+  }
+
   [[nodiscard]] constexpr bool
   is_null() const PF_NOEXCEPT {
     return m_shader == VK_NULL_HANDLE;
@@ -119,27 +160,42 @@ public:
 
 private:
   void
+  destroy_() PF_NOEXCEPT {
+    if (m_set_layout != VK_NULL_HANDLE) {
+      vkDestroyDescriptorSetLayout(m_device, m_set_layout, nullptr);
+    }
+    if (m_shader != VK_NULL_HANDLE) {
+      vkDestroyShaderModule(m_device, m_shader, nullptr);
+    }
+    reset_();
+  }
+
+  void
   reset_() PF_NOEXCEPT {
     m_device = VK_NULL_HANDLE;
     m_shader = VK_NULL_HANDLE;
+    m_set_layout = VK_NULL_HANDLE;
     m_entry_point = {};
     m_local_size_x = 1;
+    m_storage_bindings = 1;
   }
 
   VkDevice m_device{VK_NULL_HANDLE};
   VkShaderModule m_shader{VK_NULL_HANDLE};
+  VkDescriptorSetLayout m_set_layout{VK_NULL_HANDLE};
   std::array<char, max_entry_point_size> m_entry_point{};
   std::uint32_t m_local_size_x{1};
+  std::uint32_t m_storage_bindings{1};
 };
 
 /**
- *@brief Owning handle to a compute pipeline and its descriptor set layout
+ *@brief Owning handle to a compute pipeline built from a shader
  *
- * Builds a VkDescriptorSetLayout with one storage-buffer binding at binding
- * 0, a VkPipelineLayout, and a VkComputePipeline from @p shader. The owner is
- * singular and the handle may be moved; destruction releases the Vulkan
- * objects and must not overlap device execution using them. The pipeline
- * must not outlive @p shader or its logical device.
+ * Uses the shader's descriptor set layout and creates a VkPipelineLayout and
+ * VkComputePipeline. The owner is singular and the handle may be moved;
+ * destruction releases the Vulkan objects and must not overlap device
+ * execution using them. The pipeline must not outlive @p shader or its
+ * logical device.
  */
 class Pipeline {
 public:
@@ -149,19 +205,13 @@ public:
     PF_REQUIRE(!shader.is_null(), "shader handle is null");
 
     try {
-      const VkDescriptorSetLayoutBinding binding{
-          0, VK_DESCRIPTOR_TYPE_STORAGE_BUFFER, 1, VK_SHADER_STAGE_COMPUTE_BIT, nullptr};
-      const VkDescriptorSetLayoutCreateInfo set_layout_info{
-          VK_STRUCTURE_TYPE_DESCRIPTOR_SET_LAYOUT_CREATE_INFO, nullptr, 0, 1, &binding};
-      throw_on_failure(vkCreateDescriptorSetLayout(
-          m_device, &set_layout_info, nullptr, &m_set_layout));
-
+      VkDescriptorSetLayout layout = shader.native_descriptor_layout();
       const VkPipelineLayoutCreateInfo layout_info{
           VK_STRUCTURE_TYPE_PIPELINE_LAYOUT_CREATE_INFO,
           nullptr,
           0,
           1,
-          &m_set_layout,
+          &layout,
           0,
           nullptr};
       throw_on_failure(
@@ -198,7 +248,6 @@ public:
   operator=(const Pipeline&) PF_NOEXCEPT = delete;
 
   Pipeline(Pipeline&& other) PF_NOEXCEPT : m_device(other.m_device),
-                                           m_set_layout(other.m_set_layout),
                                            m_pipeline_layout(other.m_pipeline_layout),
                                            m_pipeline(other.m_pipeline),
                                            m_local_size_x(other.m_local_size_x) {
@@ -210,18 +259,12 @@ public:
     if (this != &other) {
       destroy_();
       m_device = other.m_device;
-      m_set_layout = other.m_set_layout;
       m_pipeline_layout = other.m_pipeline_layout;
       m_pipeline = other.m_pipeline;
       m_local_size_x = other.m_local_size_x;
       other.reset_();
     }
     return *this;
-  }
-
-  [[nodiscard]] constexpr VkDescriptorSetLayout
-  native_descriptor_layout() const PF_NOEXCEPT {
-    return m_set_layout;
   }
 
   [[nodiscard]] constexpr VkPipelineLayout
@@ -253,23 +296,18 @@ private:
     if (m_pipeline_layout != VK_NULL_HANDLE) {
       vkDestroyPipelineLayout(m_device, m_pipeline_layout, nullptr);
     }
-    if (m_set_layout != VK_NULL_HANDLE) {
-      vkDestroyDescriptorSetLayout(m_device, m_set_layout, nullptr);
-    }
     reset_();
   }
 
   void
   reset_() PF_NOEXCEPT {
     m_device = VK_NULL_HANDLE;
-    m_set_layout = VK_NULL_HANDLE;
     m_pipeline_layout = VK_NULL_HANDLE;
     m_pipeline = VK_NULL_HANDLE;
     m_local_size_x = 1;
   }
 
   VkDevice m_device{VK_NULL_HANDLE};
-  VkDescriptorSetLayout m_set_layout{VK_NULL_HANDLE};
   VkPipelineLayout m_pipeline_layout{VK_NULL_HANDLE};
   VkPipeline m_pipeline{VK_NULL_HANDLE};
   std::uint32_t m_local_size_x{1};
@@ -278,38 +316,31 @@ private:
 /**
  *@brief Owning handle to a descriptor pool and its fixed set of descriptor sets
  *
- * Mirrors CommandDispatcher: allocates N descriptor sets from one pool into
- * caller-provided storage (the fixed-size handle array), reclaims them all
- * with reset(), and updates individual sets with update(). The pool and sets
- * must not outlive the logical device or the descriptor set layout.
+ * Mirrors CommandDispatcher: allocates N descriptor sets from one pool using
+ * @p shader's descriptor set layout, reclaims them all with reset(), and
+ * updates individual sets with update(). The dispatcher must not outlive the
+ * logical device or @p shader.
  */
 template <std::size_t N = 1>
 class DescriptorDispatcher {
   static_assert(N > 0 && N <= std::numeric_limits<std::uint32_t>::max());
 
 public:
-  struct Desc {
-    VkDescriptorSetLayout layout{VK_NULL_HANDLE};
-    std::uint32_t storage_bindings{1};
-  };
-
   /**
    *@brief Create a descriptor pool and allocate N descriptor sets
    *
-   *@pre @p device is not null, @p desc.layout is not null, and
-   * @p desc.storage_bindings is positive
+   *@pre @p device is not null and @p shader is not null
    */
-  explicit DescriptorDispatcher(const LogicalDevice& device, const Desc& desc)
-    : m_device(device.native_handle()), m_layout(desc.layout),
-      m_storage_bindings(desc.storage_bindings) {
+  explicit DescriptorDispatcher(const LogicalDevice& device, const Shader& shader)
+    : m_device(device.native_handle()), m_layout(shader.native_descriptor_layout()),
+      m_storage_bindings(shader.storage_bindings()) {
     PF_REQUIRE(!device.is_null(), "logical device handle is null");
-    PF_REQUIRE(desc.layout != VK_NULL_HANDLE, "descriptor set layout is null");
-    PF_REQUIRE(desc.storage_bindings > 0, "descriptor binding count is zero");
+    PF_REQUIRE(!shader.is_null(), "shader handle is null");
 
     try {
       const VkDescriptorPoolSize pool_size{VK_DESCRIPTOR_TYPE_STORAGE_BUFFER,
                                            static_cast<std::uint32_t>(N) *
-                                               desc.storage_bindings};
+                                               m_storage_bindings};
       const VkDescriptorPoolCreateInfo pool_info{
           VK_STRUCTURE_TYPE_DESCRIPTOR_POOL_CREATE_INFO,
           nullptr,
@@ -369,8 +400,9 @@ public:
   /**
    *@brief Bind @p buffer to @p binding in the descriptor set at @p index
    *
-   *@pre @p index is less than N, @p binding is less than storage_bindings,
-   * and @p buffer is not null, is bound to memory, and has StorageBuffer usage
+   *@pre @p index is less than N, @p binding is less than the shader's storage
+   * binding count, and @p buffer is not null, is bound to memory, and has
+   * StorageBuffer usage
    */
   void
   update(std::size_t index, std::uint32_t binding, const Buffer& buffer) const {
