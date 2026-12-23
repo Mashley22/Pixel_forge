@@ -24,6 +24,16 @@ function(add_gpu_unit_test TEST_NAME)
     # undefined behaviour sanitizers active for GPU tests, but turn off leak
     # detection so driver-internal allocations do not fail the sanitizer job.
     add_unit_test(${TEST_NAME} PROPERTIES ENVIRONMENT "ASAN_OPTIONS=detect_leaks=0")
+  elseif(PIXELFORGE_SANITIZE_THREAD)
+    # When the Khronos validation layer is active it creates a background
+    # thread whose condvar/mutex accesses race with the layer's own teardown
+    # on instance destruction. Both stacks are inside the uninstrumented layer
+    # library; ignore interceptors called from non-instrumented modules so
+    # races in PixelForge code (including our debug messenger callback) are
+    # still reported.
+    add_unit_test(${TEST_NAME}
+      PROPERTIES ENVIRONMENT "TSAN_OPTIONS=ignore_noninstrumented_modules=1"
+    )
   else()
     add_unit_test(${TEST_NAME})
   endif()
