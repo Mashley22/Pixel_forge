@@ -80,7 +80,6 @@ PF_TEST_CASE(
     ids.push_back(*id);
   }
   CHECK(!pool.acquire().has_value());
-  CHECK(!pool.force_acquire().has_value());
 
   CHECK(!pool.release(SoundId{.slot = 0U, .generation = 999U}));
   CHECK(!pool.acquire().has_value());
@@ -96,10 +95,10 @@ PF_TEST_CASE(
   CHECK(!pool.acquire().has_value());
 
   CHECK(pool.release(*reused));
-  const auto forced = pool.force_acquire();
-  REQUIRE(forced.has_value());
-  CHECK(forced->slot == 0U);
-  CHECK(forced->generation == 3U);
+  const auto reused_again = pool.acquire();
+  REQUIRE(reused_again.has_value());
+  CHECK(reused_again->slot == 0U);
+  CHECK(reused_again->generation == 3U);
 }
 
 PF_TEST_CASE("VoicePool supports buffer storage and requires power-of-two capacity",
