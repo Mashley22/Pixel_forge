@@ -127,16 +127,6 @@ public:
     : pf::Exception("SoundId does not match a live voice slot") {}
 };
 
-/**
- *@brief Mutable voice access was requested while the audio thread owns the slot
- */
-PF_TEST_EXPORT
-class VoicePlayingError : public pf::Exception {
-public:
-  VoicePlayingError() PF_NOEXCEPT
-    : pf::Exception("Cannot mutably access a playing voice") {}
-};
-
 PF_TEST_EXPORT
 class VoicePool {
 public:
@@ -202,14 +192,14 @@ public:
   }
 
   /**
-   *@brief Read-only voice properties for the audio thread while ticket.is_playing()
+   *@brief Read-only snapshot of voice properties; safe to call while playing
    *
-   * The reference must not be used after playback stops or the generation changes.
+   * Returns std::nullopt if @p id is out of range or its generation is stale.
    */
-  [[nodiscard]] const Voice&
-  voice(const SoundId& id) const {
+  [[nodiscard]] std::optional<const Voice>
+  voice_view(const SoundId& id) const PF_NOEXCEPT {
     if (id.slot >= m_size || m_pool[id.slot].ticket.generation() != id.generation) {
-      throw InvalidSoundIdError();
+      return std::nullopt;
     }
     return m_pool[id.slot].voice;
   }
@@ -217,17 +207,16 @@ public:
   /**
    *@brief Mutable voice properties for the control thread while !ticket.is_playing()
    *
-   * The reference must not be retained once playback starts or the slot is released.
+   * Throws InvalidSoundIdError if @p id is out of range or stale. The pointer
+   * must not be retained once playback starts or the slot is released.
    */
-  [[nodiscard]] Voice&
-  mutable_voice(const SoundId& id) {
+  [[nodiscard]] Voice*
+  voice(const SoundId& id) {
     if (id.slot >= m_size || m_pool[id.slot].ticket.generation() != id.generation) {
       throw InvalidSoundIdError();
     }
-    if (m_pool[id.slot].ticket.is_playing()) {
-      throw VoicePlayingError();
-    }
-    return m_pool[id.slot].voice;
+    PF_REQUIRE(!m_pool[id.slot].ticket.is_playing());
+    return &m_pool[id.slot].voice;
   }
 
 private:
