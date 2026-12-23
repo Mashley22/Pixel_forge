@@ -197,7 +197,7 @@ PF_TEST_CASE("compute kernel doubles a storage buffer", "[gpu]") {
   upload_staging.buffer.unmap();
 
   DescriptorDispatcher<1> descriptors{result->device, shader};
-  descriptors.update(0, 0, data.buffer);
+  descriptors.update(data.buffer, 0, 0);
 
   const auto dispatch_ticket = pf::gpu::dispatch_compute(
       dispatcher, signal, pipeline, descriptors, data.buffer, 1);
@@ -218,7 +218,7 @@ PF_TEST_CASE("compute kernel doubles a storage buffer", "[gpu]") {
   }
 
   descriptors.reset();
-  descriptors.update(0, 0, data.buffer);
+  descriptors.update(data.buffer, 0, 0);
   const auto repeat_ticket = pf::gpu::dispatch_compute(
       dispatcher, signal, pipeline, descriptors, data.buffer, 1);
   CHECK(repeat_ticket == 4);
@@ -276,9 +276,9 @@ PF_TEST_CASE("compute kernel and dispatch validate their arguments", "[gpu]") {
       usage,
       pf::gpu::MemoryPropertyFlags(pf::gpu::MemoryPropertyFlagBits::DeviceLocal));
   DescriptorDispatcher<1> descriptors{result->device, moved_shader};
-  REQUIRE_PF_REQUIRE_FAIL(descriptors.update(1, 0, data.buffer));
-  REQUIRE_PF_REQUIRE_FAIL(descriptors.update(0, 1, data.buffer));
-  descriptors.update(0, 0, data.buffer);
+  REQUIRE_PF_REQUIRE_FAIL(descriptors.update(data.buffer, 0, 1));
+  REQUIRE_PF_REQUIRE_FAIL(descriptors.update(data.buffer, 1, 0));
+  descriptors.update(data.buffer, 0, 0);
 
   const pf::gpu::DeviceQueue queue{result->device, result->family};
   CommandDispatcher dispatcher{result->device, queue};
