@@ -2,9 +2,11 @@
 #include <atomic>
 #include <cstddef>
 #include <cstdint>
+#include <limits>
 #include <optional>
 #include <span>
 #include <thread>
+#include <type_traits>
 #include <vector>
 
 #include <catch2/catch_test_macros.hpp>
@@ -14,12 +16,19 @@
 import PixelForge.audio;
 import PixelForge.core;
 
+using pf::Exception;
 using pf::RequireFail;
 
+using pf::audio::InvalidSoundIdError;
 using pf::audio::SoundId;
 using pf::audio::Ticket;
+using pf::audio::Voice;
+using pf::audio::VoicePlayingError;
 using pf::audio::VoicePool;
 using pf::audio::VoiceSlot;
+
+static_assert(std::is_base_of_v<Exception, InvalidSoundIdError>);
+static_assert(std::is_base_of_v<Exception, VoicePlayingError>);
 
 namespace {
 
@@ -200,3 +209,82 @@ PF_TEST_CASE("VoicePool concurrent acquire/release churn keeps handles unique",
   CHECK(failures.load() == 0U);
   CHECK(successes.load() > 0U);
 }
+
+PF_TEST_CASE("VoicePool voice exposes read-only voice properties", "[audio][VoicePool]") {
+  PoolStorage storage;
+  VoicePool pool(storage.objects());
+  const auto id = pool.acquire();
+  REQUIRE(id.has_value());
+
+  static_assert(std::is_same_v<decltype(pool.voice(*id)), const Voice&>);
+  const Voice& voice = pool.voice(*id);
+  CHECK(voice.data == nullptr);
+  CHECK(voice.frame_count == 0U);
+  CHECK(voice.current_frame == 0U);
+  CHECK(voice.gain == 1.0F);
+  CHECK(!voice.looping);
+}
+
+PF_TEST_CASE("VoicePool mutable_voice writes are visible through voice",
+             "[audio][VoicePool]") {
+  PoolStorage storage;
+  VoicePool pool(storage.objects());
+  const auto id = pool.acquire();
+  REQUIRE(id.has_value());
+
+  static_assert(std::is_same_v<decltype(pool.mutable_voice(*id)), Voice&>);
+  Voice& voice = pool.mutable_voice(*id);
+  voice.data = storage.bytes.data();
+  voice.frame_count = 4800U;
+  voice.current_frame = 120U;
+  voice.gain = 0.5F;
+  voice.looping = true;
+
+  const Voice& read = pool.voice(*id);
+  CHECK(read.data == storage.bytes.data());
+  CHECK(read.frame_count == 4800U);
+  CHECK(read.current_frame == 120U);
+  CHECK(read.gain == 0.5F);
+  CHECK(read.looping);
+}
+
+PF_TEST_CASE("VoicePool queries throw on stale generations", "[audio][VoicePool]") {
+  PoolStorage storage;
+  VoicePool pool(storage.objects());
+  const auto id = pool.acquire();
+  REQUIRE(id.has_value());
+
+  REQUIRE_THROWS_AS(pool.voice(SoundId{.slot = id->slot, .generation = 0U}),
+                    InvalidSoundIdError);
+  REQUIRE_THROWS_AS(pool.mutable_voice(SoundId{.slot = id->slot, .generation = 0U}),
+                    InvalidSoundIdError);
+
+  REQUIRE(pool.release(*id));
+  const auto reused = pool.acquire();
+  REQUIRE(reused.has_value());
+  CHECK(reused->generation != id->generation);
+
+  REQUIRE_THROWS_AS(pool.voice(*id), Exception);
+  REQUIRE_THROWS_AS(pool.voice(*id), InvalidSoundIdError);
+  REQUIRE_THROWS_AS(pool.mutable_voice(*id), Exception);
+  REQUIRE_THROWS_AS(pool.mutable_voice(*id), InvalidSoundIdError);
+
+  CHECK(pool.mutable_voice(*reused).gain == 1.0F);
+}
+
+PF_TEST_CASE("VoicePool queries throw on out-of-range slots", "[audio][VoicePool]") {
+  PoolStorage storage;
+  VoicePool pool(storage.objects());
+
+  const SoundId out_of_range{.slot = pool_capacity, .generation = 1U};
+  REQUIRE_THROWS_AS(pool.voice(out_of_range), InvalidSoundIdError);
+  REQUIRE_THROWS_AS(pool.mutable_voice(out_of_range), InvalidSoundIdError);
+
+  const SoundId max_slot{.slot = std::numeric_limits<std::uint32_t>::max(),
+                         .generation = 1U};
+  REQUIRE_THROWS_AS(pool.voice(max_slot), InvalidSoundIdError);
+  REQUIRE_THROWS_AS(pool.mutable_voice(max_slot), InvalidSoundIdError);
+}
+
+// The playing bit has no public setter, so the VoicePlayingError path is not
+// reachable through the public API.

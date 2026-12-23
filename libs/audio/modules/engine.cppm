@@ -44,9 +44,11 @@ public:
     std::size_t ticket = m_ticket.load(std::memory_order::acquire);
     PF_REQUIRE(!is_playing_val(ticket));
     std::size_t old_generation = generation_of(ticket);
-    std::uint32_t new_generation = next_generation(static_cast<std::uint32_t>(old_generation));
+    std::uint32_t new_generation =
+        next_generation(static_cast<std::uint32_t>(old_generation));
 
-    if (m_ticket.compare_exchange_strong(old_generation, new_generation, std::memory_order::acq_rel)) {
+    if (m_ticket.compare_exchange_strong(
+            old_generation, new_generation, std::memory_order::acq_rel)) {
       return new_generation;
     }
     return std::nullopt;
@@ -115,6 +117,26 @@ is_last(const VoiceSlot& voice) {
   return voice.next == std::numeric_limits<decltype(voice.next)>::max();
 }
 
+/**
+ *@brief SoundId is out of bounds or its generation no longer matches the slot
+ */
+PF_TEST_EXPORT
+class InvalidSoundIdError : public pf::Exception {
+public:
+  InvalidSoundIdError() PF_NOEXCEPT
+    : pf::Exception("SoundId does not match a live voice slot") {}
+};
+
+/**
+ *@brief Mutable voice access was requested while the audio thread owns the slot
+ */
+PF_TEST_EXPORT
+class VoicePlayingError : public pf::Exception {
+public:
+  VoicePlayingError() PF_NOEXCEPT
+    : pf::Exception("Cannot mutably access a playing voice") {}
+};
+
 PF_TEST_EXPORT
 class VoicePool {
 public:
@@ -177,6 +199,35 @@ public:
 
     push_free_(id.slot);
     return true;
+  }
+
+  /**
+   *@brief Read-only voice properties for the audio thread while ticket.is_playing()
+   *
+   * The reference must not be used after playback stops or the generation changes.
+   */
+  [[nodiscard]] const Voice&
+  voice(const SoundId& id) const {
+    if (id.slot >= m_size || m_pool[id.slot].ticket.generation() != id.generation) {
+      throw InvalidSoundIdError();
+    }
+    return m_pool[id.slot].voice;
+  }
+
+  /**
+   *@brief Mutable voice properties for the control thread while !ticket.is_playing()
+   *
+   * The reference must not be retained once playback starts or the slot is released.
+   */
+  [[nodiscard]] Voice&
+  mutable_voice(const SoundId& id) {
+    if (id.slot >= m_size || m_pool[id.slot].ticket.generation() != id.generation) {
+      throw InvalidSoundIdError();
+    }
+    if (m_pool[id.slot].ticket.is_playing()) {
+      throw VoicePlayingError();
+    }
+    return m_pool[id.slot].voice;
   }
 
 private:
