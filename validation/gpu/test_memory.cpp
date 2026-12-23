@@ -1,3 +1,4 @@
+#include <algorithm>
 #include <array>
 #include <cstddef>
 #include <cstdint>
@@ -68,6 +69,11 @@ first_physical_device(const pf::gpu::Instance& instance) {
   return devices[0];
 }
 
+[[nodiscard]] constexpr std::uint64_t
+atom_align_up(std::uint64_t value, std::uint64_t atom) {
+  return ((value + atom - 1) / atom) * atom;
+}
+
 [[nodiscard]] std::pair<Buffer, Reservation>
 make_bound_staging(const pf::gpu::LogicalDevice& device,
                    BufferUsageFlagBits use,
@@ -75,9 +81,10 @@ make_bound_staging(const pf::gpu::LogicalDevice& device,
   const Buffer::Desc desc{.size_bytes = size_bytes, .use = BufferUsageFlags(use)};
   Buffer buffer{device, desc};
   const auto requirements = buffer.memory_requirements();
+  const auto atom = device.physical().properties().limits().non_coherent_atom_size();
   Reservation memory{
       device,
-      Reservation::Desc{.size_bytes = requirements.size_bytes,
+      Reservation::Desc{.size_bytes = atom_align_up(requirements.size_bytes, atom),
                         .memory =
                             MemoryPropertyFlags(MemoryPropertyFlagBits::HostVisible) |
                             MemoryPropertyFlags(MemoryPropertyFlagBits::HostCoherent),
@@ -624,14 +631,17 @@ PF_TEST_CASE("buffer binds and maps at an offset into a reservation", "[gpu]") {
     SKIP("no compute-capable vulkan device present");
   }
 
-  const Buffer::Desc desc{.size_bytes = 100,
+  const auto atom = result->physical.properties().limits().non_coherent_atom_size();
+  const Buffer::Desc desc{.size_bytes = 2 * atom,
                           .use = BufferUsageFlags(BufferUsageFlagBits::TransferSrc) |
                                  BufferUsageFlags(BufferUsageFlagBits::TransferDst)};
   Buffer buffer{result->device, desc};
   const auto requirements = buffer.memory_requirements();
-  const std::uint64_t offset = requirements.alignment_bytes;
+  const std::uint64_t offset = std::max(requirements.alignment_bytes, atom);
+  const std::uint64_t reservation_size =
+      offset + atom_align_up(requirements.size_bytes, atom) + offset;
   const Reservation::Desc memory_desc{
-      .size_bytes = offset + requirements.size_bytes + requirements.alignment_bytes,
+      .size_bytes = reservation_size,
       .memory = MemoryPropertyFlags(MemoryPropertyFlagBits::HostVisible) |
                 MemoryPropertyFlags(MemoryPropertyFlagBits::HostCoherent),
       .class_index_bits = requirements.class_index_bits};
@@ -667,15 +677,18 @@ PF_TEST_CASE("reservation commits a bound buffer", "[gpu]") {
     SKIP("no compute-capable vulkan device present");
   }
 
-  const Buffer::Desc buffer_desc{.size_bytes = 100,
+  const auto atom = result->physical.properties().limits().non_coherent_atom_size();
+  const Buffer::Desc buffer_desc{.size_bytes = 2 * atom,
                                  .use =
                                      BufferUsageFlags(BufferUsageFlagBits::TransferSrc) |
                                      BufferUsageFlags(BufferUsageFlagBits::TransferDst)};
   Buffer probe{result->device, buffer_desc};
   const auto requirements = probe.memory_requirements();
-  const std::uint64_t offset = requirements.alignment_bytes;
+  const std::uint64_t offset = std::max(requirements.alignment_bytes, atom);
+  const std::uint64_t reservation_size =
+      offset + atom_align_up(requirements.size_bytes, atom) + offset;
   const Reservation::Desc memory_desc{
-      .size_bytes = offset + requirements.size_bytes + requirements.alignment_bytes,
+      .size_bytes = reservation_size,
       .memory = MemoryPropertyFlags(MemoryPropertyFlagBits::HostVisible) |
                 MemoryPropertyFlags(MemoryPropertyFlagBits::HostCoherent),
       .class_index_bits = requirements.class_index_bits};
@@ -683,10 +696,10 @@ PF_TEST_CASE("reservation commits a bound buffer", "[gpu]") {
 
   Buffer committed = memory.commit(result->device, buffer_desc, offset);
   REQUIRE(committed.is_bound());
-  CHECK(committed.size_bytes() == 100);
+  CHECK(committed.size_bytes() == 2 * atom);
 
   const pf::Buffer bytes = committed.map();
-  REQUIRE(bytes.size == 100);
+  REQUIRE(bytes.size == 2 * atom);
   for (std::size_t i = 0; i < bytes.size; ++i) {
     bytes.data[i] = static_cast<std::byte>(i);
   }
@@ -704,7 +717,7 @@ PF_TEST_CASE("reservation commits a bound buffer", "[gpu]") {
                                       .class_index_bits = requirements.class_index_bits}};
   Buffer at_zero = whole.commit(result->device, buffer_desc);
   CHECK(at_zero.is_bound());
-  CHECK(at_zero.size_bytes() == 100);
+  CHECK(at_zero.size_bytes() == 2 * atom);
 }
 
 PF_TEST_CASE("host-visible buffer binding and mapping round trip", "[gpu]") {
@@ -721,9 +734,8 @@ PF_TEST_CASE("host-visible buffer binding and mapping round trip", "[gpu]") {
     SKIP("no compute-capable vulkan device present");
   }
 
-  // Deliberately not a power of two: the driver may pad the allocation past
-  // the requested size, so the mapped view must stop at the buffer's bytes.
-  const Buffer::Desc buffer_desc{.size_bytes = 100,
+  const auto atom = result->physical.properties().limits().non_coherent_atom_size();
+  const Buffer::Desc buffer_desc{.size_bytes = 2 * atom,
                                  .use =
                                      BufferUsageFlags(BufferUsageFlagBits::TransferSrc) |
                                      BufferUsageFlags(BufferUsageFlagBits::TransferDst)};
@@ -731,7 +743,7 @@ PF_TEST_CASE("host-visible buffer binding and mapping round trip", "[gpu]") {
 
   const auto requirements = buffer.memory_requirements();
   const Reservation::Desc memory_desc{
-      .size_bytes = requirements.size_bytes,
+      .size_bytes = atom_align_up(requirements.size_bytes, atom),
       .memory = MemoryPropertyFlags(MemoryPropertyFlagBits::HostVisible) |
                 MemoryPropertyFlags(MemoryPropertyFlagBits::HostCoherent),
       .class_index_bits = requirements.class_index_bits};
@@ -889,6 +901,66 @@ PF_TEST_CASE("buffers and reservations require valid construction and binding", 
   REQUIRE_PF_REQUIRE_FAIL(bound_buffer.unmap());
   REQUIRE_PF_REQUIRE_FAIL(bound_buffer.flush());
   REQUIRE_PF_REQUIRE_FAIL(bound_buffer.invalidate());
+}
+
+PF_TEST_CASE("host-visible reservations and bindings enforce atom alignment", "[gpu]") {
+  if (!loader_available()) {
+    SKIP("no vulkan loader present");
+  }
+  pf::gpu::LoaderGuard guard;
+
+  auto instance = make_instance();
+  REQUIRE(instance.has_value());
+
+  const auto result = make_logical_device(*instance);
+  if (!result.has_value()) {
+    SKIP("no compute-capable vulkan device present");
+  }
+
+  const auto atom = result->physical.properties().limits().non_coherent_atom_size();
+  if (atom <= 1) {
+    SKIP("nonCoherentAtomSize does not require alignment");
+  }
+
+  const Buffer::Desc desc{.size_bytes = 2 * atom,
+                          .use = BufferUsageFlags(BufferUsageFlagBits::StorageBuffer)};
+  Buffer buffer{result->device, desc};
+  const auto requirements = buffer.memory_requirements();
+
+  const DeviceMemoryProperties properties{result->physical};
+  const auto host_visible =
+      pf::gpu::find_class(properties,
+                          MemoryPropertyFlags(MemoryPropertyFlagBits::HostVisible),
+                          requirements.class_index_bits);
+  if (!host_visible.has_value()) {
+    SKIP("no host-visible class permitted for this buffer");
+  }
+
+  const std::uint64_t offset = std::max(requirements.alignment_bytes, atom);
+  const std::uint64_t aligned_size =
+      offset + atom_align_up(requirements.size_bytes, atom);
+  const Reservation::Desc bad_desc{
+      .size_bytes = aligned_size + 1,
+      .memory = MemoryPropertyFlags(MemoryPropertyFlagBits::HostVisible),
+      .class_index_bits = requirements.class_index_bits};
+  REQUIRE_PF_REQUIRE_FAIL((Reservation{result->device, bad_desc}));
+  REQUIRE_PF_REQUIRE_FAIL((Reservation{result->device, *host_visible, aligned_size + 1}));
+
+  Reservation memory{result->device, *host_visible, aligned_size};
+  CHECK(memory.non_coherent_atom_size() == atom);
+
+  Buffer misaligned_offset{result->device, desc};
+  REQUIRE_PF_REQUIRE_FAIL(misaligned_offset.bind(memory, offset + 1));
+  CHECK_FALSE(misaligned_offset.is_bound());
+
+  const Buffer::Desc odd_desc{.size_bytes = 2 * atom - 1, .use = desc.use};
+  Buffer misaligned_size{result->device, odd_desc};
+  REQUIRE_PF_REQUIRE_FAIL(misaligned_size.bind(memory));
+  CHECK_FALSE(misaligned_size.is_bound());
+
+  Buffer aligned{result->device, desc};
+  aligned.bind(memory, offset);
+  CHECK(aligned.is_bound());
 }
 
 PF_TEST_CASE("upload and download require valid arguments", "[gpu]") {
@@ -1142,7 +1214,8 @@ PF_TEST_CASE("buffer flush on non-coherent memory", "[gpu]") {
     SKIP("no host-visible non-coherent memory class");
   }
 
-  const Buffer::Desc buffer_desc{.size_bytes = 100,
+  const auto atom = result->physical.properties().limits().non_coherent_atom_size();
+  const Buffer::Desc buffer_desc{.size_bytes = 2 * atom,
                                  .use =
                                      BufferUsageFlags(BufferUsageFlagBits::TransferSrc) |
                                      BufferUsageFlags(BufferUsageFlagBits::TransferDst)};
@@ -1150,7 +1223,7 @@ PF_TEST_CASE("buffer flush on non-coherent memory", "[gpu]") {
 
   const auto requirements = buffer.memory_requirements();
   const Reservation::Desc memory_desc{
-      .size_bytes = requirements.size_bytes,
+      .size_bytes = atom_align_up(requirements.size_bytes, atom),
       .memory = MemoryPropertyFlags(MemoryPropertyFlagBits::HostVisible),
       .class_index_bits = requirements.class_index_bits};
   Reservation memory{result->device, memory_desc};
@@ -1216,8 +1289,11 @@ PF_TEST_CASE("staging upload and download round trip", "[gpu]") {
   for (std::size_t i = 0; i < pattern.size(); ++i) {
     pattern[i] = static_cast<std::byte>(i * 7u + 3u);
   }
-  auto [upload_staging, upload_memory] = make_bound_staging(
-      result->device, BufferUsageFlagBits::TransferSrc, pattern.size());
+  const auto atom = result->physical.properties().limits().non_coherent_atom_size();
+  auto [upload_staging, upload_memory] =
+      make_bound_staging(result->device,
+                         BufferUsageFlagBits::TransferSrc,
+                         atom_align_up(pattern.size(), atom));
   const pf::BufferView pattern_view = pf::BufferView::from(pattern);
   (void) upload_staging.map();
   const std::uint64_t upload_value =
@@ -1227,8 +1303,10 @@ PF_TEST_CASE("staging upload and download round trip", "[gpu]") {
 
   std::array<std::byte, 100> read_back{};
   pf::Buffer read_back_view = pf::Buffer::from(read_back);
-  auto [download_staging, download_memory] = make_bound_staging(
-      result->device, BufferUsageFlagBits::TransferDst, read_back.size());
+  auto [download_staging, download_memory] =
+      make_bound_staging(result->device,
+                         BufferUsageFlagBits::TransferDst,
+                         atom_align_up(read_back.size(), atom));
   (void) download_staging.map();
   const std::uint64_t download_value =
       download(dispatcher, signal, download_staging, device_buffer, read_back_view);
