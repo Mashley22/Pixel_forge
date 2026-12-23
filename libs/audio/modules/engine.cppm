@@ -44,9 +44,11 @@ public:
     std::size_t ticket = m_ticket.load(std::memory_order::acquire);
     PF_REQUIRE(!is_playing_val(ticket));
     std::size_t old_generation = generation_of(ticket);
-    std::uint32_t new_generation = next_generation(static_cast<std::uint32_t>(old_generation));
+    std::uint32_t new_generation =
+        next_generation(static_cast<std::uint32_t>(old_generation));
 
-    if (m_ticket.compare_exchange_strong(old_generation, new_generation, std::memory_order::acq_rel)) {
+    if (m_ticket.compare_exchange_strong(
+            old_generation, new_generation, std::memory_order::acq_rel)) {
       return new_generation;
     }
     return std::nullopt;
@@ -177,6 +179,33 @@ public:
 
     push_free_(id.slot);
     return true;
+  }
+
+  /**
+   *@brief Read-only snapshot of voice properties; safe to call while playing
+   *
+   * Returns std::nullopt if @p id is out of range or its generation is stale.
+   */
+  [[nodiscard]] std::optional<const Voice>
+  voice_view(const SoundId& id) const PF_NOEXCEPT {
+    if (id.slot >= m_size || m_pool[id.slot].ticket.generation() != id.generation) {
+      return std::nullopt;
+    }
+    return m_pool[id.slot].voice;
+  }
+
+  /**
+   *@brief Mutable voice properties for the control thread while !ticket.is_playing()
+   *
+   * The pointer must not be retained once playback starts or the slot is released.
+   */
+  [[nodiscard]] Voice*
+  voice(const SoundId& id) PF_NOEXCEPT {
+    PF_REQUIRE(id.slot < m_size);
+    const Ticket& ticket = m_pool[id.slot].ticket;
+    PF_REQUIRE(!ticket.is_playing());
+    PF_REQUIRE(ticket.generation() == id.generation);
+    return &m_pool[id.slot].voice;
   }
 
 private:

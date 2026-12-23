@@ -2,9 +2,11 @@
 #include <atomic>
 #include <cstddef>
 #include <cstdint>
+#include <limits>
 #include <optional>
 #include <span>
 #include <thread>
+#include <type_traits>
 #include <vector>
 
 #include <catch2/catch_test_macros.hpp>
@@ -18,6 +20,7 @@ using pf::RequireFail;
 
 using pf::audio::SoundId;
 using pf::audio::Ticket;
+using pf::audio::Voice;
 using pf::audio::VoicePool;
 using pf::audio::VoiceSlot;
 
@@ -200,3 +203,88 @@ PF_TEST_CASE("VoicePool concurrent acquire/release churn keeps handles unique",
   CHECK(failures.load() == 0U);
   CHECK(successes.load() > 0U);
 }
+
+PF_TEST_CASE("VoicePool voice_view exposes read-only voice properties",
+             "[audio][VoicePool]") {
+  PoolStorage storage;
+  VoicePool pool(storage.objects());
+  const auto id = pool.acquire();
+  REQUIRE(id.has_value());
+
+  static_assert(
+      std::is_same_v<decltype(pool.voice_view(*id)), std::optional<const Voice>>);
+  const auto view = pool.voice_view(*id);
+  REQUIRE(view.has_value());
+  CHECK(view->data == nullptr);
+  CHECK(view->frame_count == 0U);
+  CHECK(view->current_frame == 0U);
+  CHECK(view->gain == 1.0F);
+  CHECK(!view->looping);
+}
+
+PF_TEST_CASE("VoicePool voice writes are visible through voice_view",
+             "[audio][VoicePool]") {
+  PoolStorage storage;
+  VoicePool pool(storage.objects());
+  const auto id = pool.acquire();
+  REQUIRE(id.has_value());
+
+  static_assert(std::is_same_v<decltype(pool.voice(*id)), Voice*>);
+  Voice* voice = pool.voice(*id);
+  REQUIRE(voice != nullptr);
+  voice->data = storage.bytes.data();
+  voice->frame_count = 4800U;
+  voice->current_frame = 120U;
+  voice->gain = 0.5F;
+  voice->looping = true;
+
+  const auto view = pool.voice_view(*id);
+  REQUIRE(view.has_value());
+  CHECK(view->data == storage.bytes.data());
+  CHECK(view->frame_count == 4800U);
+  CHECK(view->current_frame == 120U);
+  CHECK(view->gain == 0.5F);
+  CHECK(view->looping);
+}
+
+PF_TEST_CASE(
+    "VoicePool voice_view returns nullopt and voice asserts on stale generations",
+    "[audio][VoicePool]") {
+  PoolStorage storage;
+  VoicePool pool(storage.objects());
+  const auto id = pool.acquire();
+  REQUIRE(id.has_value());
+
+  CHECK_FALSE(pool.voice_view(SoundId{.slot = id->slot, .generation = 0U}).has_value());
+  REQUIRE_PF_REQUIRE_FAIL(pool.voice(SoundId{.slot = id->slot, .generation = 0U}));
+
+  REQUIRE(pool.release(*id));
+  const auto reused = pool.acquire();
+  REQUIRE(reused.has_value());
+  CHECK(reused->generation != id->generation);
+
+  CHECK_FALSE(pool.voice_view(*id).has_value());
+  REQUIRE_PF_REQUIRE_FAIL(pool.voice(*id));
+
+  REQUIRE(pool.voice(*reused) != nullptr);
+  CHECK(pool.voice(*reused)->gain == 1.0F);
+}
+
+PF_TEST_CASE(
+    "VoicePool voice_view returns nullopt and voice asserts on out-of-range slots",
+    "[audio][VoicePool]") {
+  PoolStorage storage;
+  VoicePool pool(storage.objects());
+
+  const SoundId out_of_range{.slot = pool_capacity, .generation = 1U};
+  CHECK_FALSE(pool.voice_view(out_of_range).has_value());
+  REQUIRE_PF_REQUIRE_FAIL(pool.voice(out_of_range));
+
+  const SoundId max_slot{.slot = std::numeric_limits<std::uint32_t>::max(),
+                         .generation = 1U};
+  CHECK_FALSE(pool.voice_view(max_slot).has_value());
+  REQUIRE_PF_REQUIRE_FAIL(pool.voice(max_slot));
+}
+
+// The playing bit has no public setter, so the !is_playing() requirement in
+// voice() is not reachable as a failure through the public API.
