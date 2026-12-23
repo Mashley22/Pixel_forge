@@ -493,15 +493,16 @@ private:
  * queue; cross-queue use requires semaphore waits.
  *
  *@pre @p dispatcher is not null and has no pending commands, @p signal is
- * not null, @p pipeline and @p buffer are not null, @p set was allocated for
- * @p pipeline and bound to @p buffer, @p group_count_x is positive, and
+ * not null, @p pipeline, @p descriptors and @p buffer are not null,
+ * @p descriptors was created from the same shader as @p pipeline and its set
+ * was bound to @p buffer, @p group_count_x is positive, and
  * group_count_x * pipeline.local_size_x() does not exceed buffer.size_bytes()
  */
 [[nodiscard]] TimelineSemaphore::ticket_t
 dispatch_compute(CommandDispatcher<1>& dispatcher,
                  const TimelineSemaphore& signal,
                  const Pipeline& pipeline,
-                 VkDescriptorSet set,
+                 const DescriptorDispatcher<1>& descriptors,
                  const Buffer& buffer,
                  std::uint32_t group_count_x);
 
@@ -513,12 +514,14 @@ namespace pf::gpu {
 dispatch_compute(CommandDispatcher<1>& dispatcher,
                  const TimelineSemaphore& signal,
                  const Pipeline& pipeline,
-                 VkDescriptorSet set,
+                 const DescriptorDispatcher<1>& descriptors,
                  const Buffer& buffer,
                  std::uint32_t group_count_x) {
   PF_REQUIRE(!dispatcher.is_null(), "command dispatcher is null");
   PF_REQUIRE(!signal.is_null(), "timeline semaphore handle is null");
   PF_REQUIRE(!pipeline.is_null(), "pipeline handle is null");
+  PF_REQUIRE(!descriptors.is_null(), "descriptor dispatcher is null");
+  VkDescriptorSet set = descriptors.native_set(0);
   PF_REQUIRE(set != VK_NULL_HANDLE, "descriptor set handle is null");
   PF_REQUIRE(!buffer.is_null(), "buffer handle is null");
   PF_REQUIRE(group_count_x > 0, "compute group count is zero");
