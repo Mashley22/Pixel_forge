@@ -132,8 +132,12 @@ public:
   resolve(size_type index) PF_NOEXCEPT {
     using frame_type = PcmFrame<TFormat, TChannels>;
     PF_REQUIRE(sizeof(frame_type) <= m_frame_bytes);
-    return std::start_lifetime_as_array<frame_type>(m_arena.resolve(index),
-                                                    m_frames_per_block);
+    std::byte* const block = m_arena.resolve(index);
+#if defined(__cpp_lib_start_lifetime_as) && __cpp_lib_start_lifetime_as >= 202207L
+    return std::start_lifetime_as_array<frame_type>(block, m_frames_per_block);
+#else
+    return std::launder(pointer_cast<frame_type*>(block));
+#endif
   }
 
   template <PcmFormat::Type TFormat, std::uint32_t TChannels>
