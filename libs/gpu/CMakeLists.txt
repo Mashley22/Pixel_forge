@@ -3,6 +3,7 @@ target_link_libraries(PixelForge_gpu
     volk::volk
   PRIVATE
     PixelForge_core
+    atomic
 )
 
 # PUBLIC so importers see the same definitions used in exported default

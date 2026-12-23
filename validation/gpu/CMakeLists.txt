@@ -7,6 +7,11 @@ target_link_libraries(PixelForge_gpu_lib
 )
 
 function(add_gpu_unit_test TEST_NAME)
+  target_sources(${TEST_NAME}
+    PRIVATE
+      ${CMAKE_CURRENT_LIST_DIR}/../helpers/vulkan_validation_listener.cpp
+  )
+
   target_link_libraries(${TEST_NAME}
     PUBLIC
       PixelForge_gpu_lib
