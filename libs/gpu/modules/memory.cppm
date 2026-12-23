@@ -437,12 +437,6 @@ public:
           device.physical().properties().limits().non_coherent_atom_size()) {
     PF_REQUIRE(!device.is_null(), "logical device handle is null");
     PF_REQUIRE(desc.size_bytes > 0, "reservation size is zero");
-    PF_REQUIRE(
-        (desc.memory & MemoryPropertyFlags(MemoryPropertyFlagBits::HostVisible)).val() ==
-                0 ||
-            desc.size_bytes % m_non_coherent_atom_size == 0,
-        "host-visible reservation size is not a multiple of "
-        "nonCoherentAtomSize");
 
     const DeviceMemoryProperties properties{device.physical()};
     const auto found = find_class(properties, desc.memory, desc.class_index_bits);
@@ -450,6 +444,12 @@ public:
       throw Exception("no memory class satisfies the requested properties");
     }
     m_class = *found;
+    PF_REQUIRE(
+        (m_class.flags() & MemoryPropertyFlags(MemoryPropertyFlagBits::HostVisible))
+                    .val() == 0 ||
+            desc.size_bytes % m_non_coherent_atom_size == 0,
+        "host-visible reservation size is not a multiple of "
+        "nonCoherentAtomSize");
     allocate_(desc.size_bytes, m_class.index());
   }
 
