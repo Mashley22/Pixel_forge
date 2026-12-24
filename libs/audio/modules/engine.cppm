@@ -7,6 +7,7 @@ module;
 #include <limits>
 #include <memory>
 #include <optional>
+#include <span>
 
 #include <PixelForge/core/macros.hpp>
 
@@ -121,14 +122,13 @@ PF_TEST_EXPORT
 class VoicePool {
 public:
   explicit VoicePool(PF_LIFETIMEBOUND ObjectStorage<VoiceSlot> storage) PF_NOEXCEPT
-    : m_pool(static_cast<VoiceSlot*>(storage.data)),
-      m_size(storage.size) {
+    : m_pool(static_cast<VoiceSlot*>(storage.data), storage.size) {
     PF_REQUIRE(std::has_single_bit(storage.size) && storage.size <= invalid_slot);
-    for (std::size_t i = 0; i < m_size; i++) {
+    for (std::size_t i = 0; i < m_pool.size(); i++) {
       std::construct_at(&m_pool[i]);
       m_pool[i].next = static_cast<std::uint32_t>(i + 1);
     }
-    m_pool[m_size - 1].next = invalid_slot;
+    m_pool[m_pool.size() - 1].next = invalid_slot;
   }
 
   VoicePool(PF_LIFETIMEBOUND Buffer buffer, std::size_t size) PF_NOEXCEPT
@@ -138,7 +138,7 @@ public:
   PF_DELETE_MOVE_CONSTRUCTOR(VoicePool);
 
   ~VoicePool() PF_NOEXCEPT {
-    for (std::size_t i = 0; i < m_size; i++) {
+    for (std::size_t i = 0; i < m_pool.size(); i++) {
       PF_REQUIRE(!m_pool[i].ticket.is_playing());
       std::destroy_at(&m_pool[i]);
     }
@@ -174,7 +174,7 @@ public:
    */
   [[nodiscard]] bool
   release(const SoundId& id) PF_NOEXCEPT {
-    PF_REQUIRE(id.slot < m_size);
+    PF_REQUIRE(id.slot < m_pool.size());
     if (!m_pool[id.slot].ticket.release(id.generation)) return false;
 
     push_free_(id.slot);
@@ -188,7 +188,8 @@ public:
    */
   [[nodiscard]] std::optional<const Voice>
   voice_view(const SoundId& id) const PF_NOEXCEPT {
-    if (id.slot >= m_size || m_pool[id.slot].ticket.generation() != id.generation) {
+    if (id.slot >= m_pool.size() ||
+        m_pool[id.slot].ticket.generation() != id.generation) {
       return std::nullopt;
     }
     return m_pool[id.slot].voice;
@@ -201,7 +202,7 @@ public:
    */
   [[nodiscard]] Voice*
   voice(const SoundId& id) PF_NOEXCEPT {
-    PF_REQUIRE(id.slot < m_size);
+    PF_REQUIRE(id.slot < m_pool.size());
     const Ticket& ticket = m_pool[id.slot].ticket;
     PF_REQUIRE(!ticket.is_playing());
     PF_REQUIRE(ticket.generation() == id.generation);
@@ -246,8 +247,7 @@ private:
     }
   }
 
-  VoiceSlot* m_pool;
-  std::size_t m_size;
+  std::span<VoiceSlot> m_pool;
   std::atomic<std::uint64_t> m_free_head{0};
 };
 

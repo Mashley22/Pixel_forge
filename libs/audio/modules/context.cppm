@@ -29,15 +29,17 @@ struct ContextConfig {
 };
 
 /**
- *@brief Borrowed view of a playback or capture device's ID and name
+ *@brief Borrowed view of a playback or capture device's string ID, name, and ID
  *
  * The string views alias miniaudio's internal device arrays and stay valid
  * until the next enumeration call on the same Context. Backends without
- * string device IDs leave @a id empty.
+ * string device IDs leave @a id empty. @a device_id is an owned copy of the
+ * native miniaudio device ID and stays valid across re-enumeration.
  */
 struct DeviceInfo {
   std::string_view id;
   std::string_view name;
+  DeviceId device_id{};
 
   [[nodiscard]] bool
   operator==(const DeviceInfo&) const = default;
@@ -137,7 +139,9 @@ private:
     const std::size_t written = std::min(devices.size(), found);
     for (std::size_t i = 0; i < written; ++i) {
       const ma_device_info& native = infos[i];
-      devices[i] = {.id = device_id_(native), .name = device_name_(native)};
+      devices[i] = {.id = string_id_(native),
+                    .name = device_name_(native),
+                    .device_id = DeviceId{native.id}};
     }
     return found;
   }
@@ -148,7 +152,7 @@ private:
   }
 
   [[nodiscard]] std::string_view
-  device_id_(const ma_device_info& native) const PF_NOEXCEPT {
+  string_id_(const ma_device_info& native) const PF_NOEXCEPT {
     switch (from_native(m_context.backend)) {
     case Backend::Alsa:
       return bounded_view_(native.id.alsa);

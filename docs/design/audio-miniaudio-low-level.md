@@ -290,8 +290,10 @@ on top of them.
       `capture_devices()` take a caller-provided `std::span<DeviceInfo>` and
       return the number of devices found (an empty span queries the count;
       string views borrow miniaudio's arrays until the next enumeration
-      call). *Verify:* `validation/audio/test_enumeration.cpp` against the
-      null backend.
+      call). `DeviceInfo::device_id` holds an owned `DeviceId` copy that can be
+      passed through `DeviceConfig::device_id` to open a specific device.
+      *Verify:* `validation/audio/test_enumeration.cpp` and
+      `validation/audio/test_device.cpp` against the null backend.
 - [ ] **5.2** Error observability: document which errors can be reported from
       the audio thread and add `poll_error()` assertions after a forced
       decoder failure. *Verify:* test that no exception escapes the callback.
