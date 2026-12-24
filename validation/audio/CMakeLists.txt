@@ -63,12 +63,6 @@ add_executable(test_audio_mix
 
 add_audio_unit_test(test_audio_mix)
 
-add_executable(test_audio_frame_pool
-  test_frame_pool.cpp
-)
-
-add_audio_unit_test(test_audio_frame_pool)
-
 add_executable(test_audio_commands
   test_commands.cpp
 )

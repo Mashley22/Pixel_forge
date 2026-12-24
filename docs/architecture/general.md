@@ -26,7 +26,7 @@ Job execution above Containers. Depends on Core (jobs, logging) and Containers (
 Observability facilities in Core. Traces operations and records metrics using only Core utilities.
 
 ### Audio
-Optional layer exposing low-level miniaudio wrappers (`Context`, `Device`, `Decoder`) and PCM frame storage (`PcmFramePool`). Depends on Core, Containers, and Mem Lower (caller-provided pool arenas).
+Optional layer exposing low-level miniaudio wrappers (`Context`, `Device`, `Decoder`) and per-slot voice/PCM frame storage (`VoicePool`). Depends on Core, Containers, and Mem Lower (alignment helpers).
 
 ### Alloc
 Orchestration layer. Handles `commit`/`reserve`/flag management and **makes the actual syscalls** (e.g., `mmap`, `VirtualAlloc`). Depends on Core (including logging) and Mem Lower.
