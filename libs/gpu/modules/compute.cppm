@@ -26,10 +26,10 @@ export namespace pf::gpu {
  *
  * Owns the VkShaderModule created from SPIR-V words and the
  * VkDescriptorSetLayout matching the shader's declared storage-buffer
- * bindings, and remembers its entry point and local workgroup size. The owner
- * is singular and the handle may be moved; destruction releases both Vulkan
- * objects and must not overlap device execution using them. The shader must
- * not outlive its logical device.
+ * bindings, and remembers its entry point, local workgroup size, and push
+ * constant block size. The owner is singular and the handle may be moved;
+ * destruction releases both Vulkan objects and must not overlap device
+ * execution using them. The shader must not outlive its logical device.
  */
 class Shader {
 public:
@@ -41,22 +41,27 @@ public:
     std::uint32_t local_size_x{1};
     std::uint32_t storage_bindings{1};
     std::string_view entry_point{"main"};
+    std::uint32_t push_constant_size{0};
   };
 
   /**
    *@brief Create a shader module and its descriptor layout on @p device
    *
    * Storage-buffer bindings are indexed contiguously from 0 up to
-   * storage_bindings - 1.
+   * storage_bindings - 1. A non-zero push_constant_size declares the byte size
+   * of the shader's push constant block starting at offset zero; it must be a
+   * multiple of four and no larger than the device's maxPushConstantsSize.
    *
    *@pre @p device is not null, @p desc.spirv is non-empty, local_size_x
    * matches the SPIR-V module's LocalSize, storage_bindings is positive and
    * at most max_storage_bindings and matches the SPIR-V module's bindings,
-   * and @p desc.entry_point is non-empty and shorter than max_entry_point_size
+   * @p desc.entry_point is non-empty and shorter than max_entry_point_size,
+   * and push_constant_size matches the SPIR-V module's push constant block
    */
   explicit Shader(const LogicalDevice& device, const Desc& desc)
     : m_device(device.native_handle()), m_local_size_x(desc.local_size_x),
-      m_storage_bindings(desc.storage_bindings) {
+      m_storage_bindings(desc.storage_bindings),
+      m_push_constant_size(desc.push_constant_size) {
     PF_REQUIRE(!device.is_null(), "logical device handle is null");
     PF_REQUIRE(!desc.spirv.empty(), "shader SPIR-V is empty");
     PF_REQUIRE(desc.local_size_x > 0, "shader local size is zero");
@@ -65,6 +70,11 @@ public:
     PF_REQUIRE(!desc.entry_point.empty() &&
                    desc.entry_point.size() < max_entry_point_size,
                "shader entry point is empty or too long");
+    PF_REQUIRE(desc.push_constant_size % 4 == 0,
+               "shader push constant size is not a multiple of four");
+    PF_REQUIRE(desc.push_constant_size <=
+                   device.physical().properties().limits().max_push_constants_size(),
+               "shader push constant size exceeds the device limit");
 
     try {
       std::copy(desc.entry_point.begin(), desc.entry_point.end(), m_entry_point.begin());
@@ -109,7 +119,8 @@ public:
                                        m_set_layout(other.m_set_layout),
                                        m_entry_point(other.m_entry_point),
                                        m_local_size_x(other.m_local_size_x),
-                                       m_storage_bindings(other.m_storage_bindings) {
+                                       m_storage_bindings(other.m_storage_bindings),
+                                       m_push_constant_size(other.m_push_constant_size) {
     other.reset_();
   }
 
@@ -123,6 +134,7 @@ public:
       m_entry_point = other.m_entry_point;
       m_local_size_x = other.m_local_size_x;
       m_storage_bindings = other.m_storage_bindings;
+      m_push_constant_size = other.m_push_constant_size;
       other.reset_();
     }
     return *this;
@@ -153,6 +165,11 @@ public:
     return m_storage_bindings;
   }
 
+  [[nodiscard]] constexpr std::uint32_t
+  push_constant_size() const PF_NOEXCEPT {
+    return m_push_constant_size;
+  }
+
   [[nodiscard]] constexpr bool
   is_null() const PF_NOEXCEPT {
     return m_shader == VK_NULL_HANDLE;
@@ -178,6 +195,7 @@ private:
     m_entry_point = {};
     m_local_size_x = 1;
     m_storage_bindings = 1;
+    m_push_constant_size = 0;
   }
 
   VkDevice m_device{VK_NULL_HANDLE};
@@ -186,34 +204,38 @@ private:
   std::array<char, max_entry_point_size> m_entry_point{};
   std::uint32_t m_local_size_x{1};
   std::uint32_t m_storage_bindings{1};
+  std::uint32_t m_push_constant_size{0};
 };
 
 /**
  *@brief Owning handle to a compute pipeline built from a shader
  *
- * Uses the shader's descriptor set layout and creates a VkPipelineLayout and
- * VkComputePipeline. The owner is singular and the handle may be moved;
- * destruction releases the Vulkan objects and must not overlap device
- * execution using them. The pipeline must not outlive @p shader or its
- * logical device.
+ * Uses the shader's descriptor set layout and push constant block size to
+ * create a VkPipelineLayout and VkComputePipeline. The owner is singular and
+ * the handle may be moved; destruction releases the Vulkan objects and must
+ * not overlap device execution using them. The pipeline must not outlive
+ * @p shader or its logical device.
  */
 class Pipeline {
 public:
   explicit Pipeline(const LogicalDevice& device, const Shader& shader)
-    : m_device(device.native_handle()), m_local_size_x(shader.local_size_x()) {
+    : m_device(device.native_handle()), m_local_size_x(shader.local_size_x()),
+      m_push_constant_size(shader.push_constant_size()) {
     PF_REQUIRE(!device.is_null(), "logical device handle is null");
     PF_REQUIRE(!shader.is_null(), "shader handle is null");
 
     try {
       VkDescriptorSetLayout layout = shader.native_descriptor_layout();
+      const VkPushConstantRange push_range{
+          VK_SHADER_STAGE_COMPUTE_BIT, 0, m_push_constant_size};
       const VkPipelineLayoutCreateInfo layout_info{
           VK_STRUCTURE_TYPE_PIPELINE_LAYOUT_CREATE_INFO,
           nullptr,
           0,
           1,
           &layout,
-          0,
-          nullptr};
+          m_push_constant_size != 0 ? 1u : 0u,
+          m_push_constant_size != 0 ? &push_range : nullptr};
       throw_on_failure(
           vkCreatePipelineLayout(m_device, &layout_info, nullptr, &m_pipeline_layout));
 
@@ -247,10 +269,12 @@ public:
   Pipeline&
   operator=(const Pipeline&) PF_NOEXCEPT = delete;
 
-  Pipeline(Pipeline&& other) PF_NOEXCEPT : m_device(other.m_device),
-                                           m_pipeline_layout(other.m_pipeline_layout),
-                                           m_pipeline(other.m_pipeline),
-                                           m_local_size_x(other.m_local_size_x) {
+  Pipeline(Pipeline&& other) PF_NOEXCEPT
+    : m_device(other.m_device),
+      m_pipeline_layout(other.m_pipeline_layout),
+      m_pipeline(other.m_pipeline),
+      m_local_size_x(other.m_local_size_x),
+      m_push_constant_size(other.m_push_constant_size) {
     other.reset_();
   }
 
@@ -262,9 +286,37 @@ public:
       m_pipeline_layout = other.m_pipeline_layout;
       m_pipeline = other.m_pipeline;
       m_local_size_x = other.m_local_size_x;
+      m_push_constant_size = other.m_push_constant_size;
       other.reset_();
     }
     return *this;
+  }
+
+  /**
+   *@brief Record the pipeline's push constant bytes into @p command
+   *
+   * Sets the entire push constant block declared by this pipeline's layout at
+   * offset zero for the compute stage.
+   *
+   *@pre this pipeline is not null, @p command is not null and is recording,
+   * and @p bytes.size() equals push_constant_size()
+   */
+  void
+  push_constants(VkCommandBuffer command, pf::BufferView bytes) const {
+    PF_REQUIRE(!is_null(), "pipeline handle is null");
+    PF_REQUIRE(command != VK_NULL_HANDLE, "command buffer handle is null");
+    PF_REQUIRE(bytes.size == m_push_constant_size,
+               "push constant size does not match pipeline layout");
+    PF_REQUIRE(bytes.data != nullptr || bytes.size == 0, "push constant data is null");
+
+    if (bytes.size != 0) {
+      vkCmdPushConstants(command,
+                         m_pipeline_layout,
+                         VK_SHADER_STAGE_COMPUTE_BIT,
+                         0,
+                         static_cast<std::uint32_t>(bytes.size),
+                         bytes.data);
+    }
   }
 
   [[nodiscard]] constexpr VkPipelineLayout
@@ -280,6 +332,11 @@ public:
   [[nodiscard]] constexpr std::uint32_t
   local_size_x() const PF_NOEXCEPT {
     return m_local_size_x;
+  }
+
+  [[nodiscard]] constexpr std::uint32_t
+  push_constant_size() const PF_NOEXCEPT {
+    return m_push_constant_size;
   }
 
   [[nodiscard]] constexpr bool
@@ -305,12 +362,14 @@ private:
     m_pipeline_layout = VK_NULL_HANDLE;
     m_pipeline = VK_NULL_HANDLE;
     m_local_size_x = 1;
+    m_push_constant_size = 0;
   }
 
   VkDevice m_device{VK_NULL_HANDLE};
   VkPipelineLayout m_pipeline_layout{VK_NULL_HANDLE};
   VkPipeline m_pipeline{VK_NULL_HANDLE};
   std::uint32_t m_local_size_x{1};
+  std::uint32_t m_push_constant_size{0};
 };
 
 /**
@@ -495,8 +554,10 @@ private:
  *@pre @p dispatcher is not null and has no pending commands, @p signal is
  * not null, @p pipeline, @p descriptors and @p buffer are not null,
  * @p descriptors was created from the same shader as @p pipeline and its set
- * was bound to @p buffer, @p group_count_x is positive, and
- * group_count_x * pipeline.local_size_x() does not exceed buffer.size_bytes()
+ * was bound to @p buffer, @p push_constants.size() equals
+ * pipeline.push_constant_size() and its data is non-null when non-empty,
+ * @p group_count_x is positive, and group_count_x * pipeline.local_size_x()
+ * does not exceed buffer.size_bytes()
  */
 [[nodiscard]] TimelineSemaphore::ticket_t
 dispatch_compute(CommandDispatcher<1>& dispatcher,
@@ -504,7 +565,8 @@ dispatch_compute(CommandDispatcher<1>& dispatcher,
                  const Pipeline& pipeline,
                  const DescriptorDispatcher<1>& descriptors,
                  const Buffer& buffer,
-                 std::uint32_t group_count_x);
+                 std::uint32_t group_count_x,
+                 pf::BufferView push_constants = {});
 
 } // namespace pf::gpu
 
@@ -516,7 +578,8 @@ dispatch_compute(CommandDispatcher<1>& dispatcher,
                  const Pipeline& pipeline,
                  const DescriptorDispatcher<1>& descriptors,
                  const Buffer& buffer,
-                 std::uint32_t group_count_x) {
+                 std::uint32_t group_count_x,
+                 pf::BufferView push_constants) {
   PF_REQUIRE(!dispatcher.is_null(), "command dispatcher is null");
   PF_REQUIRE(!signal.is_null(), "timeline semaphore handle is null");
   PF_REQUIRE(!pipeline.is_null(), "pipeline handle is null");
@@ -524,6 +587,10 @@ dispatch_compute(CommandDispatcher<1>& dispatcher,
   VkDescriptorSet set = descriptors.native_set(0);
   PF_REQUIRE(set != VK_NULL_HANDLE, "descriptor set handle is null");
   PF_REQUIRE(!buffer.is_null(), "buffer handle is null");
+  PF_REQUIRE(push_constants.size == pipeline.push_constant_size(),
+             "push constant size does not match pipeline layout");
+  PF_REQUIRE(push_constants.data != nullptr || push_constants.size == 0,
+             "push constant data is null");
   PF_REQUIRE(group_count_x > 0, "compute group count is zero");
   PF_REQUIRE(static_cast<std::uint64_t>(group_count_x) * pipeline.local_size_x() <=
                  buffer.size_bytes(),
@@ -562,6 +629,7 @@ dispatch_compute(CommandDispatcher<1>& dispatcher,
                             &set,
                             0,
                             nullptr);
+    pipeline.push_constants(command, push_constants);
     vkCmdDispatch(command, group_count_x, 1, 1);
 
     const VkBufferMemoryBarrier shader_to_transfer{

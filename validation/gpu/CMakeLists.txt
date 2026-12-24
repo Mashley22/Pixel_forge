@@ -94,6 +94,7 @@ add_executable(test_compute
 target_compile_definitions(test_compute
   PRIVATE
     PF_GPU_COMPUTE_SHADER_PATH="${CMAKE_CURRENT_SOURCE_DIR}/kernels/double_buffer.spv"
+    PF_GPU_PUSH_CONSTANT_SHADER_PATH="${CMAKE_CURRENT_SOURCE_DIR}/kernels/push_scale.spv"
 )
 
 add_gpu_unit_test(test_compute)
