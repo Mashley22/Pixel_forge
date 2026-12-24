@@ -5,6 +5,7 @@
 #include <cstdint>
 #include <memory>
 #include <optional>
+#include <ranges>
 #include <thread>
 #include <type_traits>
 #include <utility>
@@ -23,6 +24,16 @@ namespace pf::adapters {
 namespace {
 
 constexpr std::size_t BUF_SIZE = 128;
+
+static_assert(
+    CompatibleInputRange_c<SPMCRingQueue<std::uint32_t>, std::vector<std::uint32_t>>);
+static_assert(
+    CompatibleOutputRange_c<SPMCRingQueue<std::uint32_t>, std::vector<std::uint32_t>&>);
+
+static_assert(!CompatibleNothrowOutputRange_c<SPMCRingQueue<pf_vh::ThrowOnMoveAssign>,
+                                              std::vector<pf_vh::ThrowOnMoveAssign>&>);
+static_assert(CompatibleNothrowOutputRange_c<SPMCRingQueue<std::uint32_t>,
+                                             std::vector<std::uint32_t>&>);
 
 } // namespace
 
@@ -289,6 +300,133 @@ PF_TEST_CASE("multiple consumers with wait_", "[containers][SPMCRingQueue]") {
   std::sort(all.begin(), all.end());
   for (std::size_t i = 0; i < total; ++i) {
     REQUIRE(all[i] == i);
+  }
+  REQUIRE(queue.empty());
+}
+
+PF_TEST_CASE("try_push_range and try_pop_range", "[containers][SPMCRingQueue]") {
+  alignas(std::uint32_t) std::array<std::byte, 8 * sizeof(std::uint32_t)> buf{};
+  auto storage = Buffer::from(buf).as_objects<std::uint32_t>(8);
+  SPMCRingQueue<std::uint32_t> queue(storage);
+
+  std::vector<std::uint32_t> input{1, 2, 3, 4};
+  REQUIRE(queue.try_push_range(input));
+  REQUIRE(queue.size() == 4);
+
+  std::vector<std::uint32_t> out(4, 0);
+  REQUIRE(queue.try_pop_range(out));
+  REQUIRE(out == input);
+  REQUIRE(queue.empty());
+
+  SECTION("all or nothing on capacity failure") {
+    std::vector<std::uint32_t> big(9, 42);
+    REQUIRE_FALSE(queue.try_push_range(big));
+    REQUIRE(queue.empty());
+
+    REQUIRE_FALSE(queue.try_pop_range(out));
+    REQUIRE(queue.try_push_range(std::vector<std::uint32_t>{5, 6}));
+    REQUIRE_FALSE(queue.try_pop_range(out));
+    REQUIRE(queue.size() == 2);
+    REQUIRE(queue.try_push_range(std::vector<std::uint32_t>{7, 8, 9, 10, 11}));
+    REQUIRE_FALSE(queue.try_push_range(std::vector<std::uint32_t>{12, 13}));
+    REQUIRE(queue.size() == 7);
+
+    std::vector<std::uint32_t> small(7, 0);
+    REQUIRE(queue.try_pop_range(small));
+    REQUIRE(small == std::vector<std::uint32_t>{5, 6, 7, 8, 9, 10, 11});
+    REQUIRE(queue.empty());
+  }
+
+  SECTION("empty ranges succeed") {
+    std::vector<std::uint32_t> emptyIn;
+    std::vector<std::uint32_t> emptyOut;
+    REQUIRE(queue.try_push_range(emptyIn));
+    REQUIRE(queue.try_pop_range(emptyOut));
+    REQUIRE(queue.empty());
+  }
+}
+
+PF_TEST_CASE("wait_push_range and wait_pop_range", "[containers][SPMCRingQueue]") {
+  alignas(std::uint32_t) std::array<std::byte, 8 * sizeof(std::uint32_t)> buf{};
+  auto storage = Buffer::from(buf).as_objects<std::uint32_t>(8);
+  SPMCRingQueue<std::uint32_t> queue(storage);
+
+  REQUIRE(queue.wait_push_range(std::vector<std::uint32_t>{0, 1, 2, 3}));
+  REQUIRE(queue.wait_push_range(std::vector<std::uint32_t>{4, 5, 6, 7}));
+
+  std::vector<std::uint32_t> received;
+  std::thread consumer([&] {
+    std::vector<std::uint32_t> out(4, 0);
+    queue.wait_pop_range(out);
+    received.insert(received.end(), out.begin(), out.end());
+    queue.wait_pop_range(out);
+    received.insert(received.end(), out.begin(), out.end());
+  });
+
+  REQUIRE(queue.wait_push_range(std::vector<std::uint32_t>{8, 9, 10, 11}));
+  consumer.join();
+  REQUIRE(received == (std::vector<std::uint32_t>{0, 1, 2, 3, 4, 5, 6, 7}));
+  std::vector<std::uint32_t> out(4, 0);
+  REQUIRE(queue.wait_pop_range(out));
+  REQUIRE(out == std::vector<std::uint32_t>{8, 9, 10, 11});
+  REQUIRE(queue.empty());
+}
+
+PF_TEST_CASE("range concurrency", "[containers][SPMCRingQueue]") {
+  constexpr std::size_t consumerCount = 4;
+  constexpr std::size_t batchSize = 4;
+  constexpr std::size_t batchesPerConsumer = 500;
+  constexpr std::size_t total = consumerCount * batchSize * batchesPerConsumer;
+
+  alignas(std::uint32_t) std::array<std::byte, 64 * sizeof(std::uint32_t)> buf{};
+  auto storage = Buffer::from(buf).as_objects<std::uint32_t>(64);
+  SPMCRingQueue<std::uint32_t> queue(storage);
+
+  std::atomic<bool> start{false};
+  std::atomic<std::size_t> consumedCount{0};
+  std::vector<std::vector<std::uint32_t>> consumed(consumerCount);
+
+  std::vector<std::thread> consumers;
+  consumers.reserve(consumerCount);
+  for (std::size_t c = 0; c < consumerCount; ++c) {
+    consumers.emplace_back([&, c] {
+      consumed[c].reserve(batchSize * batchesPerConsumer);
+      while (!start.load(std::memory_order_acquire)) {
+        std::this_thread::yield();
+      }
+      std::array<std::uint32_t, batchSize> batch{};
+      for (std::size_t b = 0; b < batchesPerConsumer; ++b) {
+        if (!queue.wait_pop_range(batch)) {
+          return;
+        }
+        consumed[c].insert(consumed[c].end(), batch.begin(), batch.end());
+        consumedCount.fetch_add(batchSize, std::memory_order_release);
+      }
+    });
+  }
+
+  start.store(true, std::memory_order_release);
+  for (std::size_t v = 0; v < total / batchSize; ++v) {
+    std::array<std::uint32_t, batchSize> batch{};
+    for (std::size_t i = 0; i < batchSize; ++i) {
+      batch[i] = static_cast<std::uint32_t>(v * batchSize + i);
+    }
+    REQUIRE(queue.wait_push_range(batch));
+  }
+
+  for (std::thread& consumer : consumers) {
+    consumer.join();
+  }
+
+  REQUIRE(consumedCount.load(std::memory_order_acquire) == total);
+  std::vector<std::uint32_t> all;
+  all.reserve(total);
+  for (const auto& mine : consumed) {
+    all.insert(all.end(), mine.begin(), mine.end());
+  }
+  std::sort(all.begin(), all.end());
+  for (std::size_t i = 0; i < total; ++i) {
+    REQUIRE(all[i] == static_cast<std::uint32_t>(i));
   }
   REQUIRE(queue.empty());
 }

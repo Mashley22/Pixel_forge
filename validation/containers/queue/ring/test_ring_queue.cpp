@@ -1,7 +1,10 @@
+#include <array>
 #include <cstdint>
 #include <memory>
 #include <optional>
 #include <ranges>
+#include <span>
+#include <stdexcept>
 #include <vector>
 
 #include <PixelForgeValidationHelpers/helpers.hpp>
@@ -66,6 +69,12 @@ static_assert(!std::ranges::sized_range<M_UnsizedInputRange>);
 static_assert(!CompatibleInputRange_c<RingQueue<std::uint32_t>, M_UnsizedInputRange>);
 static_assert(
     CompatibleInputRange_c<RingQueue<std::uint32_t>, std::vector<std::uint32_t>>);
+static_assert(
+    CompatibleOutputRange_c<RingQueue<std::uint32_t>, std::vector<std::uint32_t>&>);
+static_assert(
+    CompatibleOutputRange_c<RingQueue<std::uint32_t>, std::span<std::uint32_t>>);
+static_assert(
+    !CompatibleOutputRange_c<RingQueue<std::uint32_t>, std::span<const std::uint32_t>>);
 
 }
 
@@ -349,6 +358,128 @@ PF_TEST_CASE("push_range move only", "[containers][RingQueue]") {
     input3.push_back(std::make_unique<int>(400));
     queue.push_range_unchecked(std::move(input3));
     REQUIRE(queue.size() == 2);
+  }
+}
+
+PF_TEST_CASE("pop_range basic", "[containers][RingQueue]") {
+  alignas(std::uint32_t) std::array<std::byte, BUF_SIZE * sizeof(std::uint32_t)> buf{};
+  auto storage = Buffer::from(buf).as_objects<std::uint32_t>(BUF_SIZE);
+  RingQueue<std::uint32_t> queue(storage);
+
+  queue.push_range(std::vector<std::uint32_t>{1, 2, 3, 4, 5});
+
+  std::vector<std::uint32_t> out(5, 0);
+  queue.pop_range(out);
+  REQUIRE(out == std::vector<std::uint32_t>{1, 2, 3, 4, 5});
+  REQUIRE(queue.empty());
+
+  SECTION("pop_range empty fails without side effects") {
+    REQUIRE_THROWS_AS(queue.pop_range(out), RingQueue<std::uint32_t>::EmptyError);
+    REQUIRE(queue.empty());
+  }
+
+  SECTION("try_pop_range fails when fewer elements than output range") {
+    queue.push_range(std::vector<std::uint32_t>{6, 7});
+    std::vector<std::uint32_t> big(3, 0);
+    REQUIRE(!queue.try_pop_range(big));
+    REQUIRE(queue.size() == 2);
+    REQUIRE(queue.front() == 6);
+
+    std::vector<std::uint32_t> small(2, 0);
+    REQUIRE(queue.try_pop_range(small));
+    REQUIRE(small == std::vector<std::uint32_t>{6, 7});
+    REQUIRE(queue.empty());
+  }
+
+  SECTION("pop_range_unchecked across wraps") {
+    for (std::uint32_t i = 0; i < BUF_SIZE * 2; i++) {
+      queue.push_range(std::array<std::uint32_t, 1>{i});
+      std::array<std::uint32_t, 1> one{};
+      queue.pop_range_unchecked(one);
+      REQUIRE(one[0] == i);
+    }
+    REQUIRE(queue.empty());
+  }
+}
+
+PF_TEST_CASE("pop_range move only", "[containers][RingQueue]") {
+  alignas(std::unique_ptr<int>)
+      std::array<std::byte, BUF_SIZE * sizeof(std::unique_ptr<int>)>
+          buf;
+  auto storage = Buffer::from(buf).as_objects<std::unique_ptr<int>>(BUF_SIZE);
+  RingQueue<std::unique_ptr<int>> queue(storage);
+
+  std::vector<std::unique_ptr<int>> input;
+  input.push_back(std::make_unique<int>(10));
+  input.push_back(std::make_unique<int>(20));
+  queue.push_range(std::move(input));
+  REQUIRE(queue.size() == 2);
+
+  std::vector<std::unique_ptr<int>> out(2);
+  queue.pop_range(out);
+  REQUIRE(queue.empty());
+  REQUIRE(out[0] != nullptr);
+  REQUIRE(*out[0] == 10);
+  REQUIRE(out[1] != nullptr);
+  REQUIRE(*out[1] == 20);
+
+  queue.push_range(std::move(out));
+  std::array<std::unique_ptr<int>, 2> out2{};
+  queue.pop_range_unchecked(out2);
+  REQUIRE(*out2[0] == 10);
+  REQUIRE(*out2[1] == 20);
+}
+
+PF_TEST_CASE("range exceptions leave the queue consistent", "[containers][RingQueue]") {
+  SECTION("throwing copy during push_range commits the constructed prefix") {
+    alignas(pf_vh::ThrowOnCopy) std::array<std::byte, 8 * sizeof(pf_vh::ThrowOnCopy)>
+        buf{};
+    auto storage = Buffer::from(buf).as_objects<pf_vh::ThrowOnCopy>(8);
+    RingQueue<pf_vh::ThrowOnCopy> queue(storage);
+
+    std::vector<pf_vh::ThrowOnCopy> input;
+    input.emplace_back(1);
+    input.emplace_back(2);
+    input.emplace_back(3);
+    pf_vh::ThrowOnCopy::armed = true;
+    pf_vh::ThrowOnCopy::remaining = 1;
+    REQUIRE_THROWS_AS(queue.push_range(input), std::runtime_error);
+    pf_vh::ThrowOnCopy::armed = false;
+
+    REQUIRE(queue.size() == 1);
+    REQUIRE(queue.front().value == 1);
+    std::vector<pf_vh::ThrowOnCopy> out(1);
+    queue.pop_range(out);
+    REQUIRE(out[0].value == 1);
+    REQUIRE(queue.empty());
+  }
+
+  SECTION("throwing assignment during pop_range commits the assigned prefix") {
+    alignas(pf_vh::ThrowOnMoveAssign)
+        std::array<std::byte, 8 * sizeof(pf_vh::ThrowOnMoveAssign)>
+            buf{};
+    auto storage = Buffer::from(buf).as_objects<pf_vh::ThrowOnMoveAssign>(8);
+    RingQueue<pf_vh::ThrowOnMoveAssign> queue(storage);
+
+    std::vector<pf_vh::ThrowOnMoveAssign> input;
+    input.emplace_back(1);
+    input.emplace_back(2);
+    input.emplace_back(3);
+    queue.push_range(input);
+
+    std::vector<pf_vh::ThrowOnMoveAssign> out(3);
+    pf_vh::ThrowOnMoveAssign::armed = true;
+    pf_vh::ThrowOnMoveAssign::remaining = 1;
+    REQUIRE_THROWS_AS(queue.pop_range(out), std::runtime_error);
+    pf_vh::ThrowOnMoveAssign::armed = false;
+
+    REQUIRE(queue.size() == 2);
+    REQUIRE(queue.front().value == 2);
+    std::vector<pf_vh::ThrowOnMoveAssign> rest(2);
+    queue.pop_range(rest);
+    REQUIRE(rest[0].value == 2);
+    REQUIRE(rest[1].value == 3);
+    REQUIRE(queue.empty());
   }
 }
 
