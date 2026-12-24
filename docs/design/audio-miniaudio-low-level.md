@@ -20,9 +20,10 @@ frame with raw PCM layout. `Decoder::read_pcm_frames` takes a
 or channel counts with `MA_INVALID_ARGS`, and resolves an unspecified output
 format (`Unknown` / 0 channels) from `ma_decoder_get_data_format` at
 construction. `Device` sets `noClip = true`, so mixing clips manually.
-`PixelForge.audio:mix` provides `constexpr` same-format `mix_into` (single
-frame and span overloads), `apply_gain`, and `clip` helpers. The audio tests
-run headlessly.
+`PixelForge.audio:mix` provides `constexpr` same-format `mix_into` (clipping,
+single frame and span overloads), F32-only `mix_into_unclipped` for
+multi-stage accumulation before an explicit `clip`, `apply_gain`, and `clip`
+helpers. The audio tests run headlessly.
 
 ## Goal and scope
 
@@ -57,7 +58,8 @@ and wiring PF allocators into miniaudio.
    canonical F32 on the control thread before reaching the audio thread.
 5. **Typed frames, manual clipping, user-driven prebaking.** Mixing uses the
    `PixelForge.audio:mix` helpers on `PcmFrame`s; `Device` disables miniaudio's
-   clipping (`noClip = true`), so every mix stage clamps explicitly. Callers
+   clipping (`noClip = true`), so clipping is explicit at the final output
+   stage (intermediate sums use `mix_into_unclipped`). Callers
    may optionally prebake layered short sounds offline with `mix_into`;
    runtime bus sub-mixing is part of the design but implemented later.
 6. **One voice pool of decoded PCM spans, drop when full (observable).**
@@ -204,9 +206,10 @@ on top of them.
       seek, length/cursor, and `ma_decoder_get_data_format` resolution for
       unspecified output formats. *Verify:* `validation/audio/test_decoder.cpp`.
 - [x] **2.3** `libs/audio/modules/mix.cppm`: `constexpr` same-format
-      `mix_into` (frame and span overloads), `apply_gain`, and `clip` on
-      `PcmFrame`s, with integer accumulation in `double`, rounding around
-      U8's 128 silence, and non-finite gains producing silence.
+      `mix_into` (frame and span overloads), F32-only `mix_into_unclipped`
+      (frame and span overloads), `apply_gain`, and `clip` on `PcmFrame`s,
+      with integer accumulation in `double`, rounding around U8's 128
+      silence, and non-finite gains producing silence.
       *Verify:* `validation/audio/test_mix.cpp`.
 - [x] **2.4** Registered `types`, `mix`, `context`, `device`, `decoder`
       partitions; clang + GCC debug suites green.
@@ -232,7 +235,7 @@ on top of them.
       `render()` function: drain commands at callback start, validate
       `id.generation` against the slot, drop new triggers when the pool is
       full (incrementing the dropped-trigger atomic), sum active voices in
-      canonical F32 with `mix_into` + `clip`, set/clear the slot's
+      canonical F32 with `mix_into_unclipped` + `clip`, set/clear the slot's
       playing-bitmap bit on start and end-of-source, and record callback
       errors in atomics. Never throw.
       *Verify:* deterministic `render()` output test (PCM span voices,

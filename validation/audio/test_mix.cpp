@@ -1,4 +1,5 @@
 #include <array>
+#include <cmath>
 #include <cstddef>
 #include <cstdint>
 #include <limits>
@@ -100,6 +101,66 @@ PF_TEST_CASE("span mix_into mixes the overlapping prefix and returns its length"
   CHECK(short_dst[0][0] == 0.25F);
 }
 
+PF_TEST_CASE("unclipped mix_into preserves out-of-range F32 sums", "[audio]") {
+  using Frame = PcmFrame<PcmFormat::Type::F32, 2>;
+  Frame dst{0.5F, -0.25F};
+  const Frame src{0.75F, -1.0F};
+  pf::audio::mix_into_unclipped(dst, src);
+  CHECK(dst[0] == 1.25F);
+  CHECK(dst[1] == -1.25F);
+
+  pf::audio::mix_into_unclipped(dst, src, 2.0F);
+  CHECK(dst[0] == 2.75F);
+  CHECK(dst[1] == -3.25F);
+
+  pf::audio::clip(dst);
+  CHECK(dst[0] == 1.0F);
+  CHECK(dst[1] == -1.0F);
+}
+
+PF_TEST_CASE("unclipped span mix_into mixes the overlapping prefix", "[audio]") {
+  using Frame = PcmFrame<PcmFormat::Type::F32, 2>;
+  std::array<Frame, 4> dst{};
+  const std::array<Frame, 3> src{
+      Frame{0.75F, -0.5F}, Frame{-1.0F, 1.0F}, Frame{2.0F, -2.0F}};
+  const std::size_t mixed =
+      pf::audio::mix_into_unclipped(std::span{dst}, std::span<const Frame>{src}, 0.5F);
+  CHECK(mixed == 3U);
+  CHECK(dst[0][0] == 0.375F);
+  CHECK(dst[0][1] == -0.25F);
+  CHECK(dst[1][0] == -0.5F);
+  CHECK(dst[1][1] == 0.5F);
+  CHECK(dst[2][0] == 1.0F);
+  CHECK(dst[2][1] == -1.0F);
+  CHECK(dst[3][0] == 0.0F);
+
+  std::span<Frame> dynamic_dst{dst.data(), 2};
+  const std::size_t dynamic_mixed =
+      pf::audio::mix_into_unclipped(dynamic_dst, std::span<const Frame>{src});
+  CHECK(dynamic_mixed == 2U);
+  CHECK(dst[0][0] == 1.125F);
+  CHECK(dst[1][0] == -1.5F);
+  CHECK(dst[2][0] == 1.0F);
+
+  CHECK(pf::audio::mix_into_unclipped(std::span<Frame>{}, std::span<const Frame>{src}) ==
+        0U);
+  CHECK(pf::audio::mix_into_unclipped(std::span{dst}, std::span<const Frame>{}) == 0U);
+}
+
+PF_TEST_CASE("unclipped mix_into does not sanitize non-finite values", "[audio]") {
+  using Frame = PcmFrame<PcmFormat::Type::F32, 1>;
+  constexpr float inf = std::numeric_limits<float>::infinity();
+  constexpr float nan = std::numeric_limits<float>::quiet_NaN();
+
+  Frame dst{0.5F};
+  pf::audio::mix_into_unclipped(dst, Frame{1.0F}, inf);
+  CHECK(std::isinf(dst[0]));
+
+  Frame other{0.5F};
+  pf::audio::mix_into_unclipped(other, Frame{1.0F}, nan);
+  CHECK(std::isnan(other[0]));
+}
+
 PF_TEST_CASE("U8 gain rounds symmetrically around silence", "[audio]") {
   using Frame = PcmFrame<PcmFormat::Type::U8, 2>;
   Frame quiet{127U, 129U};
@@ -140,23 +201,66 @@ constexpr_mix() {
   return dst;
 }
 
+constexpr PcmFrame<PcmFormat::Type::F32, 2>
+constexpr_unclipped_mix() {
+  using Frame = PcmFrame<PcmFormat::Type::F32, 2>;
+  Frame dst{0.5F, -0.25F};
+  pf::audio::mix_into_unclipped(dst, Frame{1.0F, -1.0F}, 2.0F);
+  return dst;
+}
+
 PF_TEST_CASE("mix helpers are usable in constant expressions", "[audio]") {
   constexpr auto frame = constexpr_mix();
   STATIC_REQUIRE(frame[0] == 1.0F);
   STATIC_REQUIRE(frame[1] == -1.0F);
+
+  constexpr auto unclipped = constexpr_unclipped_mix();
+  STATIC_REQUIRE(unclipped[0] == 2.5F);
+  STATIC_REQUIRE(unclipped[1] == -2.25F);
 }
 
 template <typename TDst, typename TSrc>
 concept MixableFrames_c =
     requires(TDst& dst, const TSrc& src) { pf::audio::mix_into(dst, src); };
 
+template <typename TDst, typename TSrc>
+concept UnclippedMixableFrames_c =
+    requires(TDst& dst, const TSrc& src) { pf::audio::mix_into_unclipped(dst, src); };
+
+template <typename TDst, typename TSrc>
+concept UnclippedMixableSpans_c =
+    requires(TDst dst, TSrc src) { pf::audio::mix_into_unclipped(dst, src); };
+
 PF_TEST_CASE("mix helpers require identical frame formats and channel counts",
              "[audio]") {
   using StereoF32 = PcmFrame<PcmFormat::Type::F32, 2>;
   using StereoS16 = PcmFrame<PcmFormat::Type::S16, 2>;
+  using StereoU8 = PcmFrame<PcmFormat::Type::U8, 2>;
+  using StereoS32 = PcmFrame<PcmFormat::Type::S32, 2>;
   using MonoF32 = PcmFrame<PcmFormat::Type::F32, 1>;
 
   STATIC_REQUIRE(MixableFrames_c<StereoF32, StereoF32>);
   STATIC_REQUIRE(!MixableFrames_c<StereoF32, StereoS16>);
   STATIC_REQUIRE(!MixableFrames_c<StereoF32, MonoF32>);
+
+  STATIC_REQUIRE(UnclippedMixableFrames_c<StereoF32, StereoF32>);
+  STATIC_REQUIRE(UnclippedMixableFrames_c<MonoF32, MonoF32>);
+  STATIC_REQUIRE(!UnclippedMixableFrames_c<StereoF32, StereoS16>);
+  STATIC_REQUIRE(!UnclippedMixableFrames_c<StereoF32, MonoF32>);
+  STATIC_REQUIRE(!UnclippedMixableFrames_c<StereoS16, StereoS16>);
+  STATIC_REQUIRE(!UnclippedMixableFrames_c<StereoU8, StereoU8>);
+  STATIC_REQUIRE(!UnclippedMixableFrames_c<StereoS32, StereoS32>);
+
+  STATIC_REQUIRE(
+      UnclippedMixableSpans_c<std::span<StereoF32>, std::span<const StereoF32>>);
+  STATIC_REQUIRE(
+      !UnclippedMixableSpans_c<std::span<StereoF32>, std::span<const StereoS16>>);
+  STATIC_REQUIRE(
+      !UnclippedMixableSpans_c<std::span<StereoF32>, std::span<const MonoF32>>);
+  STATIC_REQUIRE(
+      !UnclippedMixableSpans_c<std::span<StereoS16>, std::span<const StereoS16>>);
+  STATIC_REQUIRE(
+      !UnclippedMixableSpans_c<std::span<StereoU8>, std::span<const StereoU8>>);
+  STATIC_REQUIRE(
+      !UnclippedMixableSpans_c<std::span<StereoS32>, std::span<const StereoS32>>);
 }

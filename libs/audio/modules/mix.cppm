@@ -160,6 +160,22 @@ mix_into(PcmFrame<TFormat, TChannels>& dst,
 }
 
 /**
+ *@brief Add @p src scaled by @p gain into @p dst without clamping
+ *
+ * Only defined for F32 frames: integer formats cannot represent out-of-range
+ * sums without wrapping or undefined conversions.
+ */
+template <std::uint32_t TChannels>
+constexpr void
+mix_into_unclipped(PcmFrame<PcmFormat::Type::F32, TChannels>& dst,
+                   const PcmFrame<PcmFormat::Type::F32, TChannels>& src,
+                   float gain = 1.0F) PF_NOEXCEPT {
+  for (std::uint32_t channel = 0; channel < TChannels; ++channel) {
+    dst[channel] += src[channel] * gain;
+  }
+}
+
+/**
  *@brief Mix the overlapping prefix of @p src into @p dst; returns frames mixed
  */
 template <PcmFormat::Type TFormat,
@@ -173,6 +189,23 @@ mix_into(std::span<PcmFrame<TFormat, TChannels>, TDstExtent> dst,
   const std::size_t count = std::min(dst.size(), src.size());
   for (std::size_t i = 0; i < count; ++i) {
     mix_into(dst[i], src[i], gain);
+  }
+  return count;
+}
+
+/**
+ *@brief Mix the overlapping prefix of @p src into @p dst without clamping;
+ *       returns frames mixed
+ */
+template <std::uint32_t TChannels, std::size_t TDstExtent, std::size_t TSrcExtent>
+constexpr std::size_t
+mix_into_unclipped(
+    std::span<PcmFrame<PcmFormat::Type::F32, TChannels>, TDstExtent> dst,
+    std::span<const PcmFrame<PcmFormat::Type::F32, TChannels>, TSrcExtent> src,
+    float gain = 1.0F) PF_NOEXCEPT {
+  const std::size_t count = std::min(dst.size(), src.size());
+  for (std::size_t i = 0; i < count; ++i) {
+    mix_into_unclipped(dst[i], src[i], gain);
   }
   return count;
 }
