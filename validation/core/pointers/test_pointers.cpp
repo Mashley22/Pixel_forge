@@ -1,4 +1,6 @@
+#include <cstdint>
 #include <memory>
+#include <type_traits>
 #include <vector>
 
 #include <PixelForgeValidationHelpers/helpers.hpp>
@@ -21,6 +23,16 @@ struct TestStruct {
     value = v;
   }
 };
+
+struct Base {
+  int value = 7;
+  constexpr int
+  getValue() const {
+    return value;
+  }
+};
+
+struct Derived : Base {};
 
 constexpr bool
 nonNullBasicConstexpr() {
@@ -46,6 +58,36 @@ nonNullOperatorArrow() {
   return nn->getValue() == 42;
 }
 static_assert(nonNullOperatorArrow());
+
+constexpr bool
+nonNullConstConversion() {
+  int x = 5;
+  NonNull<int*> nn(&x);
+  NonNull<const int*> cnn = nn;
+  return *cnn == 5 && cnn.get() == &x;
+}
+static_assert(nonNullConstConversion());
+
+constexpr bool
+nonNullVoidConversion() {
+  int x = 5;
+  NonNull<int*> nn(&x);
+  NonNull<void*> vnn = nn;
+  NonNull<const void*> cvnn = nn;
+  return vnn.get() == &x && cvnn.get() == &x;
+}
+static_assert(nonNullVoidConversion());
+
+template <typename T>
+concept Dereferenceable_c = requires(T ptr) { *ptr; };
+
+template <typename T>
+concept ArrowAccessible_c = requires(T ptr) { ptr.operator->(); };
+
+static_assert(Dereferenceable_c<NonNull<int*>>);
+static_assert(ArrowAccessible_c<NonNull<int*>>);
+static_assert(!Dereferenceable_c<NonNull<void*>>);
+static_assert(!ArrowAccessible_c<NonNull<void*>>);
 
 } // namespace anon
   //
@@ -190,6 +232,79 @@ PF_TEST_CASE("NonNull const correctness", "[core][utils][NonNull]") {
     const NonNull<int*> nn(&value);
     REQUIRE(*nn == 42);
     REQUIRE(static_cast<int*>(nn) == &value);
+  }
+}
+
+PF_TEST_CASE("NonNull implicit pointer conversions", "[core][pointers][NonNull]") {
+  SECTION("Qualification conversion") {
+    int value = 42;
+    NonNull<int*> nn(&value);
+    NonNull<const int*> cnn = nn;
+    REQUIRE(*cnn == 42);
+    REQUIRE(cnn.get() == &value);
+    cnn = nn;
+    REQUIRE(cnn.get() == &value);
+  }
+
+  SECTION("Derived to base conversion") {
+    Derived derived;
+    NonNull<Derived*> nn(&derived);
+    NonNull<Base*> base = nn;
+    REQUIRE(base->getValue() == 7);
+    REQUIRE(base.get() == static_cast<Base*>(&derived));
+  }
+
+  SECTION("Void pointer conversion") {
+    int value = 42;
+    NonNull<int*> nn(&value);
+    NonNull<void*> vnn = nn;
+    NonNull<const void*> cvnn = nn;
+    REQUIRE(vnn.get() == &value);
+    REQUIRE(cvnn.get() == &value);
+    REQUIRE(static_cast<void*>(vnn) == &value);
+  }
+
+  SECTION("Disallowed conversions") {
+    static_assert(!std::is_convertible_v<NonNull<const int*>, NonNull<int*>>);
+    static_assert(!std::is_convertible_v<NonNull<Base*>, NonNull<Derived*>>);
+    static_assert(!std::is_convertible_v<NonNull<int*>, NonNull<Base*>>);
+  }
+}
+
+PF_TEST_CASE("pointer_cast with NonNull", "[core][pointers][NonNull]") {
+  int value = 42;
+  NonNull<int*> nn(&value);
+
+  SECTION("NonNull to raw pointer-like") {
+    REQUIRE(pointer_cast<int*>(nn) == &value);
+    REQUIRE(pointer_cast<const int*>(nn) == &value);
+    REQUIRE(pointer_cast<void*>(nn) == &value);
+    REQUIRE(pointer_cast<std::byte*>(nn) == reinterpret_cast<std::byte*>(&value));
+    REQUIRE(pointer_cast<std::uintptr_t>(nn) == reinterpret_cast<std::uintptr_t>(&value));
+  }
+
+  SECTION("NonNull to NonNull") {
+    NonNull<const int*> cnn = pointer_cast<NonNull<const int*>>(nn);
+    REQUIRE(cnn.get() == &value);
+    NonNull<std::byte*> bnn = pointer_cast<NonNull<std::byte*>>(nn);
+    REQUIRE(bnn.get() == reinterpret_cast<std::byte*>(&value));
+    NonNull<void*> vnn = pointer_cast<NonNull<void*>>(nn);
+    REQUIRE(vnn.get() == &value);
+    NonNull<int*> back = pointer_cast<NonNull<int*>>(bnn);
+    REQUIRE(back.get() == &value);
+  }
+
+  SECTION("Raw to NonNull") {
+    void* raw = &value;
+    NonNull<int*> nn2 = pointer_cast<NonNull<int*>>(raw);
+    REQUIRE(nn2.get() == &value);
+  }
+
+  SECTION("Null raw input fails NonNull invariant") {
+#ifdef PIXELFORGE_REQUIRE_THROWS_ON_FAILURE
+    const std::uintptr_t zero = 0;
+    REQUIRE_THROWS_AS(pointer_cast<NonNull<int*>>(zero), RequireFail);
+#endif
   }
 }
 
