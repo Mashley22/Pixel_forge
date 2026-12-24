@@ -10,6 +10,10 @@
 
 The current CMake files, presets, and scripts are authoritative if older prose documentation disagrees with them. In particular, `CMakeLists.txt` currently requires C++26, the helper scripts are in `tools/`, and performance validations are in `perf_val/`.
 
+## Comments and docs
+
+Comments and docs only where neccessary and not easily deduciple from the code. They should be brief to the point and only convey the neccessary information.
+
 ## Repository map
 
 - `libs/`: public C++ named-module APIs (`.cppm`), split into `core`, `containers`, `mem`, `job_system`, `log`, and `log_backends` targets.
