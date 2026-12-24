@@ -232,16 +232,6 @@ private:
 };
 
 /**
- *@brief Device data callback; runs on miniaudio's audio thread and must not throw
- */
-// NOLINTNEXTLINE(readability-identifier-naming)
-using DataCallback = void (*)(DeviceHandle,
-                              void* output,
-                              const void* input,
-                              std::uint32_t frame_count,
-                              void* user_data);
-
-/**
  *@brief miniaudio failure carrying the native ma_result
  */
 class MiniaudioError : public Exception {
