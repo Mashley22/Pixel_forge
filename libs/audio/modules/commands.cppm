@@ -21,7 +21,7 @@ struct SoundId {
 };
 
 /**
- *@brief Control-to-audio-thread command kind
+ *@brief Control-to-audio-thread command kind for active sounds
  */
 enum class CommandType : std::uint8_t {
   Play,
@@ -29,7 +29,7 @@ enum class CommandType : std::uint8_t {
   SetGain,
   Seek,
   SetLooping,
-  Release,
+  Release, // Lets get rid
 };
 
 /**

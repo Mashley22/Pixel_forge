@@ -15,9 +15,11 @@ export module PixelForge.audio:engine;
 
 import PixelForge.core;
 import PixelForge.mem;
+import PixelForge.containers;
 
 import :types;
 import :commands;
+import :device;
 
 namespace pf::audio {
 
@@ -67,10 +69,20 @@ public:
   }
 
   // Only to be called by the audio thread
-  void
+  bool 
   mark_as_stopped_playing() PF_NOEXCEPT {
     const std::uint64_t ticket = m_ticket.load(std::memory_order::acquire);
+    if (!is_playing_val(ticket)) return false;
     m_ticket.store(make_not_playing_val(ticket), std::memory_order::release);
+    return true;
+  }
+
+  bool
+  start_playing() PF_NOEXCEPT {
+    const std::uint64_t ticket = m_ticket.load(std::memory_order::acquire);
+    if (is_playing_val(ticket)) return false;
+    m_ticket.store(make_playing_val(ticket), std::memory_order::release);
+    return true;
   }
 
   [[nodiscard]] std::uint32_t
@@ -91,6 +103,11 @@ private:
     return ~playing_bit & ticket;
   }
 
+  [[nodiscard]] static constexpr std::uint64_t
+  make_playing_val(std::uint64_t ticket) PF_NOEXCEPT {
+    return playing_bit | ticket;
+  }
+
   [[nodiscard]] static constexpr std::uint32_t
   generation_of(std::uint64_t ticket) PF_NOEXCEPT {
     return static_cast<std::uint32_t>(ticket);
@@ -104,11 +121,22 @@ private:
   std::atomic<std::uint64_t> m_ticket{0};
 };
 
+static constexpr std::uint32_t invalid_slot = std::numeric_limits<std::uint32_t>::max();
+
 PF_TEST_EXPORT
 struct alignas(PF_CACHE_LINE_SIZE) VoiceSlot {
   Ticket ticket{};
   std::uint32_t next{0};
+  std::uint32_t prev{invalid_slot}; // for the audio thread only
   Voice voice{};
+
+  bool is_playing() const PF_NOEXCEPT {
+    return ticket.is_playing();
+  }
+  std::uint32_t generation() const PF_NOEXCEPT {
+    return ticket.generation();
+  }
+
 };
 
 static_assert(sizeof(VoiceSlot) <= PF_CACHE_LINE_SIZE);
@@ -168,7 +196,7 @@ public:
   ~VoicePool() PF_NOEXCEPT {
     for (std::size_t i = 0; i < m_size; i++) {
       VoiceSlot* const slot = slot_at_(i);
-      PF_REQUIRE(!slot->ticket.is_playing());
+      PF_REQUIRE(!slot->is_playing());
       std::destroy_at(slot);
     }
   }
@@ -257,6 +285,7 @@ public:
    *@brief Mutable voice properties for the control thread while !ticket.is_playing()
    *
    * The pointer must not be retained once playback starts or the slot is released.
+   * We expect that this is only called by the owner of this SoundId
    */
   [[nodiscard]] Voice*
   voice(const SoundId& id) PF_NOEXCEPT {
@@ -265,6 +294,34 @@ public:
     PF_REQUIRE(!ticket.is_playing());
     PF_REQUIRE(ticket.generation() == id.generation);
     return &slot_at_(id.slot)->voice;
+  }
+
+  [[nodiscard]] VoiceSlot*
+  slot(const SoundId& id) PF_NOEXCEPT {
+    PF_REQUIRE(id.slot < m_size);
+    VoiceSlot* slot = slot_at_(id.slot);
+    if (slot->generation() != id.generation) return nullptr;
+
+    return slot;
+  }
+  
+  [[nodiscard]] const VoiceSlot*
+  slot(const SoundId& id) const PF_NOEXCEPT {
+    PF_REQUIRE(id.slot < m_size);
+    VoiceSlot* slot = slot_at_(id.slot);
+    if (slot->generation() != id.generation) return nullptr;
+
+    return slot;
+  }
+
+  [[nodiscard]] NonNull<const VoiceSlot*>
+  slot(std::uint32_t id) const PF_NOEXCEPT {
+    return NonNull<const VoiceSlot*>(slot_at_(id));
+  }
+
+  [[nodiscard]] NonNull<VoiceSlot*>
+  slot(std::uint32_t id) PF_NOEXCEPT {
+    return NonNull<VoiceSlot*>(slot_at_(id));
   }
 
   [[nodiscard]] std::span<std::byte>
@@ -290,7 +347,6 @@ private:
   static constexpr std::size_t slot_alignment = PF_CACHE_LINE_SIZE;
   static constexpr std::size_t slot_bytes =
       mem::align_up_checked(sizeof(VoiceSlot), slot_alignment);
-  static constexpr std::uint32_t invalid_slot = std::numeric_limits<std::uint32_t>::max();
   static constexpr unsigned tag_shift = std::numeric_limits<std::uint32_t>::digits;
 
   [[nodiscard]] static constexpr std::size_t
@@ -355,6 +411,89 @@ private:
   std::size_t m_frame_bytes;
   std::size_t m_stride;
   std::atomic<std::uint64_t> m_free_head{0};
+};
+
+struct AudioThreadContext {
+  std::uint32_t m_head{invalid_slot};
+  float m_global_gain{1.0f};
+};
+
+export 
+class Engine {
+public:
+  [[nodiscard]] 
+  bool submit_command(const Command& command) PF_NOEXCEPT {
+    return m_command_queue.try_push(command);
+  }
+
+  [[nodiscard]] std::optional<SoundId> 
+  acquire() PF_NOEXCEPT {
+    return m_voice_pool.acquire();
+  }
+
+  bool release(const SoundId& id) PF_NOEXCEPT { return m_voice_pool.release(id); }
+
+  /**
+   * @brief Mutable access to the voice at @p id
+   *
+   * We expect that this is only ever called by the owner of the sound, as such it
+   * should only be called when the sound is not playing
+  */
+  Voice* voice(const SoundId& id) PF_NOEXCEPT { return m_voice_pool.voice(id); }
+
+  PcmFormat format() const PF_NOEXCEPT { return m_device.format(); }
+  
+  SoundStatus sound_status(SoundId& id) const PF_NOEXCEPT {
+    const VoiceSlot* slot = m_voice_pool.slot(id);
+
+    if (slot == nullptr) return SoundStatus::Expired;
+
+    if (slot->is_playing()) return SoundStatus::Playing;
+
+    return SoundStatus::NotPlaying;
+  }
+
+private:
+  adapters::MPSCRingQueue<Command> m_command_queue;
+  AudioThreadContext m_audio_trd_ctx;
+  VoicePool m_voice_pool;
+  Device m_device;
+
+  void process_command_(const Command& command) PF_NOEXCEPT {
+    VoiceSlot* slot = m_voice_pool.slot(command.id);
+    if (slot == nullptr) return;
+    switch (command.type) {
+      case CommandType::Play:
+        if (!slot->ticket.start_playing()) return;
+        if (m_audio_trd_ctx.m_head == invalid_slot) {
+          m_audio_trd_ctx.m_head = command.id.slot;
+          slot->next = invalid_slot;
+          slot->prev = invalid_slot;
+        }
+        else {
+          NonNull<VoiceSlot*> head_slot = m_voice_pool.slot(m_audio_trd_ctx.m_head);
+          head_slot->prev = command.id.slot;
+          slot->next = m_audio_trd_ctx.m_head;
+          slot->prev = invalid_slot;
+          m_audio_trd_ctx.m_head = command.id.slot;
+        }
+        return;
+      case CommandType::Stop:
+        if (!slot->ticket.mark_as_stopped_playing()) return;
+        m_voice_pool.slot(slot->prev)->next = slot->next;
+        m_voice_pool.slot(slot->next)->prev = slot->prev;
+        return;
+      case CommandType::SetGain:
+        slot->voice.gain = command.set_gain.gain; return;
+      case CommandType::Seek:
+        slot->voice.current_frame = command.seek.frame; return;
+      case CommandType::SetLooping:
+        slot->voice.looping = command.set_looping.looping; return;
+      case CommandType::Release:
+      default:
+        return;
+    }
+  }
 };
 
 }

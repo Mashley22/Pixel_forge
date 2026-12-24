@@ -16,6 +16,12 @@ import PixelForge.core;
 
 export namespace pf::audio {
 
+enum class SoundStatus : std::uint8_t {
+  Expired,
+  NotPlaying,
+  Playing
+};
+
 struct Voice {
   std::byte* data{nullptr};
   std::uint64_t frame_count{0};
