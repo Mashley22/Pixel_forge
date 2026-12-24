@@ -108,7 +108,6 @@ PF_TEST_EXPORT
 struct alignas(PF_CACHE_LINE_SIZE) VoiceSlot {
   Ticket ticket{};
   std::uint32_t next{0};
-  std::uint32_t slot{0};
   Voice voice{};
 };
 
@@ -149,7 +148,6 @@ public:
       VoiceSlot* const slot = slot_at_(i);
       std::construct_at(slot);
       slot->next = static_cast<std::uint32_t>(i + 1);
-      slot->slot = static_cast<std::uint32_t>(i);
       slot->voice.data = frame_at_(i);
     }
     slot_at_(m_size - 1)->next = invalid_slot;
