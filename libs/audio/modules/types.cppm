@@ -16,6 +16,12 @@ import PixelForge.core;
 
 export namespace pf::audio {
 
+enum class SoundStatus : std::uint8_t {
+  Expired,
+  NotPlaying,
+  Playing
+};
+
 struct Voice {
   std::byte* data{nullptr};
   std::uint64_t frame_count{0};
@@ -224,16 +230,6 @@ public:
 private:
   ma_device* m_handle;
 };
-
-/**
- *@brief Device data callback; runs on miniaudio's audio thread and must not throw
- */
-// NOLINTNEXTLINE(readability-identifier-naming)
-using DataCallback = void (*)(DeviceHandle,
-                              void* output,
-                              const void* input,
-                              std::uint32_t frame_count,
-                              void* user_data);
 
 /**
  *@brief miniaudio failure carrying the native ma_result
