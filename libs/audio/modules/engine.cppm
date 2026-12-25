@@ -7,6 +7,7 @@ module;
 #include <limits>
 #include <memory>
 #include <optional>
+#include <utility>
 #include <span>
 
 #include <PixelForge/core/macros.hpp>
@@ -432,10 +433,8 @@ private:
 };
 
 PF_TEST_EXPORT
-struct AudioThreadContext {
-  std::uint32_t m_head{invalid_slot};
-  float m_global_gain{1.0f};
-
+class AudioThreadContext {
+public:
   void
   insert_head(VoicePool& pool, VoiceSlot* slot, std::uint32_t index) PF_NOEXCEPT {
     slot->prev = invalid_slot;
@@ -461,6 +460,23 @@ struct AudioThreadContext {
       pool.slot(next)->prev = prev;
     }
   }
+
+  [[nodiscard]] float global_gain() const PF_NOEXCEPT {
+    return m_global_gain;
+  }
+
+  void set_global_gain(const float& new_gain) PF_NOEXCEPT {
+    PF_REQUIRE(new_gain <= 1.0F && new_gain >= 0.0F);
+    m_global_gain = new_gain;
+  }
+  
+  std::uint32_t head() const PF_NOEXCEPT {
+    return m_head;
+  }
+
+private:
+  std::uint32_t m_head{invalid_slot};
+  float m_global_gain{1.0F};
 };
 
 export class Engine {
@@ -516,8 +532,12 @@ private:
 
   void
   process_command_(const Command& command) PF_NOEXCEPT {
+    if (command.type == CommandType::SetGlobalGain) {
+      m_audio_trd_ctx.set_global_gain(command.set_global_gain.gain);
+    }
     VoiceSlot* slot = m_voice_pool.slot(command.id);
     if (slot == nullptr) return;
+
     switch (command.type) {
     case CommandType::Play:
       if (!slot->ticket.start_playing()) return;
@@ -536,6 +556,8 @@ private:
     case CommandType::SetLooping:
       slot->voice.looping = command.set_looping.looping;
       return;
+    case CommandType::SetGlobalGain:
+      std::unreachable();
     default:
       return;
     }

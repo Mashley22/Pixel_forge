@@ -58,10 +58,10 @@ check_active_list(AudioThreadContext& ctx,
                   VoicePool& pool,
                   const std::vector<std::uint32_t>& expected) {
   if (expected.empty()) {
-    CHECK(ctx.m_head == invalid_slot);
+    CHECK(ctx.head() == invalid_slot);
     return;
   }
-  CHECK(ctx.m_head == expected.front());
+  CHECK(ctx.head() == expected.front());
   for (std::size_t i = 0; i < expected.size(); ++i) {
     VoiceSlot* const slot = active_slot(pool, expected[i]);
     const std::uint32_t prev = i == 0 ? invalid_slot : expected[i - 1];
