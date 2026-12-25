@@ -11,6 +11,8 @@ module;
 
 export module PixelForge.audio:dispatch;
 
+import PixelForge.core;
+
 import :types;
 
 export namespace pf::audio {
@@ -54,8 +56,8 @@ export namespace pf::audio {
  *
  * @p fn must accept CPcmFormat<TFormat, TChannels> as its first argument and
  * return the same type for every supported layout; any additional arguments
- * are forwarded. Unsupported format types and channel counts fail through
- * PF_REQUIRE.
+ * are forwarded. Callables and arguments must not throw in release builds.
+ * Unsupported format types and channel counts fail through PF_REQUIRE.
  */
 template <typename TFn, typename... TArgs>
 detail::pcm_dispatch_result_t<TFn, TArgs...>

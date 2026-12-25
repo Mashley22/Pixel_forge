@@ -1,6 +1,7 @@
 #include <array>
 #include <cstddef>
 #include <cstdint>
+#include <memory>
 #include <span>
 #include <tuple>
 #include <type_traits>
@@ -240,6 +241,19 @@ PF_TEST_CASE("dispatch_pcm_format fails on unsupported format types", "[audio]")
       PcmFormat{.type = PcmFormat::Type::Unknown, .channels = 2U}, fail));
   REQUIRE_PF_REQUIRE_FAIL(dispatch_pcm_format(
       PcmFormat{.type = PcmFormat::Type::Count, .channels = 2U}, fail));
+  REQUIRE_PF_REQUIRE_FAIL(dispatch_pcm_format(
+      PcmFormat{.type = static_cast<PcmFormat::Type>(99), .channels = 2U}, fail));
+}
+
+PF_TEST_CASE("dispatch_pcm_format forwards move-only arguments", "[audio]") {
+  const PcmFormat format{.type = PcmFormat::Type::F32, .channels = 2U};
+  auto sink = std::make_unique<std::uint32_t>(5U);
+  const auto result = dispatch_pcm_format(
+      format,
+      [](auto, std::unique_ptr<std::uint32_t> value) { return *value; },
+      std::move(sink));
+  CHECK(result == 5U);
+  CHECK(sink == nullptr);
 }
 
 PF_TEST_CASE("dispatch_pcm_format fails on unsupported channel counts", "[audio]") {
