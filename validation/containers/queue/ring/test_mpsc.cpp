@@ -6,6 +6,7 @@
 #include <memory>
 #include <optional>
 #include <ranges>
+#include <span>
 #include <thread>
 #include <type_traits>
 #include <utility>
@@ -342,6 +343,121 @@ PF_TEST_CASE("wait_push_range and wait_pop_range", "[containers][MPSCRingQueue]"
   REQUIRE(pushed.load(std::memory_order_acquire));
   REQUIRE(queue.wait_pop_range(out));
   REQUIRE(out == std::vector<std::uint32_t>{4, 5, 6, 7});
+  REQUIRE(queue.empty());
+}
+
+PF_TEST_CASE("try_pop_range sized from queue.size()", "[containers][MPSCRingQueue]") {
+  alignas(std::uint32_t) std::array<std::byte, BUF_SIZE * sizeof(std::uint32_t)> buf{};
+  auto storage = Buffer::from(buf).as_objects<std::uint32_t>(BUF_SIZE);
+  MPSCRingQueue<std::uint32_t> queue(storage);
+
+  constexpr std::array<std::size_t, 7> counts{
+      0, 1, 3, BUF_SIZE / 2, BUF_SIZE, 17, BUF_SIZE - 17};
+  std::uint32_t nextValue = 0;
+
+  SECTION("span across wraps") {
+    for (std::size_t round = 0; round < 4; round++) {
+      for (const std::size_t count : counts) {
+        std::vector<std::uint32_t> input(count);
+        for (auto& value : input) {
+          value = nextValue++;
+        }
+        REQUIRE(queue.try_push_range(input));
+
+        const std::size_t n = queue.size();
+        REQUIRE(n == count);
+
+        std::array<std::uint32_t, BUF_SIZE> buffer{};
+        std::span<std::uint32_t> out{buffer.data(), n};
+        REQUIRE(queue.try_pop_range(out));
+        REQUIRE(std::equal(out.begin(), out.end(), input.begin()));
+        REQUIRE(queue.empty());
+      }
+    }
+  }
+
+  SECTION("vector") {
+    for (const std::size_t count : counts) {
+      std::vector<std::uint32_t> input(count);
+      for (auto& value : input) {
+        value = nextValue++;
+      }
+      REQUIRE(queue.try_push_range(input));
+
+      const std::size_t n = queue.size();
+      REQUIRE(n == count);
+
+      std::vector<std::uint32_t> out(n, 0);
+      REQUIRE(queue.try_pop_range(out));
+      REQUIRE(out == input);
+      REQUIRE(queue.empty());
+    }
+  }
+}
+
+PF_TEST_CASE("concurrent producers and size derived try_pop_range",
+             "[containers][MPSCRingQueue]") {
+  constexpr std::size_t producerCount = 4;
+  constexpr std::size_t perProducer = 2000;
+  constexpr std::size_t total = producerCount * perProducer;
+  constexpr std::size_t OUTPUT_CAPACITY = 16;
+
+  alignas(std::uint32_t) std::array<std::byte, BUF_SIZE * sizeof(std::uint32_t)> buf{};
+  auto storage = Buffer::from(buf).as_objects<std::uint32_t>(BUF_SIZE);
+  MPSCRingQueue<std::uint32_t> queue(storage);
+
+  std::atomic<bool> start{false};
+  std::atomic<bool> popFailed{false};
+  std::vector<std::uint32_t> consumed;
+  consumed.reserve(total);
+
+  std::thread consumer([&] {
+    std::array<std::uint32_t, OUTPUT_CAPACITY> buffer{};
+    while (consumed.size() < total) {
+      const std::size_t n = std::min(queue.size(), OUTPUT_CAPACITY);
+      if (n == 0) {
+        std::this_thread::yield();
+        continue;
+      }
+      std::span<std::uint32_t> out{buffer.data(), n};
+      if (!queue.try_pop_range(out)) {
+        popFailed.store(true, std::memory_order_release);
+        return;
+      }
+      consumed.insert(consumed.end(), out.begin(), out.end());
+    }
+  });
+
+  std::vector<std::thread> producers;
+  producers.reserve(producerCount);
+  for (std::size_t p = 0; p < producerCount; ++p) {
+    producers.emplace_back([&, p] {
+      while (!start.load(std::memory_order_acquire)) {
+        std::this_thread::yield();
+      }
+      for (std::size_t i = 0; i < perProducer; ++i) {
+        while (!queue.try_push(static_cast<std::uint32_t>(p * perProducer + i))) {
+          if (popFailed.load(std::memory_order_acquire)) {
+            return;
+          }
+          std::this_thread::yield();
+        }
+      }
+    });
+  }
+
+  start.store(true, std::memory_order_release);
+  for (std::thread& producer : producers) {
+    producer.join();
+  }
+  consumer.join();
+
+  REQUIRE_FALSE(popFailed.load(std::memory_order_acquire));
+  REQUIRE(consumed.size() == total);
+  std::sort(consumed.begin(), consumed.end());
+  for (std::size_t i = 0; i < total; ++i) {
+    REQUIRE(consumed[i] == static_cast<std::uint32_t>(i));
+  }
   REQUIRE(queue.empty());
 }
 
