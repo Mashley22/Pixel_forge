@@ -73,11 +73,25 @@ check_active_list(AudioThreadContext& ctx,
 
 }
 
-PF_TEST_CASE("VoiceSlot tickets start not playing at generation zero",
+static_assert(std::is_base_of_v<Ticket, VoiceSlot>);
+static_assert(std::is_convertible_v<const VoiceSlot*, const Ticket*>);
+
+PF_TEST_CASE("VoiceSlot inherits Ticket state starting not playing at generation zero",
              "[audio][VoicePool]") {
   const VoiceSlot slot{};
-  CHECK(!slot.ticket.is_playing());
-  CHECK(slot.ticket.generation() == 0U);
+  CHECK(!slot.is_playing());
+  CHECK(slot.generation() == 0U);
+
+  VoiceSlot mutable_slot{};
+  const auto generation = mutable_slot.try_acquire();
+  REQUIRE(generation.has_value());
+  CHECK(mutable_slot.generation() == *generation);
+  CHECK(!mutable_slot.is_playing());
+  CHECK(mutable_slot.start_playing());
+  CHECK(static_cast<const Ticket&>(mutable_slot).is_playing());
+  CHECK(mutable_slot.mark_as_stopped_playing());
+  CHECK(mutable_slot.release(*generation));
+  CHECK(mutable_slot.generation() == *generation + 1U);
 }
 
 PF_TEST_CASE("Ticket bumps generation on acquire without claiming playback",

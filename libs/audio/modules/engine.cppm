@@ -141,20 +141,10 @@ private:
 static constexpr std::uint32_t invalid_slot = std::numeric_limits<std::uint32_t>::max();
 
 PF_TEST_EXPORT
-struct alignas(PF_CACHE_LINE_SIZE) VoiceSlot {
-  Ticket ticket{};
+struct alignas(PF_CACHE_LINE_SIZE) VoiceSlot : public Ticket {
   std::uint32_t next{0};
   std::uint32_t prev{invalid_slot}; // for the audio thread only
   Voice voice{};
-
-  bool
-  is_playing() const PF_NOEXCEPT {
-    return ticket.is_playing();
-  }
-  std::uint32_t
-  generation() const PF_NOEXCEPT {
-    return ticket.generation();
-  }
 };
 
 static_assert(sizeof(VoiceSlot) <= PF_CACHE_LINE_SIZE);
@@ -262,7 +252,7 @@ public:
       const std::uint64_t desired = pack(next, next_tag(tag_of(head)));
 
       if (m_free_head.compare_exchange_weak(head, desired, std::memory_order::acq_rel)) {
-        const auto generation = slot_at_(index)->ticket.try_acquire();
+        const auto generation = slot_at_(index)->try_acquire();
         if (!generation.has_value()) {
           head = m_free_head.load(std::memory_order::acquire);
           continue;
@@ -280,7 +270,7 @@ public:
   [[nodiscard]] bool
   release(const SoundId& id) PF_NOEXCEPT {
     PF_REQUIRE(id.slot < m_size);
-    if (!slot_at_(id.slot)->ticket.release(id.generation)) return false;
+    if (!slot_at_(id.slot)->release(id.generation)) return false;
 
     push_free_(id.slot);
     return true;
@@ -293,14 +283,14 @@ public:
    */
   [[nodiscard]] std::optional<const Voice>
   voice_view(const SoundId& id) const PF_NOEXCEPT {
-    if (id.slot >= m_size || slot_at_(id.slot)->ticket.generation() != id.generation) {
+    if (id.slot >= m_size || slot_at_(id.slot)->generation() != id.generation) {
       return std::nullopt;
     }
     return slot_at_(id.slot)->voice;
   }
 
   /**
-   *@brief Mutable voice properties for the control thread while !ticket.is_playing()
+   *@brief Mutable voice properties for the control thread while !is_playing()
    *
    * The pointer must not be retained once playback starts or the slot is released.
    * We expect that this is only called by the owner of this SoundId
@@ -308,10 +298,10 @@ public:
   [[nodiscard]] Voice*
   voice(const SoundId& id) PF_NOEXCEPT {
     PF_REQUIRE(id.slot < m_size);
-    const Ticket& ticket = slot_at_(id.slot)->ticket;
-    PF_REQUIRE(!ticket.is_playing());
-    PF_REQUIRE(ticket.generation() == id.generation);
-    return &slot_at_(id.slot)->voice;
+    VoiceSlot* const slot = slot_at_(id.slot);
+    PF_REQUIRE(!slot->is_playing());
+    PF_REQUIRE(slot->generation() == id.generation);
+    return &slot->voice;
   }
 
   [[nodiscard]] VoiceSlot*
@@ -520,11 +510,11 @@ private:
     if (slot == nullptr) return;
     switch (command.type) {
     case CommandType::Play:
-      if (!slot->ticket.start_playing()) return;
+      if (!slot->start_playing()) return;
       m_audio_trd_ctx.insert_head(m_voice_pool, slot, command.id.slot);
       return;
     case CommandType::Stop:
-      if (!slot->ticket.mark_as_stopped_playing()) return;
+      if (!slot->mark_as_stopped_playing()) return;
       m_audio_trd_ctx.remove(m_voice_pool, slot);
       return;
     case CommandType::SetGain:
