@@ -875,3 +875,27 @@ PF_TEST_CASE("AudioThreadContext stops a middle active slot via mix_into",
   CHECK(!slot->is_playing());
   check_active_list(h.ctx, h.pool, {2U, 1U});
 }
+
+PF_TEST_CASE("AudioThreadContext accumulates F32 voices unclipped until the last slot",
+             "[audio][Engine]") {
+  AudioThreadHarness h;
+  activate_voice(h, 1U, 1U);
+  activate_voice(h, 0U, 1U);
+  check_active_list(h.ctx, h.pool, {0U, 1U});
+
+  write_frames(active_slot(h.pool, 0U),
+               std::array<StereoF32, 1>{StereoF32{{{0.8F, -0.8F}}}});
+  write_frames(active_slot(h.pool, 1U),
+               std::array<StereoF32, 1>{StereoF32{{{-0.8F, 0.8F}}}});
+
+  std::array<StereoF32, 1> output{StereoF32{{{0.5F, -0.5F}}}};
+  CHECK(h.ctx.mix_into(h.pool, active_slot(h.pool, 0U), std::span<StereoF32>(output)) ==
+        1U);
+  CHECK(output[0][0] == Catch::Approx(1.3F).margin(1e-6F));
+  CHECK(output[0][1] == Catch::Approx(-1.3F).margin(1e-6F));
+
+  CHECK(h.ctx.mix_into(h.pool, active_slot(h.pool, 1U), std::span<StereoF32>(output)) ==
+        invalid_slot);
+  CHECK(output[0][0] == Catch::Approx(0.5F).margin(1e-6F));
+  CHECK(output[0][1] == Catch::Approx(-0.5F).margin(1e-6F));
+}

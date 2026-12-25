@@ -469,7 +469,8 @@ public:
    *@brief Mix @p slot's voice into @p output and return the next active slot
    *
    * Wraps to frame 0 when looping; otherwise stops and removes the voice once
-   * its source is exhausted.
+   * its source is exhausted. F32 voices accumulate unclipped until the last
+   * active slot, which clips; other formats always clamp.
    */
   template <PcmFormat::Type TFormat, std::uint32_t TChannels>
   std::uint32_t
@@ -510,8 +511,17 @@ public:
 #else
       const frame_type* const frames = std::launder(pointer_cast<frame_type*>(data));
 #endif
-      pf::audio::mix_into(
-          output.subspan(mixed, count), std::span<const frame_type>(frames, count), gain);
+      const auto dst = output.subspan(mixed, count);
+      const std::span<const frame_type> src(frames, count);
+      if constexpr (TFormat == PcmFormat::Type::F32) {
+        if (next != invalid_slot) {
+          pf::audio::mix_into_unclipped(dst, src, gain);
+        } else {
+          pf::audio::mix_into(dst, src, gain);
+        }
+      } else {
+        pf::audio::mix_into(dst, src, gain);
+      }
       mixed += count;
       slot->voice.current_frame += count;
     }
