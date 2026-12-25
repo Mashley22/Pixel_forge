@@ -7,8 +7,8 @@ module;
 #include <limits>
 #include <memory>
 #include <optional>
-#include <utility>
 #include <span>
+#include <utility>
 
 #include <PixelForge/core/macros.hpp>
 
@@ -49,6 +49,13 @@ public:
   [[nodiscard]] bool
   is_playing() const PF_NOEXCEPT {
     return is_playing_val(m_ticket.load(std::memory_order::acquire));
+  }
+
+  [[nodiscard]] SoundStatus
+  status(std::uint32_t expected_generation) const PF_NOEXCEPT {
+    const std::uint64_t ticket = m_ticket.load(std::memory_order::acquire);
+    if (generation_of(ticket) != expected_generation) return SoundStatus::Expired;
+    return is_playing_val(ticket) ? SoundStatus::Playing : SoundStatus::NotPlaying;
   }
 
   /**
@@ -149,20 +156,10 @@ private:
 static constexpr std::uint32_t invalid_slot = std::numeric_limits<std::uint32_t>::max();
 
 PF_TEST_EXPORT
-struct alignas(PF_CACHE_LINE_SIZE) VoiceSlot {
-  Ticket ticket{};
+struct alignas(PF_CACHE_LINE_SIZE) VoiceSlot : public Ticket {
   std::uint32_t next{0};
   std::uint32_t prev{invalid_slot}; // for the audio thread only
   Voice voice{};
-
-  bool
-  is_playing() const PF_NOEXCEPT {
-    return ticket.is_playing();
-  }
-  std::uint32_t
-  generation() const PF_NOEXCEPT {
-    return ticket.generation();
-  }
 };
 
 static_assert(sizeof(VoiceSlot) <= PF_CACHE_LINE_SIZE);
@@ -265,7 +262,7 @@ public:
       const std::uint64_t desired = pack(next, next_tag(tag_of(head)));
 
       if (m_free_head.compare_exchange_weak(head, desired, std::memory_order::acq_rel)) {
-        const std::uint32_t generation = slot_at_(index)->ticket.try_acquire();
+        const std::uint32_t generation = slot_at_(index)->try_acquire();
         if (generation == invalid_generation) {
           head = m_free_head.load(std::memory_order::acquire);
           continue;
@@ -283,7 +280,7 @@ public:
   [[nodiscard]] bool
   release(const SoundId& id) PF_NOEXCEPT {
     PF_REQUIRE(id.slot < m_size);
-    if (!slot_at_(id.slot)->ticket.release(id.generation)) return false;
+    if (!slot_at_(id.slot)->release(id.generation)) return false;
 
     push_free_(id.slot);
     return true;
@@ -321,7 +318,7 @@ public:
   frame_data(const SoundId& id) PF_NOEXCEPT {
     PF_REQUIRE(id.slot < m_size);
     const VoiceSlot* const voice_slot = slot_at_(id.slot);
-    PF_REQUIRE(voice_slot->ticket.generation() == id.generation);
+    PF_REQUIRE(voice_slot->generation() == id.generation);
     PF_REQUIRE(!voice_slot->is_playing());
     return {voice_slot->voice.data, frame_bytes_per_slot()};
   }
@@ -493,6 +490,26 @@ private:
       pool.slot(next)->prev = prev;
     }
   }
+
+  [[nodiscard]] float
+  global_gain() const PF_NOEXCEPT {
+    return m_global_gain;
+  }
+
+  void
+  set_global_gain(const float& new_gain) PF_NOEXCEPT {
+    PF_REQUIRE(new_gain <= 1.0F && new_gain >= 0.0F);
+    m_global_gain = new_gain;
+  }
+
+  std::uint32_t
+  head() const PF_NOEXCEPT {
+    return m_head;
+  }
+
+private:
+  std::uint32_t m_head{invalid_slot};
+  float m_global_gain{1.0F};
 };
 
 export class Engine {
@@ -514,18 +531,30 @@ public:
   }
 
   /**
-   * @brief Mutable access to the voice at @p id
-   *
-   * We expect that this is only ever called by the owner of the sound, as such it
-   * should only be called when the sound is not playing
+   *@brief Voice properties for @p id; returns nullptr for stale generations
    */
-  Voice*
+  [[nodiscard]] Voice*
   voice(const SoundId& id) PF_NOEXCEPT {
-    PF_REQUIRE(id.slot < m_voice_pool.capacity());
-    const NonNull<VoiceSlot*> slot = m_voice_pool.slot(id.slot);
-    PF_REQUIRE(slot->generation() == id.generation);
-    PF_REQUIRE(!slot->is_playing());
+    VoiceSlot* const slot = m_voice_pool.slot(id);
+    if (slot == nullptr) return nullptr;
     return &slot->voice;
+  }
+
+  [[nodiscard]] const Voice*
+  voice(const SoundId& id) const PF_NOEXCEPT {
+    const VoiceSlot* const slot = m_voice_pool.slot(id);
+    if (slot == nullptr) return nullptr;
+    return &slot->voice;
+  }
+
+  [[nodiscard]] NonNull<const Voice*>
+  voice(std::uint32_t id) const PF_NOEXCEPT {
+    return NonNull<const Voice*>(&m_voice_pool.slot(id)->voice);
+  }
+
+  [[nodiscard]] NonNull<Voice*>
+  voice(std::uint32_t id) PF_NOEXCEPT {
+    return NonNull<Voice*>(&m_voice_pool.slot(id)->voice);
   }
 
   PcmFormat
@@ -535,13 +564,8 @@ public:
 
   SoundStatus
   sound_status(SoundId& id) const PF_NOEXCEPT {
-    const VoiceSlot* slot = m_voice_pool.slot(id);
-
-    if (slot == nullptr) return SoundStatus::Expired;
-
-    if (slot->is_playing()) return SoundStatus::Playing;
-
-    return SoundStatus::NotPlaying;
+    PF_REQUIRE(id.slot < m_voice_pool.capacity());
+    return m_voice_pool.slot(id.slot)->status(id.generation);
   }
 
 private:
