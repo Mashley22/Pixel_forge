@@ -29,6 +29,7 @@ enum class CommandType : std::uint8_t {
   SetGain,
   Seek,
   SetLooping,
+  SetGlobalGain
 };
 
 /**
@@ -67,6 +68,7 @@ struct Command {
     SetGain set_gain;
     Seek seek;
     SetLooping set_looping;
+    SetGain set_global_gain;
   };
 };
 
