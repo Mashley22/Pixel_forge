@@ -84,44 +84,52 @@ PF_TEST_CASE("VoiceSlot inherits Ticket state starting not playing at generation
   const VoiceSlot slot{};
   CHECK(!slot.is_playing());
   CHECK(slot.generation() == 0U);
-  CHECK(slot.status() == SoundStatus::NotPlaying);
+  CHECK(slot.status(0U) == SoundStatus::NotPlaying);
+  CHECK(slot.status(1U) == SoundStatus::Expired);
 
   VoiceSlot mutable_slot{};
   const std::uint32_t generation = mutable_slot.try_acquire();
   REQUIRE(generation != invalid_generation);
   CHECK(mutable_slot.generation() == generation);
   CHECK(!mutable_slot.is_playing());
-  CHECK(mutable_slot.status() == SoundStatus::NotPlaying);
+  CHECK(mutable_slot.status(generation) == SoundStatus::NotPlaying);
   CHECK(mutable_slot.start_playing());
   CHECK(static_cast<const Ticket&>(mutable_slot).is_playing());
-  CHECK(static_cast<const Ticket&>(mutable_slot).status() == SoundStatus::Playing);
+  CHECK(static_cast<const Ticket&>(mutable_slot).status(generation) ==
+        SoundStatus::Playing);
+  CHECK(mutable_slot.status(invalid_generation) == SoundStatus::Expired);
   CHECK(mutable_slot.mark_as_stopped_playing());
-  CHECK(mutable_slot.status() == SoundStatus::NotPlaying);
+  CHECK(mutable_slot.status(generation) == SoundStatus::NotPlaying);
   CHECK(mutable_slot.release(generation));
   CHECK(mutable_slot.generation() == generation + 1U);
-  CHECK(mutable_slot.status() == SoundStatus::NotPlaying);
+  CHECK(mutable_slot.status(generation) == SoundStatus::Expired);
+  CHECK(mutable_slot.status(generation + 1U) == SoundStatus::NotPlaying);
 }
 
-PF_TEST_CASE("Ticket status tracks playback transitions", "[audio][Ticket]") {
+PF_TEST_CASE("Ticket status covers expired, not playing and playing states",
+             "[audio][Ticket]") {
   Ticket ticket;
-  CHECK(ticket.status() == SoundStatus::NotPlaying);
+  CHECK(ticket.status(0U) == SoundStatus::NotPlaying);
+  CHECK(ticket.status(1U) == SoundStatus::Expired);
 
   const std::uint32_t generation = ticket.try_acquire();
   REQUIRE(generation != invalid_generation);
-  CHECK(ticket.status() == SoundStatus::NotPlaying);
+  CHECK(ticket.status(generation) == SoundStatus::NotPlaying);
 
   REQUIRE(ticket.start_playing());
-  CHECK(ticket.status() == SoundStatus::Playing);
+  CHECK(ticket.status(generation) == SoundStatus::Playing);
   CHECK(!ticket.start_playing());
-  CHECK(ticket.status() == SoundStatus::Playing);
+  CHECK(ticket.status(generation) == SoundStatus::Playing);
+  CHECK(ticket.status(generation - 1U) == SoundStatus::Expired);
 
   REQUIRE(ticket.mark_as_stopped_playing());
-  CHECK(ticket.status() == SoundStatus::NotPlaying);
+  CHECK(ticket.status(generation) == SoundStatus::NotPlaying);
   CHECK(!ticket.mark_as_stopped_playing());
-  CHECK(ticket.status() == SoundStatus::NotPlaying);
+  CHECK(ticket.status(generation) == SoundStatus::NotPlaying);
 
   REQUIRE(ticket.release(generation));
-  CHECK(ticket.status() == SoundStatus::NotPlaying);
+  CHECK(ticket.status(generation) == SoundStatus::Expired);
+  CHECK(ticket.status(generation + 1U) == SoundStatus::NotPlaying);
 }
 
 PF_TEST_CASE("Ticket bumps generation on acquire without claiming playback",
