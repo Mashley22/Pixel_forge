@@ -51,6 +51,13 @@ public:
     return is_playing_val(m_ticket.load(std::memory_order::acquire));
   }
 
+  [[nodiscard]] SoundStatus
+  status(std::uint32_t expected_generation) const PF_NOEXCEPT {
+    const std::uint64_t ticket = m_ticket.load(std::memory_order::acquire);
+    if (generation_of(ticket) != expected_generation) return SoundStatus::Expired;
+    return is_playing_val(ticket) ? SoundStatus::Playing : SoundStatus::NotPlaying;
+  }
+
   /**
    *@brief Bump the generation for a new registration; requires the slot is not playing
    *
@@ -506,13 +513,8 @@ public:
 
   SoundStatus
   sound_status(SoundId& id) const PF_NOEXCEPT {
-    const VoiceSlot* slot = m_voice_pool.slot(id);
-
-    if (slot == nullptr) return SoundStatus::Expired;
-
-    if (slot->is_playing()) return SoundStatus::Playing;
-
-    return SoundStatus::NotPlaying;
+    PF_REQUIRE(id.slot < m_voice_pool.capacity());
+    return m_voice_pool.slot(id.slot)->status(id.generation);
   }
 
 private:
