@@ -45,14 +45,16 @@ public:
    */
   std::optional<std::uint32_t>
   try_acquire() PF_NOEXCEPT {
-    std::size_t ticket = m_ticket.load(std::memory_order::acquire);
+    std::uint64_t ticket = m_ticket.load(std::memory_order::acquire);
     PF_REQUIRE(!is_playing_val(ticket));
-    std::size_t old_generation = generation_of(ticket);
+    std::uint64_t old_generation = generation_of(ticket);
     std::uint32_t new_generation =
         next_generation(static_cast<std::uint32_t>(old_generation));
 
-    if (m_ticket.compare_exchange_strong(
-            old_generation, new_generation, std::memory_order::acq_rel)) {
+    if (m_ticket.compare_exchange_strong(old_generation,
+                                         static_cast<std::uint64_t>(new_generation),
+                                         std::memory_order::acq_rel,
+                                         std::memory_order::acquire)) {
       return new_generation;
     }
     return std::nullopt;
@@ -65,24 +67,39 @@ public:
   release(std::uint32_t expected_generation) PF_NOEXCEPT {
     std::uint64_t expected = expected_generation;
     return m_ticket.compare_exchange_strong(
-        expected, next_generation(expected_generation), std::memory_order::acq_rel);
+        expected,
+        static_cast<std::uint64_t>(next_generation(expected_generation)),
+        std::memory_order::acq_rel,
+        std::memory_order::acquire);
   }
 
   // Only to be called by the audio thread
   bool
   mark_as_stopped_playing() PF_NOEXCEPT {
-    const std::uint64_t ticket = m_ticket.load(std::memory_order::acquire);
-    if (!is_playing_val(ticket)) return false;
-    m_ticket.store(make_not_playing_val(ticket), std::memory_order::release);
-    return true;
+    std::uint64_t ticket = m_ticket.load(std::memory_order::acquire);
+    for (;;) {
+      if (!is_playing_val(ticket)) return false;
+      if (m_ticket.compare_exchange_strong(ticket,
+                                           make_not_playing_val(ticket),
+                                           std::memory_order::acq_rel,
+                                           std::memory_order::acquire)) {
+        return true;
+      }
+    }
   }
 
   bool
   start_playing() PF_NOEXCEPT {
-    const std::uint64_t ticket = m_ticket.load(std::memory_order::acquire);
-    if (is_playing_val(ticket)) return false;
-    m_ticket.store(make_playing_val(ticket), std::memory_order::release);
-    return true;
+    std::uint64_t ticket = m_ticket.load(std::memory_order::acquire);
+    for (;;) {
+      if (is_playing_val(ticket)) return false;
+      if (m_ticket.compare_exchange_strong(ticket,
+                                           make_playing_val(ticket),
+                                           std::memory_order::acq_rel,
+                                           std::memory_order::acquire)) {
+        return true;
+      }
+    }
   }
 
   [[nodiscard]] std::uint32_t
