@@ -89,10 +89,10 @@ atom_align_up(std::uint64_t value, std::uint64_t atom) {
 }
 
 [[nodiscard]] std::vector<std::uint32_t>
-load_spirv() {
-  std::ifstream file(PF_GPU_COMPUTE_SHADER_PATH, std::ios::binary);
+load_spirv(const char* path = PF_GPU_COMPUTE_SHADER_PATH) {
+  std::ifstream file(path, std::ios::binary);
   if (!file) {
-    FAIL("cannot open compute shader: " << PF_GPU_COMPUTE_SHADER_PATH);
+    FAIL("cannot open compute shader: " << path);
   }
   file.seekg(0, std::ios::end);
   const auto size = file.tellg();
@@ -145,12 +145,19 @@ PF_TEST_CASE("compute kernel doubles a storage buffer", "[gpu]") {
   constexpr std::size_t element_count = 64;
   constexpr std::uint64_t data_size = element_count * sizeof(std::uint32_t);
   const auto spirv = load_spirv();
-  const Shader shader{result->device, Shader::Desc{.spirv = spirv, .local_size_x = 64}};
+  const Shader shader{
+      result->device,
+      Shader::Desc{
+          .spirv = spirv, .local_size_x = 64, .local_size_y = 1, .local_size_z = 1}};
   CHECK_FALSE(shader.is_null());
   CHECK(shader.local_size_x() == 64u);
+  CHECK(shader.local_size_y() == 1u);
+  CHECK(shader.local_size_z() == 1u);
   const Pipeline pipeline{result->device, shader};
   CHECK_FALSE(pipeline.is_null());
   CHECK(pipeline.local_size_x() == 64u);
+  CHECK(pipeline.local_size_y() == 1u);
+  CHECK(pipeline.local_size_z() == 1u);
 
   constexpr BufferUsageFlags storage_usage =
       BufferUsageFlags(BufferUsageFlagBits::StorageBuffer) |
@@ -236,6 +243,99 @@ PF_TEST_CASE("compute kernel doubles a storage buffer", "[gpu]") {
   }
 }
 
+PF_TEST_CASE("3D compute dispatch doubles a storage buffer", "[gpu]") {
+  if (!loader_available()) {
+    SKIP("no vulkan loader present");
+  }
+  pf::gpu::LoaderGuard guard;
+
+  auto instance = make_instance();
+  REQUIRE(instance.has_value());
+  const auto result = make_logical_device(*instance);
+  if (!result.has_value()) {
+    SKIP("no compute-capable vulkan device present");
+  }
+
+  constexpr std::size_t element_count = 192;
+  constexpr std::uint64_t data_size = element_count * sizeof(std::uint32_t);
+  const auto spirv = load_spirv(PF_GPU_COMPUTE_SHADER_3D_PATH);
+  const Shader shader{
+      result->device,
+      Shader::Desc{
+          .spirv = spirv, .local_size_x = 4, .local_size_y = 2, .local_size_z = 2}};
+  CHECK(shader.local_size_x() == 4u);
+  CHECK(shader.local_size_y() == 2u);
+  CHECK(shader.local_size_z() == 2u);
+  const Pipeline pipeline{result->device, shader};
+  CHECK(pipeline.local_size_x() == 4u);
+  CHECK(pipeline.local_size_y() == 2u);
+  CHECK(pipeline.local_size_z() == 2u);
+
+  constexpr BufferUsageFlags storage_usage =
+      BufferUsageFlags(BufferUsageFlagBits::StorageBuffer) |
+      BufferUsageFlags(BufferUsageFlagBits::TransferSrc) |
+      BufferUsageFlags(BufferUsageFlagBits::TransferDst);
+  BoundBuffer data = make_bound_buffer(
+      result->device,
+      data_size,
+      storage_usage,
+      pf::gpu::MemoryPropertyFlags(pf::gpu::MemoryPropertyFlagBits::DeviceLocal));
+
+  constexpr auto host_visible =
+      pf::gpu::MemoryPropertyFlags(pf::gpu::MemoryPropertyFlagBits::HostVisible) |
+      pf::gpu::MemoryPropertyFlags(pf::gpu::MemoryPropertyFlagBits::HostCoherent);
+  BoundBuffer upload_staging =
+      make_bound_buffer(result->device,
+                        data_size,
+                        BufferUsageFlags(BufferUsageFlagBits::TransferSrc),
+                        host_visible);
+  BoundBuffer download_staging =
+      make_bound_buffer(result->device,
+                        data_size,
+                        BufferUsageFlags(BufferUsageFlagBits::TransferDst),
+                        host_visible);
+
+  std::array<std::uint32_t, element_count> input{};
+  std::array<std::uint32_t, element_count> output{};
+  for (std::size_t i = 0; i < input.size(); ++i) {
+    input[i] = static_cast<std::uint32_t>(i + 1);
+  }
+
+  const pf::gpu::DeviceQueue queue{result->device, result->family};
+  CommandDispatcher dispatcher{result->device, queue};
+  TimelineSemaphore signal{result->device};
+
+  (void) upload_staging.buffer.map();
+  (void) upload(dispatcher,
+                signal,
+                upload_staging.buffer,
+                data.buffer,
+                pf::BufferView::from(std::as_bytes(std::span{input})));
+  upload_staging.buffer.unmap();
+
+  DescriptorDispatcher<1> descriptors{result->device, shader};
+  descriptors.update(data.buffer, 0, 0);
+  (void) pf::gpu::dispatch_compute(
+      dispatcher, signal, pipeline, descriptors, data.buffer, 2, 3, 2);
+
+  (void) download_staging.buffer.map();
+  (void) download(dispatcher,
+                  signal,
+                  download_staging.buffer,
+                  data.buffer,
+                  pf::Buffer::from(std::as_writable_bytes(std::span{output})));
+  download_staging.buffer.unmap();
+
+  for (std::size_t i = 0; i < output.size(); ++i) {
+    CHECK(output[i] == input[i] * 2u);
+  }
+
+#ifdef PIXELFORGE_REQUIRE_THROWS_ON_FAILURE
+  REQUIRE_PF_REQUIRE_FAIL(pf::gpu::dispatch_compute(
+      dispatcher, signal, pipeline, descriptors, data.buffer, 2, 3, 9));
+#endif
+}
+
 #ifdef PIXELFORGE_REQUIRE_THROWS_ON_FAILURE
 
 PF_TEST_CASE("compute kernel and dispatch validate their arguments", "[gpu]") {
@@ -257,6 +357,10 @@ PF_TEST_CASE("compute kernel and dispatch validate their arguments", "[gpu]") {
   REQUIRE_PF_REQUIRE_FAIL(
       (Shader{result->device, Shader::Desc{.spirv = spirv, .local_size_x = 0}}));
   REQUIRE_PF_REQUIRE_FAIL(
+      (Shader{result->device, Shader::Desc{.spirv = spirv, .local_size_y = 0}}));
+  REQUIRE_PF_REQUIRE_FAIL(
+      (Shader{result->device, Shader::Desc{.spirv = spirv, .local_size_z = 0}}));
+  REQUIRE_PF_REQUIRE_FAIL(
       (Shader{result->device, Shader::Desc{.spirv = spirv, .entry_point = ""}}));
   REQUIRE_PF_REQUIRE_FAIL(
       (Shader{result->device, Shader::Desc{.spirv = spirv, .storage_bindings = 0}}));
@@ -264,6 +368,12 @@ PF_TEST_CASE("compute kernel and dispatch validate their arguments", "[gpu]") {
   Shader shader{result->device, Shader::Desc{.spirv = spirv, .local_size_x = 64}};
   const Pipeline pipeline{result->device, shader};
   Shader moved_shader{std::move(shader)};
+  CHECK(moved_shader.local_size_x() == 64u);
+  CHECK(moved_shader.local_size_y() == 1u);
+  CHECK(moved_shader.local_size_z() == 1u);
+  CHECK(shader.local_size_x() == 1u);
+  CHECK(shader.local_size_y() == 1u);
+  CHECK(shader.local_size_z() == 1u);
   REQUIRE_PF_REQUIRE_FAIL((Pipeline{result->device, shader}));
   REQUIRE_PF_REQUIRE_FAIL((DescriptorDispatcher<1>{result->device, shader}));
 
@@ -288,6 +398,22 @@ PF_TEST_CASE("compute kernel and dispatch validate their arguments", "[gpu]") {
       dispatcher, signal, pipeline, descriptors, data.buffer, 0));
   REQUIRE_PF_REQUIRE_FAIL(pf::gpu::dispatch_compute(
       dispatcher, signal, pipeline, descriptors, data.buffer, 5));
+  REQUIRE_PF_REQUIRE_FAIL(pf::gpu::dispatch_compute(
+      dispatcher, signal, pipeline, descriptors, data.buffer, 1, 0));
+  REQUIRE_PF_REQUIRE_FAIL(pf::gpu::dispatch_compute(
+      dispatcher, signal, pipeline, descriptors, data.buffer, 1, 1, 0));
+  REQUIRE_PF_REQUIRE_FAIL(pf::gpu::dispatch_compute(
+      dispatcher, signal, pipeline, descriptors, data.buffer, 1, 5));
+  REQUIRE_PF_REQUIRE_FAIL(pf::gpu::dispatch_compute(
+      dispatcher, signal, pipeline, descriptors, data.buffer, 1, 1, 5));
+  REQUIRE_PF_REQUIRE_FAIL(pf::gpu::dispatch_compute(dispatcher,
+                                                    signal,
+                                                    pipeline,
+                                                    descriptors,
+                                                    data.buffer,
+                                                    0xFFFFFFFFu,
+                                                    0xFFFFFFFFu,
+                                                    0xFFFFFFFFu));
 }
 
 #endif
