@@ -1,3 +1,5 @@
+#include <algorithm>
+#include <atomic>
 #include <cstdint>
 #include <memory>
 #include <optional>
@@ -580,6 +582,134 @@ PF_TEST_CASE("non power of two capacity", "[containers][SPSCQueue]") {
   alignas(std::uint32_t) std::array<std::byte, CAPACITY * sizeof(std::uint32_t)> buf{};
   auto storage = Buffer::from(buf).as_objects<std::uint32_t>(CAPACITY);
   REQUIRE_PF_REQUIRE_FAIL(SPSCRingQueue<std::uint32_t>(storage));
+}
+
+PF_TEST_CASE("pop_range sized from queue.size()", "[containers][SPSCQueue]") {
+  alignas(std::uint32_t) std::array<std::byte, BUF_SIZE * sizeof(std::uint32_t)> buf{};
+  auto storage = Buffer::from(buf).as_objects<std::uint32_t>(BUF_SIZE);
+  SPSCRingQueue<std::uint32_t> queue(storage);
+
+  constexpr std::array<std::size_t, 7> counts{
+      0, 1, 3, BUF_SIZE / 2, BUF_SIZE, 17, BUF_SIZE - 17};
+  std::uint32_t nextValue = 0;
+
+  SECTION("try_pop_range into span across wraps") {
+    for (std::size_t round = 0; round < 4; round++) {
+      for (const std::size_t count : counts) {
+        std::vector<std::uint32_t> input(count);
+        for (auto& value : input) {
+          value = nextValue++;
+        }
+        queue.push_range(input);
+
+        const std::size_t n = queue.size();
+        REQUIRE(n == count);
+
+        std::array<std::uint32_t, BUF_SIZE> buffer{};
+        std::span<std::uint32_t> out{buffer.data(), n};
+        REQUIRE(queue.try_pop_range(out));
+        REQUIRE(std::equal(out.begin(), out.end(), input.begin()));
+        REQUIRE(queue.empty());
+      }
+    }
+  }
+
+  SECTION("pop_range into vector") {
+    for (const std::size_t count : counts) {
+      std::vector<std::uint32_t> input(count);
+      for (auto& value : input) {
+        value = nextValue++;
+      }
+      queue.push_range(input);
+
+      const std::size_t n = queue.size();
+      REQUIRE(n == count);
+
+      std::vector<std::uint32_t> out(n, 0);
+      queue.pop_range(out);
+      REQUIRE(out == input);
+      REQUIRE(queue.empty());
+    }
+  }
+
+  SECTION("pop_range after partial pop leaves wrap misaligned") {
+    std::vector<std::uint32_t> input(BUF_SIZE);
+    for (auto& value : input) {
+      value = nextValue++;
+    }
+    queue.push_range(input);
+
+    std::vector<std::uint32_t> prefix(5, 0);
+    queue.pop_range(prefix);
+    REQUIRE(std::equal(prefix.begin(), prefix.end(), input.begin()));
+
+    std::vector<std::uint32_t> more(prefix.size());
+    for (auto& value : more) {
+      value = nextValue++;
+    }
+    queue.push_range(more);
+
+    const std::size_t n = queue.size();
+    REQUIRE(n == BUF_SIZE);
+    std::array<std::uint32_t, BUF_SIZE> buffer{};
+    std::span<std::uint32_t> out{buffer.data(), n};
+    REQUIRE(queue.try_pop_range(out));
+    REQUIRE(std::equal(out.begin(), out.begin() + (BUF_SIZE - 5), input.begin() + 5));
+    REQUIRE(std::equal(out.begin() + (BUF_SIZE - 5), out.end(), more.begin()));
+    REQUIRE(queue.empty());
+  }
+}
+
+PF_TEST_CASE("concurrent producer consumer with size derived pop_range",
+             "[containers][SPSCQueue]") {
+  constexpr std::size_t COUNT = 20000;
+  constexpr std::size_t OUTPUT_CAPACITY = 16;
+
+  alignas(std::uint32_t) std::array<std::byte, BUF_SIZE * sizeof(std::uint32_t)> buf{};
+  auto storage = Buffer::from(buf).as_objects<std::uint32_t>(BUF_SIZE);
+  SPSCRingQueue<std::uint32_t> queue(storage);
+
+  std::vector<std::uint32_t> consumed;
+  consumed.reserve(COUNT);
+  std::atomic<bool> popFailed{false};
+
+  std::thread producer([&] {
+    for (std::uint32_t v = 0; v < COUNT; ++v) {
+      while (!queue.try_push(v)) {
+        if (popFailed.load(std::memory_order_acquire)) {
+          return;
+        }
+        std::this_thread::yield();
+      }
+    }
+  });
+
+  std::thread consumer([&] {
+    std::array<std::uint32_t, OUTPUT_CAPACITY> buffer{};
+    while (consumed.size() < COUNT) {
+      const std::size_t n = std::min(queue.size(), OUTPUT_CAPACITY);
+      if (n == 0) {
+        std::this_thread::yield();
+        continue;
+      }
+      std::span<std::uint32_t> out{buffer.data(), n};
+      if (!queue.try_pop_range(out)) {
+        popFailed.store(true, std::memory_order_release);
+        return;
+      }
+      consumed.insert(consumed.end(), out.begin(), out.end());
+    }
+  });
+
+  producer.join();
+  consumer.join();
+
+  REQUIRE_FALSE(popFailed.load(std::memory_order_acquire));
+  REQUIRE(consumed.size() == COUNT);
+  for (std::size_t i = 0; i < COUNT; i++) {
+    REQUIRE(consumed[i] == static_cast<std::uint32_t>(i));
+  }
+  REQUIRE(queue.empty());
 }
 
 PF_TEST_CASE("concurrent producer consumer", "[containers][SPSCQueue]") {
