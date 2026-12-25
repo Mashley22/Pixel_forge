@@ -45,14 +45,16 @@ public:
    */
   std::optional<std::uint32_t>
   try_acquire() PF_NOEXCEPT {
-    std::size_t ticket = m_ticket.load(std::memory_order::acquire);
+    std::uint64_t ticket = m_ticket.load(std::memory_order::acquire);
     PF_REQUIRE(!is_playing_val(ticket));
-    std::size_t old_generation = generation_of(ticket);
+    std::uint64_t old_generation = generation_of(ticket);
     std::uint32_t new_generation =
         next_generation(static_cast<std::uint32_t>(old_generation));
 
-    if (m_ticket.compare_exchange_strong(
-            old_generation, new_generation, std::memory_order::acq_rel)) {
+    if (m_ticket.compare_exchange_strong(old_generation,
+                                         static_cast<std::uint64_t>(new_generation),
+                                         std::memory_order::acq_rel,
+                                         std::memory_order::acquire)) {
       return new_generation;
     }
     return std::nullopt;
@@ -65,24 +67,39 @@ public:
   release(std::uint32_t expected_generation) PF_NOEXCEPT {
     std::uint64_t expected = expected_generation;
     return m_ticket.compare_exchange_strong(
-        expected, next_generation(expected_generation), std::memory_order::acq_rel);
+        expected,
+        static_cast<std::uint64_t>(next_generation(expected_generation)),
+        std::memory_order::acq_rel,
+        std::memory_order::acquire);
   }
 
   // Only to be called by the audio thread
-  bool 
+  bool
   mark_as_stopped_playing() PF_NOEXCEPT {
-    const std::uint64_t ticket = m_ticket.load(std::memory_order::acquire);
-    if (!is_playing_val(ticket)) return false;
-    m_ticket.store(make_not_playing_val(ticket), std::memory_order::release);
-    return true;
+    std::uint64_t ticket = m_ticket.load(std::memory_order::acquire);
+    for (;;) {
+      if (!is_playing_val(ticket)) return false;
+      if (m_ticket.compare_exchange_strong(ticket,
+                                           make_not_playing_val(ticket),
+                                           std::memory_order::acq_rel,
+                                           std::memory_order::acquire)) {
+        return true;
+      }
+    }
   }
 
   bool
   start_playing() PF_NOEXCEPT {
-    const std::uint64_t ticket = m_ticket.load(std::memory_order::acquire);
-    if (is_playing_val(ticket)) return false;
-    m_ticket.store(make_playing_val(ticket), std::memory_order::release);
-    return true;
+    std::uint64_t ticket = m_ticket.load(std::memory_order::acquire);
+    for (;;) {
+      if (is_playing_val(ticket)) return false;
+      if (m_ticket.compare_exchange_strong(ticket,
+                                           make_playing_val(ticket),
+                                           std::memory_order::acq_rel,
+                                           std::memory_order::acquire)) {
+        return true;
+      }
+    }
   }
 
   [[nodiscard]] std::uint32_t
@@ -130,13 +147,14 @@ struct alignas(PF_CACHE_LINE_SIZE) VoiceSlot {
   std::uint32_t prev{invalid_slot}; // for the audio thread only
   Voice voice{};
 
-  bool is_playing() const PF_NOEXCEPT {
+  bool
+  is_playing() const PF_NOEXCEPT {
     return ticket.is_playing();
   }
-  std::uint32_t generation() const PF_NOEXCEPT {
+  std::uint32_t
+  generation() const PF_NOEXCEPT {
     return ticket.generation();
   }
-
 };
 
 static_assert(sizeof(VoiceSlot) <= PF_CACHE_LINE_SIZE);
@@ -304,7 +322,7 @@ public:
 
     return slot;
   }
-  
+
   [[nodiscard]] const VoiceSlot*
   slot(const SoundId& id) const PF_NOEXCEPT {
     PF_REQUIRE(id.slot < m_size);
@@ -418,32 +436,42 @@ struct AudioThreadContext {
   float m_global_gain{1.0f};
 };
 
-export 
-class Engine {
+export class Engine {
 public:
-  [[nodiscard]] 
-  bool submit_command(const Command& command) PF_NOEXCEPT {
+  [[nodiscard]]
+  bool
+  submit_command(const Command& command) PF_NOEXCEPT {
     return m_command_queue.try_push(command);
   }
 
-  [[nodiscard]] std::optional<SoundId> 
+  [[nodiscard]] std::optional<SoundId>
   acquire() PF_NOEXCEPT {
     return m_voice_pool.acquire();
   }
 
-  bool release(const SoundId& id) PF_NOEXCEPT { return m_voice_pool.release(id); }
+  bool
+  release(const SoundId& id) PF_NOEXCEPT {
+    return m_voice_pool.release(id);
+  }
 
   /**
    * @brief Mutable access to the voice at @p id
    *
    * We expect that this is only ever called by the owner of the sound, as such it
    * should only be called when the sound is not playing
-  */
-  Voice* voice(const SoundId& id) PF_NOEXCEPT { return m_voice_pool.voice(id); }
+   */
+  Voice*
+  voice(const SoundId& id) PF_NOEXCEPT {
+    return m_voice_pool.voice(id);
+  }
 
-  PcmFormat format() const PF_NOEXCEPT { return m_device.format(); }
-  
-  SoundStatus sound_status(SoundId& id) const PF_NOEXCEPT {
+  PcmFormat
+  format() const PF_NOEXCEPT {
+    return m_device.format();
+  }
+
+  SoundStatus
+  sound_status(SoundId& id) const PF_NOEXCEPT {
     const VoiceSlot* slot = m_voice_pool.slot(id);
 
     if (slot == nullptr) return SoundStatus::Expired;
@@ -459,39 +487,42 @@ private:
   VoicePool m_voice_pool;
   Device m_device;
 
-  void process_command_(const Command& command) PF_NOEXCEPT {
+  void
+  process_command_(const Command& command) PF_NOEXCEPT {
     VoiceSlot* slot = m_voice_pool.slot(command.id);
     if (slot == nullptr) return;
     switch (command.type) {
-      case CommandType::Play:
-        if (!slot->ticket.start_playing()) return;
-        if (m_audio_trd_ctx.m_head == invalid_slot) {
-          m_audio_trd_ctx.m_head = command.id.slot;
-          slot->next = invalid_slot;
-          slot->prev = invalid_slot;
-        }
-        else {
-          NonNull<VoiceSlot*> head_slot = m_voice_pool.slot(m_audio_trd_ctx.m_head);
-          head_slot->prev = command.id.slot;
-          slot->next = m_audio_trd_ctx.m_head;
-          slot->prev = invalid_slot;
-          m_audio_trd_ctx.m_head = command.id.slot;
-        }
-        return;
-      case CommandType::Stop:
-        if (!slot->ticket.mark_as_stopped_playing()) return;
-        m_voice_pool.slot(slot->prev)->next = slot->next;
-        m_voice_pool.slot(slot->next)->prev = slot->prev;
-        return;
-      case CommandType::SetGain:
-        slot->voice.gain = command.set_gain.gain; return;
-      case CommandType::Seek:
-        slot->voice.current_frame = command.seek.frame; return;
-      case CommandType::SetLooping:
-        slot->voice.looping = command.set_looping.looping; return;
-      case CommandType::Release:
-      default:
-        return;
+    case CommandType::Play:
+      if (!slot->ticket.start_playing()) return;
+      if (m_audio_trd_ctx.m_head == invalid_slot) {
+        m_audio_trd_ctx.m_head = command.id.slot;
+        slot->next = invalid_slot;
+        slot->prev = invalid_slot;
+      } else {
+        NonNull<VoiceSlot*> head_slot = m_voice_pool.slot(m_audio_trd_ctx.m_head);
+        head_slot->prev = command.id.slot;
+        slot->next = m_audio_trd_ctx.m_head;
+        slot->prev = invalid_slot;
+        m_audio_trd_ctx.m_head = command.id.slot;
+      }
+      return;
+    case CommandType::Stop:
+      if (!slot->ticket.mark_as_stopped_playing()) return;
+      m_voice_pool.slot(slot->prev)->next = slot->next;
+      m_voice_pool.slot(slot->next)->prev = slot->prev;
+      return;
+    case CommandType::SetGain:
+      slot->voice.gain = command.set_gain.gain;
+      return;
+    case CommandType::Seek:
+      slot->voice.current_frame = command.seek.frame;
+      return;
+    case CommandType::SetLooping:
+      slot->voice.looping = command.set_looping.looping;
+      return;
+    case CommandType::Release:
+    default:
+      return;
     }
   }
 };
