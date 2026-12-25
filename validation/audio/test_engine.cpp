@@ -19,6 +19,7 @@ import PixelForge.core;
 
 using pf::RequireFail;
 
+using pf::audio::AudioThreadContext;
 using pf::audio::PcmFormat;
 using pf::audio::PcmFrame;
 using pf::audio::SoundId;
@@ -32,6 +33,7 @@ namespace {
 constexpr std::size_t pool_capacity = 8;
 constexpr std::size_t frames_per_slot = 8;
 constexpr std::size_t frame_bytes = 16;
+constexpr std::uint32_t invalid_slot = std::numeric_limits<std::uint32_t>::max();
 using StereoF32 = PcmFrame<PcmFormat::Type::F32, 2>;
 
 struct PoolStorage {
@@ -45,6 +47,29 @@ struct PoolStorage {
     return pf::Buffer::from(bytes);
   }
 };
+
+[[nodiscard]] VoiceSlot*
+active_slot(VoicePool& pool, std::uint32_t index) {
+  return pool.slot(index).get();
+}
+
+void
+check_active_list(AudioThreadContext& ctx,
+                  VoicePool& pool,
+                  const std::vector<std::uint32_t>& expected) {
+  if (expected.empty()) {
+    CHECK(ctx.m_head == invalid_slot);
+    return;
+  }
+  CHECK(ctx.m_head == expected.front());
+  for (std::size_t i = 0; i < expected.size(); ++i) {
+    VoiceSlot* const slot = active_slot(pool, expected[i]);
+    const std::uint32_t prev = i == 0 ? invalid_slot : expected[i - 1];
+    const std::uint32_t next = i + 1 < expected.size() ? expected[i + 1] : invalid_slot;
+    CHECK(slot->prev == prev);
+    CHECK(slot->next == next);
+  }
+}
 
 }
 
@@ -384,3 +409,78 @@ PF_TEST_CASE("frame storage rounds capacity to cache lines and checks generation
 
 // The playing bit has no public setter, so the !is_playing() requirement in
 // voice() is not reachable as a failure through the public API.
+
+PF_TEST_CASE("AudioThreadContext inserts slots at the head of the active list",
+             "[audio][Engine]") {
+  PoolStorage storage;
+  VoicePool pool(storage.buffer(), pool_capacity, frames_per_slot, frame_bytes);
+  AudioThreadContext ctx;
+  check_active_list(ctx, pool, {});
+
+  ctx.insert_head(pool, active_slot(pool, 2U), 2U);
+  check_active_list(ctx, pool, {2U});
+
+  ctx.insert_head(pool, active_slot(pool, 5U), 5U);
+  check_active_list(ctx, pool, {5U, 2U});
+
+  ctx.insert_head(pool, active_slot(pool, 1U), 1U);
+  check_active_list(ctx, pool, {1U, 5U, 2U});
+}
+
+PF_TEST_CASE("AudioThreadContext removes the only active slot", "[audio][Engine]") {
+  PoolStorage storage;
+  VoicePool pool(storage.buffer(), pool_capacity, frames_per_slot, frame_bytes);
+  AudioThreadContext ctx;
+
+  ctx.insert_head(pool, active_slot(pool, 3U), 3U);
+  ctx.remove(pool, active_slot(pool, 3U));
+  check_active_list(ctx, pool, {});
+
+  ctx.insert_head(pool, active_slot(pool, 4U), 4U);
+  check_active_list(ctx, pool, {4U});
+}
+
+PF_TEST_CASE("AudioThreadContext removes the active list head", "[audio][Engine]") {
+  PoolStorage storage;
+  VoicePool pool(storage.buffer(), pool_capacity, frames_per_slot, frame_bytes);
+  AudioThreadContext ctx;
+
+  ctx.insert_head(pool, active_slot(pool, 2U), 2U);
+  ctx.insert_head(pool, active_slot(pool, 5U), 5U);
+  ctx.insert_head(pool, active_slot(pool, 1U), 1U);
+
+  ctx.remove(pool, active_slot(pool, 1U));
+  check_active_list(ctx, pool, {5U, 2U});
+
+  ctx.remove(pool, active_slot(pool, 5U));
+  check_active_list(ctx, pool, {2U});
+
+  ctx.remove(pool, active_slot(pool, 2U));
+  check_active_list(ctx, pool, {});
+}
+
+PF_TEST_CASE("AudioThreadContext removes a middle active slot", "[audio][Engine]") {
+  PoolStorage storage;
+  VoicePool pool(storage.buffer(), pool_capacity, frames_per_slot, frame_bytes);
+  AudioThreadContext ctx;
+
+  ctx.insert_head(pool, active_slot(pool, 2U), 2U);
+  ctx.insert_head(pool, active_slot(pool, 5U), 5U);
+  ctx.insert_head(pool, active_slot(pool, 1U), 1U);
+
+  ctx.remove(pool, active_slot(pool, 5U));
+  check_active_list(ctx, pool, {1U, 2U});
+}
+
+PF_TEST_CASE("AudioThreadContext removes the active list tail", "[audio][Engine]") {
+  PoolStorage storage;
+  VoicePool pool(storage.buffer(), pool_capacity, frames_per_slot, frame_bytes);
+  AudioThreadContext ctx;
+
+  ctx.insert_head(pool, active_slot(pool, 2U), 2U);
+  ctx.insert_head(pool, active_slot(pool, 5U), 5U);
+  ctx.insert_head(pool, active_slot(pool, 1U), 1U);
+
+  ctx.remove(pool, active_slot(pool, 2U));
+  check_active_list(ctx, pool, {1U, 5U});
+}
