@@ -438,11 +438,11 @@ public:
 
     switch (command.type) {
     case CommandType::Play:
-      if (!slot->ticket.start_playing()) return;
+      if (!slot->start_playing()) return;
       insert_head_(voice_pool, slot, command.id.slot);
       return;
     case CommandType::Stop:
-      if (!slot->ticket.mark_as_stopped_playing()) return;
+      if (!slot->mark_as_stopped_playing()) return;
       remove_(voice_pool, slot);
       return;
     case CommandType::SetGain:
@@ -491,25 +491,6 @@ private:
     }
   }
 
-  [[nodiscard]] float
-  global_gain() const PF_NOEXCEPT {
-    return m_global_gain;
-  }
-
-  void
-  set_global_gain(const float& new_gain) PF_NOEXCEPT {
-    PF_REQUIRE(new_gain <= 1.0F && new_gain >= 0.0F);
-    m_global_gain = new_gain;
-  }
-
-  std::uint32_t
-  head() const PF_NOEXCEPT {
-    return m_head;
-  }
-
-private:
-  std::uint32_t m_head{invalid_slot};
-  float m_global_gain{1.0F};
 };
 
 export class Engine {
