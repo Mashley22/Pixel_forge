@@ -431,9 +431,36 @@ private:
   std::atomic<std::uint64_t> m_free_head{0};
 };
 
+PF_TEST_EXPORT
 struct AudioThreadContext {
   std::uint32_t m_head{invalid_slot};
   float m_global_gain{1.0f};
+
+  void
+  insert_head(VoicePool& pool, VoiceSlot* slot, std::uint32_t index) PF_NOEXCEPT {
+    slot->prev = invalid_slot;
+    if (m_head == invalid_slot) {
+      slot->next = invalid_slot;
+    } else {
+      pool.slot(m_head)->prev = index;
+      slot->next = m_head;
+    }
+    m_head = index;
+  }
+
+  void
+  remove(VoicePool& pool, VoiceSlot* slot) PF_NOEXCEPT {
+    const std::uint32_t prev = slot->prev;
+    const std::uint32_t next = slot->next;
+    if (prev == invalid_slot) {
+      m_head = next;
+    } else {
+      pool.slot(prev)->next = next;
+    }
+    if (next != invalid_slot) {
+      pool.slot(next)->prev = prev;
+    }
+  }
 };
 
 export class Engine {
@@ -494,22 +521,11 @@ private:
     switch (command.type) {
     case CommandType::Play:
       if (!slot->ticket.start_playing()) return;
-      if (m_audio_trd_ctx.m_head == invalid_slot) {
-        m_audio_trd_ctx.m_head = command.id.slot;
-        slot->next = invalid_slot;
-        slot->prev = invalid_slot;
-      } else {
-        NonNull<VoiceSlot*> head_slot = m_voice_pool.slot(m_audio_trd_ctx.m_head);
-        head_slot->prev = command.id.slot;
-        slot->next = m_audio_trd_ctx.m_head;
-        slot->prev = invalid_slot;
-        m_audio_trd_ctx.m_head = command.id.slot;
-      }
+      m_audio_trd_ctx.insert_head(m_voice_pool, slot, command.id.slot);
       return;
     case CommandType::Stop:
       if (!slot->ticket.mark_as_stopped_playing()) return;
-      m_voice_pool.slot(slot->prev)->next = slot->next;
-      m_voice_pool.slot(slot->next)->prev = slot->prev;
+      m_audio_trd_ctx.remove(m_voice_pool, slot);
       return;
     case CommandType::SetGain:
       slot->voice.gain = command.set_gain.gain;
