@@ -23,6 +23,16 @@ import :device;
 
 namespace pf::audio {
 
+export inline constexpr std::uint32_t invalid_generation =
+    std::numeric_limits<std::uint32_t>::max();
+
+[[nodiscard]] constexpr std::uint32_t
+next_generation(std::uint32_t generation) PF_NOEXCEPT {
+  return generation >= invalid_generation - 1U ? 1U : generation + 1U;
+}
+
+static_assert(next_generation(invalid_generation - 1U) != invalid_generation);
+
 /**
  *@brief Per-slot generation and audio-thread playback marker
  *
@@ -42,8 +52,10 @@ public:
 
   /**
    *@brief Bump the generation for a new registration; requires the slot is not playing
+   *
+   * Returns invalid_generation if the ticket changed concurrently.
    */
-  std::optional<std::uint32_t>
+  std::uint32_t
   try_acquire() PF_NOEXCEPT {
     std::uint64_t ticket = m_ticket.load(std::memory_order::acquire);
     PF_REQUIRE(!is_playing_val(ticket));
@@ -57,7 +69,7 @@ public:
                                          std::memory_order::acquire)) {
       return new_generation;
     }
-    return std::nullopt;
+    return invalid_generation;
   }
 
   /**
@@ -130,11 +142,6 @@ private:
     return static_cast<std::uint32_t>(ticket);
   }
 
-  [[nodiscard]] static constexpr std::uint32_t
-  next_generation(std::uint32_t generation) PF_NOEXCEPT {
-    return generation == std::numeric_limits<std::uint32_t>::max() ? 1 : generation + 1;
-  }
-
   std::atomic<std::uint64_t> m_ticket{0};
 };
 
@@ -181,14 +188,14 @@ public:
     : m_storage(storage.data),
       m_size(size),
       m_frames_per_slot(frames_per_slot),
-      m_frame_bytes(frame_bytes),
-      m_stride(stride_for(frames_per_slot, frame_bytes)) {
+      m_frame_bytes(frame_bytes) {
+    const std::size_t stride = stride_for(frames_per_slot, frame_bytes);
     PF_REQUIRE(!storage.is_null(), "a null buffer cannot back a voice pool");
     PF_REQUIRE(pointer_cast<std::uintptr_t>(m_storage) % slot_alignment == 0,
                "voice pool storage must be cache-line aligned");
     PF_REQUIRE(std::has_single_bit(size) && size <= invalid_slot);
-    PF_REQUIRE(size <= std::numeric_limits<std::size_t>::max() / m_stride);
-    PF_REQUIRE(storage.size >= size * m_stride,
+    PF_REQUIRE(size <= std::numeric_limits<std::size_t>::max() / stride);
+    PF_REQUIRE(storage.size >= size * stride,
                "storage too small for voice slots and their frame data");
     for (std::size_t i = 0; i < m_size; i++) {
       VoiceSlot* const slot = slot_at_(i);
@@ -241,12 +248,7 @@ public:
 
   [[nodiscard]] std::size_t
   stride() const PF_NOEXCEPT {
-    return m_stride;
-  }
-
-  [[nodiscard]] Buffer
-  storage() const PF_NOEXCEPT {
-    return Buffer{.data = m_storage, .size = m_size * m_stride};
+    return stride_unchecked(m_frames_per_slot, m_frame_bytes);
   }
 
   [[nodiscard]] std::optional<SoundId>
@@ -262,12 +264,12 @@ public:
       const std::uint64_t desired = pack(next, next_tag(tag_of(head)));
 
       if (m_free_head.compare_exchange_weak(head, desired, std::memory_order::acq_rel)) {
-        const auto generation = slot_at_(index)->ticket.try_acquire();
-        if (!generation.has_value()) {
+        const std::uint32_t generation = slot_at_(index)->ticket.try_acquire();
+        if (generation == invalid_generation) {
           head = m_free_head.load(std::memory_order::acquire);
           continue;
         }
-        return SoundId{.slot = index, .generation = *generation};
+        return SoundId{.slot = index, .generation = generation};
       }
     }
   }
@@ -284,34 +286,6 @@ public:
 
     push_free_(id.slot);
     return true;
-  }
-
-  /**
-   *@brief Read-only snapshot of voice properties; safe to call while playing
-   *
-   * Returns std::nullopt if @p id is out of range or its generation is stale.
-   */
-  [[nodiscard]] std::optional<const Voice>
-  voice_view(const SoundId& id) const PF_NOEXCEPT {
-    if (id.slot >= m_size || slot_at_(id.slot)->ticket.generation() != id.generation) {
-      return std::nullopt;
-    }
-    return slot_at_(id.slot)->voice;
-  }
-
-  /**
-   *@brief Mutable voice properties for the control thread while !ticket.is_playing()
-   *
-   * The pointer must not be retained once playback starts or the slot is released.
-   * We expect that this is only called by the owner of this SoundId
-   */
-  [[nodiscard]] Voice*
-  voice(const SoundId& id) PF_NOEXCEPT {
-    PF_REQUIRE(id.slot < m_size);
-    const Ticket& ticket = slot_at_(id.slot)->ticket;
-    PF_REQUIRE(!ticket.is_playing());
-    PF_REQUIRE(ticket.generation() == id.generation);
-    return &slot_at_(id.slot)->voice;
   }
 
   [[nodiscard]] VoiceSlot*
@@ -344,7 +318,11 @@ public:
 
   [[nodiscard]] std::span<std::byte>
   frame_data(const SoundId& id) PF_NOEXCEPT {
-    return {voice(id)->data, frame_bytes_per_slot()};
+    PF_REQUIRE(id.slot < m_size);
+    const VoiceSlot* const voice_slot = slot_at_(id.slot);
+    PF_REQUIRE(voice_slot->ticket.generation() == id.generation);
+    PF_REQUIRE(!voice_slot->is_playing());
+    return {voice_slot->voice.data, frame_bytes_per_slot()};
   }
 
   template <PcmFormat::Type TFormat, std::uint32_t TChannels>
@@ -352,7 +330,7 @@ public:
   frame_span(const SoundId& id) PF_NOEXCEPT {
     using frame_type = PcmFrame<TFormat, TChannels>;
     PF_REQUIRE(sizeof(frame_type) <= m_frame_bytes);
-    std::byte* const data = voice(id)->data;
+    std::byte* const data = frame_data(id).data();
 #if defined(__cpp_lib_start_lifetime_as) && __cpp_lib_start_lifetime_as >= 202207L
     return {std::start_lifetime_as_array<frame_type>(data, m_frames_per_slot),
             m_frames_per_slot};
@@ -368,25 +346,30 @@ private:
   static constexpr unsigned tag_shift = std::numeric_limits<std::uint32_t>::digits;
 
   [[nodiscard]] static constexpr std::size_t
+  stride_unchecked(std::size_t frames_per_slot, std::size_t frame_bytes) PF_NOEXCEPT {
+    const std::size_t frame_bytes_per_slot =
+        (frames_per_slot * frame_bytes + slot_alignment - 1) & ~(slot_alignment - 1);
+    return slot_bytes + frame_bytes_per_slot;
+  }
+
+  [[nodiscard]] static constexpr std::size_t
   stride_for(std::size_t frames_per_slot, std::size_t frame_bytes) {
     PF_REQUIRE(frames_per_slot > 0);
     PF_REQUIRE(frame_bytes > 0);
     PF_REQUIRE(frames_per_slot <= std::numeric_limits<std::size_t>::max() / frame_bytes);
-    const std::size_t frame_bytes_per_slot =
-        mem::align_up_checked(frames_per_slot * frame_bytes, slot_alignment);
-    PF_REQUIRE(frame_bytes_per_slot <=
-               std::numeric_limits<std::size_t>::max() - slot_bytes);
-    return slot_bytes + frame_bytes_per_slot;
+    PF_REQUIRE(frames_per_slot * frame_bytes <= std::numeric_limits<std::size_t>::max() -
+                                                    (slot_alignment - 1) - slot_bytes);
+    return stride_unchecked(frames_per_slot, frame_bytes);
   }
 
   [[nodiscard]] VoiceSlot*
   slot_at_(std::size_t index) const PF_NOEXCEPT {
-    return pointer_cast<VoiceSlot*>(m_storage + index * m_stride);
+    return pointer_cast<VoiceSlot*>(m_storage + index * stride());
   }
 
   [[nodiscard]] std::byte*
   frame_at_(std::size_t index) const PF_NOEXCEPT {
-    return m_storage + index * m_stride + slot_bytes;
+    return m_storage + index * stride() + slot_bytes;
   }
 
   [[nodiscard]] static constexpr std::uint64_t
@@ -427,7 +410,6 @@ private:
   std::size_t m_size;
   std::size_t m_frames_per_slot;
   std::size_t m_frame_bytes;
-  std::size_t m_stride;
   std::atomic<std::uint64_t> m_free_head{0};
 };
 
@@ -489,7 +471,11 @@ public:
    */
   Voice*
   voice(const SoundId& id) PF_NOEXCEPT {
-    return m_voice_pool.voice(id);
+    PF_REQUIRE(id.slot < m_voice_pool.capacity());
+    const NonNull<VoiceSlot*> slot = m_voice_pool.slot(id.slot);
+    PF_REQUIRE(slot->generation() == id.generation);
+    PF_REQUIRE(!slot->is_playing());
+    return &slot->voice;
   }
 
   PcmFormat
