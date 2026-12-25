@@ -29,7 +29,6 @@ enum class CommandType : std::uint8_t {
   SetGain,
   Seek,
   SetLooping,
-  Release, // Lets get rid
 };
 
 /**

@@ -21,13 +21,12 @@ using pf::audio::SoundId;
 
 namespace {
 
-constexpr std::array<CommandType, 6> all_command_types{
+constexpr std::array<CommandType, 5> all_command_types{
     CommandType::Play,
     CommandType::Stop,
     CommandType::SetGain,
     CommandType::Seek,
     CommandType::SetLooping,
-    CommandType::Release,
 };
 
 Command
@@ -51,7 +50,6 @@ make_command(std::uint64_t seq) {
     command.set_looping = {.looping = (seq % 2U) == 0U};
     break;
   case CommandType::Stop:
-  case CommandType::Release:
     break;
   }
   return command;
@@ -75,7 +73,6 @@ check_command_equal(const Command& actual, const Command& expected) {
     CHECK(actual.set_looping.looping == expected.set_looping.looping);
     break;
   case CommandType::Stop:
-  case CommandType::Release:
     break;
   }
 }
