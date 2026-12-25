@@ -7,8 +7,8 @@ module;
 #include <limits>
 #include <memory>
 #include <optional>
-#include <utility>
 #include <span>
+#include <utility>
 
 #include <PixelForge/core/macros.hpp>
 
@@ -149,20 +149,10 @@ private:
 static constexpr std::uint32_t invalid_slot = std::numeric_limits<std::uint32_t>::max();
 
 PF_TEST_EXPORT
-struct alignas(PF_CACHE_LINE_SIZE) VoiceSlot {
-  Ticket ticket{};
+struct alignas(PF_CACHE_LINE_SIZE) VoiceSlot : public Ticket {
   std::uint32_t next{0};
   std::uint32_t prev{invalid_slot}; // for the audio thread only
   Voice voice{};
-
-  bool
-  is_playing() const PF_NOEXCEPT {
-    return ticket.is_playing();
-  }
-  std::uint32_t
-  generation() const PF_NOEXCEPT {
-    return ticket.generation();
-  }
 };
 
 static_assert(sizeof(VoiceSlot) <= PF_CACHE_LINE_SIZE);
@@ -265,7 +255,7 @@ public:
       const std::uint64_t desired = pack(next, next_tag(tag_of(head)));
 
       if (m_free_head.compare_exchange_weak(head, desired, std::memory_order::acq_rel)) {
-        const std::uint32_t generation = slot_at_(index)->ticket.try_acquire();
+        const std::uint32_t generation = slot_at_(index)->try_acquire();
         if (generation == invalid_generation) {
           head = m_free_head.load(std::memory_order::acquire);
           continue;
@@ -283,7 +273,7 @@ public:
   [[nodiscard]] bool
   release(const SoundId& id) PF_NOEXCEPT {
     PF_REQUIRE(id.slot < m_size);
-    if (!slot_at_(id.slot)->ticket.release(id.generation)) return false;
+    if (!slot_at_(id.slot)->release(id.generation)) return false;
 
     push_free_(id.slot);
     return true;
@@ -321,7 +311,7 @@ public:
   frame_data(const SoundId& id) PF_NOEXCEPT {
     PF_REQUIRE(id.slot < m_size);
     const VoiceSlot* const voice_slot = slot_at_(id.slot);
-    PF_REQUIRE(voice_slot->ticket.generation() == id.generation);
+    PF_REQUIRE(voice_slot->generation() == id.generation);
     PF_REQUIRE(!voice_slot->is_playing());
     return {voice_slot->voice.data, frame_bytes_per_slot()};
   }
@@ -443,16 +433,19 @@ public:
     }
   }
 
-  [[nodiscard]] float global_gain() const PF_NOEXCEPT {
+  [[nodiscard]] float
+  global_gain() const PF_NOEXCEPT {
     return m_global_gain;
   }
 
-  void set_global_gain(const float& new_gain) PF_NOEXCEPT {
+  void
+  set_global_gain(const float& new_gain) PF_NOEXCEPT {
     PF_REQUIRE(new_gain <= 1.0F && new_gain >= 0.0F);
     m_global_gain = new_gain;
   }
-  
-  std::uint32_t head() const PF_NOEXCEPT {
+
+  std::uint32_t
+  head() const PF_NOEXCEPT {
     return m_head;
   }
 
@@ -526,11 +519,11 @@ private:
 
     switch (command.type) {
     case CommandType::Play:
-      if (!slot->ticket.start_playing()) return;
+      if (!slot->start_playing()) return;
       m_audio_trd_ctx.insert_head(m_voice_pool, slot, command.id.slot);
       return;
     case CommandType::Stop:
-      if (!slot->ticket.mark_as_stopped_playing()) return;
+      if (!slot->mark_as_stopped_playing()) return;
       m_audio_trd_ctx.remove(m_voice_pool, slot);
       return;
     case CommandType::SetGain:
