@@ -1,6 +1,7 @@
 module;
 
 #include <cstddef>
+#include <stdexcept>
 #include <unordered_map>
 #include <vector>
 
@@ -75,6 +76,52 @@ private:
   std::size_t m_id;
   static std::unordered_map<const LifeTimeTracker*, std::vector<OpInfo>> s_opLogs;
   static std::size_t s_counter;
+};
+
+export struct ThrowOnCopy {
+  static inline bool armed{false};
+  static inline std::size_t remaining{0};
+
+  int value{0};
+
+  ThrowOnCopy() = default;
+  explicit ThrowOnCopy(int v) : value(v) {}
+
+  ThrowOnCopy(const ThrowOnCopy& other) : value(other.value) {
+    if (armed && remaining-- == 0) {
+      throw std::runtime_error("ThrowOnCopy");
+    }
+  }
+
+  ThrowOnCopy(ThrowOnCopy&& other) noexcept : value(other.value) {}
+  ThrowOnCopy&
+  operator=(const ThrowOnCopy&) = default;
+  ThrowOnCopy&
+  operator=(ThrowOnCopy&&) noexcept = default;
+  ~ThrowOnCopy() = default;
+};
+
+export struct ThrowOnMoveAssign {
+  static inline bool armed{false};
+  static inline std::size_t remaining{0};
+
+  int value{0};
+
+  ThrowOnMoveAssign() = default;
+  explicit ThrowOnMoveAssign(int v) : value(v) {}
+  ThrowOnMoveAssign(const ThrowOnMoveAssign&) = default;
+  ThrowOnMoveAssign(ThrowOnMoveAssign&&) noexcept = default;
+
+  ThrowOnMoveAssign&
+  // NOLINTNEXTLINE(bugprone-exception-escape) - intentionally throws on demand
+  operator=(ThrowOnMoveAssign&& other) {
+    if (armed && remaining-- == 0) {
+      throw std::runtime_error("ThrowOnMoveAssign");
+    }
+    value = other.value;
+    return *this;
+  }
+  ~ThrowOnMoveAssign() = default;
 };
 
 export struct alignas(LifeTimeTracker) LifeTimeTrackerStorage {

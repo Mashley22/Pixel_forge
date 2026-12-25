@@ -1,7 +1,9 @@
 #include <cstdint>
 #include <memory>
 #include <optional>
+#include <ranges>
 #include <span>
+#include <stdexcept>
 #include <thread>
 #include <vector>
 
@@ -23,6 +25,13 @@ alignas(pf_vh::LifeTimeTracker)
     std::array<std::byte, BUF_SIZE * sizeof(pf_vh::LifeTimeTracker)> M_buf;
 pf_vh::LifeTimeTracker* M_p_buf = reinterpret_cast<pf_vh::LifeTimeTracker*>(M_buf.data());
 auto M_buf_storage = Buffer::from(M_buf).as_objects<pf_vh::LifeTimeTracker>(BUF_SIZE);
+
+static_assert(
+    CompatibleInputRange_c<SPSCRingQueue<std::uint32_t>, std::vector<std::uint32_t>>);
+static_assert(
+    CompatibleOutputRange_c<SPSCRingQueue<std::uint32_t>, std::span<std::uint32_t>>);
+static_assert(!CompatibleNothrowInputRange_c<SPSCRingQueue<pf_vh::ThrowOnCopy>,
+                                             std::vector<pf_vh::ThrowOnCopy>&>);
 
 }
 
@@ -397,6 +406,171 @@ PF_TEST_CASE("construction validation", "[containers][SPSCQueue]") {
     REQUIRE_NOTHROW((SPSCRingQueue<std::uint32_t>(storage)));
     REQUIRE_THROWS((SPSCRingQueue<std::uint32_t>(
         Buffer::from(buf).as_objects<std::uint32_t>(BUF_SIZE - 1))));
+  }
+}
+
+PF_TEST_CASE("push_range and pop_range", "[containers][SPSCQueue]") {
+  alignas(std::uint32_t) std::array<std::byte, BUF_SIZE * sizeof(std::uint32_t)> buf{};
+  auto storage = Buffer::from(buf).as_objects<std::uint32_t>(BUF_SIZE);
+  SPSCRingQueue<std::uint32_t> queue(storage);
+
+  std::vector<std::uint32_t> input{1, 2, 3, 4, 5};
+  queue.push_range(input);
+  REQUIRE(queue.size() == 5);
+  REQUIRE(input == std::vector<std::uint32_t>{1, 2, 3, 4, 5});
+
+  std::vector<std::uint32_t> out(5, 0);
+  queue.pop_range(out);
+  REQUIRE(out == input);
+  REQUIRE(queue.empty());
+
+  SECTION("full and empty failures leave the queue unchanged") {
+    std::vector<std::uint32_t> big(BUF_SIZE + 1, 42);
+    REQUIRE(!queue.try_push_range(big));
+    REQUIRE(queue.empty());
+
+    REQUIRE(!queue.try_pop_range(out));
+    REQUIRE_THROWS_AS(queue.pop_range(out), SPSCRingQueue<std::uint32_t>::EmptyError);
+
+    std::vector<std::uint32_t> small(3, 7);
+    queue.push_range(small);
+    REQUIRE_THROWS_AS(queue.push_range(big), SPSCRingQueue<std::uint32_t>::FullError);
+    REQUIRE(queue.size() == 3);
+    REQUIRE(!queue.try_pop_range(out));
+    REQUIRE(queue.size() == 3);
+  }
+
+  SECTION("unchecked ranges across wraps") {
+    for (std::uint32_t round = 0; round < 4; round++) {
+      std::array<std::uint32_t, BUF_SIZE> batch{};
+      for (std::size_t i = 0; i < BUF_SIZE; i++) {
+        batch[i] = round * BUF_SIZE + static_cast<std::uint32_t>(i);
+      }
+      queue.push_range_unchecked(batch);
+      REQUIRE(queue.full());
+
+      std::array<std::uint32_t, BUF_SIZE> received{};
+      queue.pop_range_unchecked(received);
+      REQUIRE(received == batch);
+      REQUIRE(queue.empty());
+    }
+  }
+}
+
+PF_TEST_CASE("push_range and pop_range move only", "[containers][SPSCQueue]") {
+  alignas(std::unique_ptr<int>)
+      std::array<std::byte, BUF_SIZE * sizeof(std::unique_ptr<int>)>
+          buf;
+  auto storage = Buffer::from(buf).as_objects<std::unique_ptr<int>>(BUF_SIZE);
+  SPSCRingQueue<std::unique_ptr<int>> queue(storage);
+
+  std::vector<std::unique_ptr<int>> input;
+  input.push_back(std::make_unique<int>(1));
+  input.push_back(std::make_unique<int>(2));
+  input.push_back(std::make_unique<int>(3));
+  queue.push_range(std::move(input));
+  REQUIRE(queue.size() == 3);
+
+  std::vector<std::unique_ptr<int>> out(3);
+  REQUIRE(queue.try_pop_range(out));
+  REQUIRE(queue.empty());
+  REQUIRE(*out[0] == 1);
+  REQUIRE(*out[1] == 2);
+  REQUIRE(*out[2] == 3);
+}
+
+PF_TEST_CASE("concurrent batch producer consumer", "[containers][SPSCQueue]") {
+  constexpr std::size_t BATCH = 8;
+  constexpr std::size_t ROUNDS = 500;
+
+  alignas(std::uint32_t) std::array<std::byte, BUF_SIZE * sizeof(std::uint32_t)> buf{};
+  auto storage = Buffer::from(buf).as_objects<std::uint32_t>(BUF_SIZE);
+  SPSCRingQueue<std::uint32_t> queue(storage);
+
+  std::vector<std::uint32_t> consumed;
+  consumed.reserve(BATCH * ROUNDS);
+
+  std::thread producer([&] {
+    for (std::size_t r = 0; r < ROUNDS; r++) {
+      std::array<std::uint32_t, BATCH> batch{};
+      for (std::size_t i = 0; i < BATCH; i++) {
+        batch[i] = static_cast<std::uint32_t>(r * BATCH + i);
+      }
+      while (!queue.try_push_range(batch)) {
+        std::this_thread::yield();
+      }
+    }
+  });
+
+  std::thread consumer([&] {
+    std::array<std::uint32_t, BATCH> batch{};
+    for (std::size_t r = 0; r < ROUNDS; r++) {
+      while (!queue.try_pop_range(batch)) {
+        std::this_thread::yield();
+      }
+      consumed.insert(consumed.end(), batch.begin(), batch.end());
+    }
+  });
+
+  producer.join();
+  consumer.join();
+
+  REQUIRE(consumed.size() == BATCH * ROUNDS);
+  for (std::size_t i = 0; i < consumed.size(); i++) {
+    REQUIRE(consumed[i] == static_cast<std::uint32_t>(i));
+  }
+  REQUIRE(queue.empty());
+}
+
+PF_TEST_CASE("range exceptions leave the queue consistent", "[containers][SPSCQueue]") {
+  SECTION("throwing copy during push_range commits the constructed prefix") {
+    alignas(pf_vh::ThrowOnCopy) std::array<std::byte, 8 * sizeof(pf_vh::ThrowOnCopy)>
+        buf{};
+    auto storage = Buffer::from(buf).as_objects<pf_vh::ThrowOnCopy>(8);
+    SPSCRingQueue<pf_vh::ThrowOnCopy> queue(storage);
+
+    std::vector<pf_vh::ThrowOnCopy> input;
+    input.emplace_back(1);
+    input.emplace_back(2);
+    input.emplace_back(3);
+    pf_vh::ThrowOnCopy::armed = true;
+    pf_vh::ThrowOnCopy::remaining = 1;
+    REQUIRE_THROWS_AS(queue.push_range(input), std::runtime_error);
+    pf_vh::ThrowOnCopy::armed = false;
+
+    REQUIRE(queue.size() == 1);
+    std::vector<pf_vh::ThrowOnCopy> out(1);
+    queue.pop_range(out);
+    REQUIRE(out[0].value == 1);
+    REQUIRE(queue.empty());
+  }
+
+  SECTION("throwing assignment during pop_range commits the assigned prefix") {
+    alignas(pf_vh::ThrowOnMoveAssign)
+        std::array<std::byte, 8 * sizeof(pf_vh::ThrowOnMoveAssign)>
+            buf{};
+    auto storage = Buffer::from(buf).as_objects<pf_vh::ThrowOnMoveAssign>(8);
+    SPSCRingQueue<pf_vh::ThrowOnMoveAssign> queue(storage);
+
+    std::vector<pf_vh::ThrowOnMoveAssign> input;
+    input.emplace_back(1);
+    input.emplace_back(2);
+    input.emplace_back(3);
+    queue.push_range(input);
+
+    std::vector<pf_vh::ThrowOnMoveAssign> out(3);
+    pf_vh::ThrowOnMoveAssign::armed = true;
+    pf_vh::ThrowOnMoveAssign::remaining = 1;
+    REQUIRE_THROWS_AS(queue.pop_range(out), std::runtime_error);
+    pf_vh::ThrowOnMoveAssign::armed = false;
+
+    REQUIRE(queue.size() == 2);
+    REQUIRE(queue.front().value == 2);
+    std::vector<pf_vh::ThrowOnMoveAssign> rest(2);
+    queue.pop_range(rest);
+    REQUIRE(rest[0].value == 2);
+    REQUIRE(rest[1].value == 3);
+    REQUIRE(queue.empty());
   }
 }
 

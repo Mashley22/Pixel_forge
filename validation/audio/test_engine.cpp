@@ -99,15 +99,113 @@ PF_TEST_CASE("Ticket bumps generation on acquire without claiming playback",
   CHECK(!ticket.is_playing());
 }
 
-// The playing bit is audio-thread-owned and has no public setter yet, so tests
-// can only check the cleared state after mark_as_stopped_playing().
-PF_TEST_CASE("Ticket stop notification preserves generation", "[audio][VoicePool]") {
+PF_TEST_CASE("Ticket start_playing claims playback once and preserves generation",
+             "[audio][Ticket]") {
+  Ticket fresh;
+  CHECK(fresh.start_playing());
+  CHECK(fresh.is_playing());
+  CHECK(fresh.generation() == 0U);
+  CHECK(!fresh.start_playing());
+  CHECK(fresh.is_playing());
+  CHECK(fresh.generation() == 0U);
+
   Ticket ticket;
   const auto generation = ticket.try_acquire();
   REQUIRE(generation.has_value());
-  ticket.mark_as_stopped_playing();
+  CHECK(!ticket.is_playing());
+
+  CHECK(ticket.start_playing());
+  CHECK(ticket.is_playing());
+  CHECK(ticket.generation() == *generation);
+  CHECK(!ticket.start_playing());
+  CHECK(ticket.is_playing());
+  CHECK(ticket.generation() == *generation);
+}
+
+PF_TEST_CASE(
+    "Ticket mark_as_stopped_playing clears playback once and preserves generation",
+    "[audio][Ticket]") {
+  Ticket ticket;
+  CHECK(!ticket.mark_as_stopped_playing());
+  CHECK(!ticket.is_playing());
+
+  const auto generation = ticket.try_acquire();
+  REQUIRE(generation.has_value());
+  CHECK(!ticket.mark_as_stopped_playing());
+  CHECK(ticket.generation() == *generation);
+
+  REQUIRE(ticket.start_playing());
+  CHECK(ticket.mark_as_stopped_playing());
   CHECK(!ticket.is_playing());
   CHECK(ticket.generation() == *generation);
+  CHECK(!ticket.mark_as_stopped_playing());
+  CHECK(ticket.generation() == *generation);
+}
+
+PF_TEST_CASE("Ticket playback flags interoperate with release and try_acquire",
+             "[audio][Ticket]") {
+  Ticket ticket;
+  const auto first = ticket.try_acquire();
+  REQUIRE(first.has_value());
+
+  REQUIRE(ticket.start_playing());
+  CHECK(!ticket.release(*first));
+  REQUIRE_PF_REQUIRE_FAIL(ticket.try_acquire());
+  CHECK(ticket.is_playing());
+  CHECK(ticket.generation() == *first);
+  REQUIRE(ticket.mark_as_stopped_playing());
+
+  REQUIRE(ticket.release(*first));
+  CHECK(ticket.generation() == *first + 1U);
+  CHECK(!ticket.release(*first));
+
+  const auto second = ticket.try_acquire();
+  REQUIRE(second.has_value());
+  CHECK(*second == *first + 2U);
+  REQUIRE(ticket.start_playing());
+  CHECK(ticket.generation() == *second);
+  REQUIRE(ticket.mark_as_stopped_playing());
+  CHECK(!ticket.is_playing());
+  CHECK(ticket.generation() == *second);
+}
+
+PF_TEST_CASE("Ticket concurrent playback toggles preserve release generation bumps",
+             "[audio][Ticket]") {
+  constexpr std::size_t playback_iterations = 10000;
+  Ticket ticket;
+  const auto initial = ticket.try_acquire();
+  REQUIRE(initial.has_value());
+
+  std::atomic<std::size_t> starts{0};
+  std::atomic<std::size_t> stops{0};
+  std::atomic<std::size_t> bumps{0};
+  std::atomic<bool> stop_releaser{false};
+
+  std::thread audio_thread([&] {
+    for (std::size_t i = 0; i < playback_iterations; ++i) {
+      if (ticket.start_playing()) starts.fetch_add(1, std::memory_order::relaxed);
+      if (ticket.mark_as_stopped_playing())
+        stops.fetch_add(1, std::memory_order::relaxed);
+    }
+    stop_releaser.store(true, std::memory_order::release);
+  });
+
+  std::thread owner_thread([&] {
+    while (!stop_releaser.load(std::memory_order::acquire)) {
+      if (ticket.release(ticket.generation())) {
+        bumps.fetch_add(1, std::memory_order::relaxed);
+      }
+    }
+  });
+
+  audio_thread.join();
+  owner_thread.join();
+
+  CHECK(starts.load() == playback_iterations);
+  CHECK(stops.load() == playback_iterations);
+  CHECK(bumps.load() > 0U);
+  CHECK(ticket.generation() == *initial + static_cast<std::uint32_t>(bumps.load()));
+  CHECK(!ticket.is_playing());
 }
 
 PF_TEST_CASE("Ticket release validates generation and bumps it", "[audio][VoicePool]") {

@@ -400,12 +400,9 @@ public:
              }
   constexpr ErrPolicy::return_type
   push_range(RangeT&& range) {
-    PF_CHECK_ERR_POLICY(ErrPolicy, std::ranges::size(range) > remaining());
-    auto first = std::make_move_iterator(std::ranges::begin(range));
-    auto last = std::make_move_iterator(std::ranges::end(range));
-    for (; first != last; ++first) {
-      emplace_unchecked(*first);
-    }
+    const size_type count = static_cast<size_type>(std::ranges::size(range));
+    PF_CHECK_ERR_POLICY(ErrPolicy, count > remaining());
+    push_batch(std::forward<RangeT>(range), count);
     return ErrPolicy::success();
   }
 
@@ -414,6 +411,36 @@ public:
   [[nodiscard]] constexpr bool
   try_push_range(RangeT&& range) {
     return push_range<RangeT, ErrPolicyOptional<void>>(std::forward<RangeT>(range));
+  }
+
+  template <typename RangeT>
+    requires CompatibleOutputRange_c<RingQueue<T>, RangeT> &&
+             std::ranges::sized_range<RangeT>
+  constexpr void
+  pop_range_unchecked(RangeT&& range) {
+    static constexpr std::string_view func_info{PF_FUNC_INFO};
+    pop_range<RangeT, ErrPolicyNothing<void, func_info>>(std::forward<RangeT>(range));
+  }
+
+  template <typename RangeT, class ErrPolicy = ErrPolicyThrows<void, EmptyError>>
+    requires CompatibleOutputRange_c<RingQueue<T>, RangeT> &&
+             std::ranges::sized_range<RangeT> && VoidErrPolicy_c<ErrPolicy> && requires {
+               { ErrPolicy::fail() } -> std::same_as<typename ErrPolicy::return_type>;
+             }
+  constexpr ErrPolicy::return_type
+  pop_range(RangeT&& range) {
+    const size_type count = static_cast<size_type>(std::ranges::size(range));
+    PF_CHECK_ERR_POLICY(ErrPolicy, count > size());
+    pop_batch(std::forward<RangeT>(range), count);
+    return ErrPolicy::success();
+  }
+
+  template <typename RangeT>
+    requires CompatibleOutputRange_c<RingQueue<T>, RangeT> &&
+             std::ranges::sized_range<RangeT>
+  [[nodiscard]] constexpr bool
+  try_pop_range(RangeT&& range) {
+    return pop_range<RangeT, ErrPolicyOptional<void>>(std::forward<RangeT>(range));
   }
 
   constexpr void
@@ -428,6 +455,51 @@ public:
   }
 
 private:
+  template <typename RangeT>
+  constexpr void
+  push_batch(RangeT&& range, size_type count) {
+    ASSUMPTIONS;
+    size_type written = 0;
+    auto first = std::ranges::begin(range);
+    try {
+      for (; written < count; ++written, ++first) {
+        if constexpr (std::is_lvalue_reference_v<RangeT> &&
+                      std::is_constructible_v<value_type,
+                                              std::ranges::range_reference_t<RangeT>>) {
+          std::construct_at(&m_data[to_idx(m_back + written)], *first);
+        } else if constexpr (std::is_constructible_v<
+                                 value_type,
+                                 std::ranges::range_rvalue_reference_t<RangeT>>) {
+          std::construct_at(&m_data[to_idx(m_back + written)], std::move(*first));
+        } else {
+          std::construct_at(&m_data[to_idx(m_back + written)], value_type(*first));
+        }
+      }
+    } catch (...) {
+      m_back += written;
+      throw;
+    }
+    m_back += count;
+  }
+
+  template <typename RangeT>
+  constexpr void
+  pop_batch(RangeT&& range, size_type count) {
+    ASSUMPTIONS;
+    size_type read = 0;
+    auto out = std::ranges::begin(range);
+    try {
+      for (; read < count; ++read, ++out) {
+        *out = std::move(m_data[to_idx(m_front + read)]);
+        std::destroy_at(&m_data[to_idx(m_front + read)]);
+      }
+    } catch (...) {
+      m_front += read;
+      throw;
+    }
+    m_front += count;
+  }
+
   pointer m_data;
   size_type m_cap_mask; // capacity - 1
   size_type m_front;    // index of front element (modulo capacity)
