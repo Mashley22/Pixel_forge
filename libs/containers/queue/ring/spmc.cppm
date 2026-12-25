@@ -6,6 +6,7 @@ module;
 #include <cstdint>
 #include <memory>
 #include <optional>
+#include <ranges>
 #include <thread>
 #include <type_traits>
 #include <utility>
@@ -288,7 +289,153 @@ public:
     return wait_emplace(std::forward<VArgs>(args)...);
   }
 
+  template <typename RangeT>
+    requires CompatibleInputRange_c<SPMCRingQueue<T>, RangeT>
+  bool
+  try_push_range(RangeT&& range) {
+    const size_type count = static_cast<size_type>(std::ranges::size(range));
+    if (count == 0) {
+      return true;
+    }
+
+    const size_type consumed = m_read.committed.load(std::memory_order_acquire);
+    const size_type reserved = m_write.load(std::memory_order_relaxed);
+    if (reserved - consumed > capacity() || count > capacity() - (reserved - consumed)) {
+      return false;
+    }
+
+    push_batch_(reserved, std::forward<RangeT>(range), count);
+    return true;
+  }
+
+  template <typename RangeT>
+    requires CompatibleInputRange_c<SPMCRingQueue<T>, RangeT>
+  bool
+  wait_push_range(RangeT&& range) {
+    const size_type count = static_cast<size_type>(std::ranges::size(range));
+    if (count == 0) {
+      return true;
+    }
+    PF_REQUIRE(count <= capacity(), "push range exceeds queue capacity");
+
+    for (;;) {
+      const size_type consumed = m_read.committed.load(std::memory_order_acquire);
+      const size_type reserved = m_write.load(std::memory_order_relaxed);
+      if (reserved - consumed <= capacity() &&
+          count <= capacity() - (reserved - consumed)) {
+        push_batch_(reserved, std::forward<RangeT>(range), count);
+        return true;
+      }
+      detail::spmc_spin_until(
+          [&] { return m_read.committed.load(std::memory_order_acquire) != consumed; });
+    }
+  }
+
+  template <typename RangeT>
+    requires CompatibleNothrowOutputRange_c<SPMCRingQueue<T>, RangeT>
+  bool
+  try_pop_range(RangeT&& range) {
+    const size_type count = static_cast<size_type>(std::ranges::size(range));
+    if (count == 0) {
+      return true;
+    }
+
+    const size_type produced = m_write.load(std::memory_order_acquire);
+    const size_type committed = m_read.committed.load(std::memory_order_acquire);
+    size_type reserved = m_read.reserved.load(std::memory_order_relaxed);
+    if (committed != reserved || produced < reserved || count > produced - reserved) {
+      return false;
+    }
+
+    if (!m_read.reserved.compare_exchange_strong(reserved,
+                                                 reserved + count,
+                                                 std::memory_order_acq_rel,
+                                                 std::memory_order_relaxed)) {
+      return false;
+    }
+
+    pop_batch_(reserved, std::forward<RangeT>(range), count);
+    return true;
+  }
+
+  template <typename RangeT>
+    requires CompatibleNothrowOutputRange_c<SPMCRingQueue<T>, RangeT>
+  bool
+  wait_pop_range(RangeT&& range) {
+    const size_type count = static_cast<size_type>(std::ranges::size(range));
+    if (count == 0) {
+      return true;
+    }
+    PF_REQUIRE(count <= capacity(), "pop range exceeds queue capacity");
+
+    size_type reserved = 0;
+    for (;;) {
+      const size_type produced = m_write.load(std::memory_order_acquire);
+      reserved = m_read.reserved.load(std::memory_order_relaxed);
+      if (produced >= reserved && count <= produced - reserved) {
+        if (m_read.reserved.compare_exchange_weak(reserved,
+                                                  reserved + count,
+                                                  std::memory_order_acq_rel,
+                                                  std::memory_order_relaxed)) {
+          break;
+        }
+      } else {
+        detail::spmc_spin_until(
+            [&] { return m_write.load(std::memory_order_acquire) != produced; });
+      }
+    }
+
+    for (;;) {
+      const size_type cur = m_read.committed.load(std::memory_order_acquire);
+      if (cur == reserved) {
+        break;
+      }
+      detail::spmc_spin_until(
+          [&] { return m_read.committed.load(std::memory_order_acquire) != cur; });
+    }
+
+    pop_batch_(reserved, std::forward<RangeT>(range), count);
+    return true;
+  }
+
 private:
+  template <typename RangeT>
+  void
+  push_batch_(size_type start, RangeT&& range, size_type count) {
+    size_type written = 0;
+    auto first = std::ranges::begin(range);
+    try {
+      for (; written < count; ++written, ++first) {
+        if constexpr (std::is_lvalue_reference_v<RangeT> &&
+                      std::is_constructible_v<value_type,
+                                              std::ranges::range_reference_t<RangeT>>) {
+          std::construct_at(&m_data[idx(start + written)], *first);
+        } else if constexpr (std::is_constructible_v<
+                                 value_type,
+                                 std::ranges::range_rvalue_reference_t<RangeT>>) {
+          std::construct_at(&m_data[idx(start + written)], std::move(*first));
+        } else {
+          std::construct_at(&m_data[idx(start + written)], value_type(*first));
+        }
+      }
+    } catch (...) {
+      m_write.store(start + written, std::memory_order_release);
+      throw;
+    }
+    m_write.store(start + count, std::memory_order_release);
+  }
+
+  template <typename RangeT>
+  void
+  pop_batch_(size_type start, RangeT&& range, size_type count) {
+    auto out = std::ranges::begin(range);
+    for (size_type i = 0; i < count; ++i, ++out) {
+      *out = std::move(m_data[idx(start + i)]);
+      std::destroy_at(&m_data[idx(start + i)]);
+    }
+    m_read.committed.store(start + count, std::memory_order_release);
+  }
+
   struct ReadCursors {
     PF_CACHE_LINE_ALIGN_VAR std::atomic<size_type> reserved{0};
     PF_CACHE_LINE_ALIGN_VAR std::atomic<size_type> committed{0};

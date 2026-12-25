@@ -520,7 +520,6 @@ private:
     case CommandType::SetLooping:
       slot->voice.looping = command.set_looping.looping;
       return;
-    case CommandType::Release:
     default:
       return;
     }
