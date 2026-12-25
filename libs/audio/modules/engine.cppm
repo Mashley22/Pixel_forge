@@ -473,18 +473,30 @@ public:
   }
 
   /**
-   * @brief Mutable access to the voice at @p id
-   *
-   * We expect that this is only ever called by the owner of the sound, as such it
-   * should only be called when the sound is not playing
+   *@brief Voice properties for @p id; returns nullptr for stale generations
    */
-  Voice*
+  [[nodiscard]] Voice*
   voice(const SoundId& id) PF_NOEXCEPT {
-    PF_REQUIRE(id.slot < m_voice_pool.capacity());
-    const NonNull<VoiceSlot*> slot = m_voice_pool.slot(id.slot);
-    PF_REQUIRE(slot->generation() == id.generation);
-    PF_REQUIRE(!slot->is_playing());
+    VoiceSlot* const slot = m_voice_pool.slot(id);
+    if (slot == nullptr) return nullptr;
     return &slot->voice;
+  }
+
+  [[nodiscard]] const Voice*
+  voice(const SoundId& id) const PF_NOEXCEPT {
+    const VoiceSlot* const slot = m_voice_pool.slot(id);
+    if (slot == nullptr) return nullptr;
+    return &slot->voice;
+  }
+
+  [[nodiscard]] NonNull<const Voice*>
+  voice(std::uint32_t id) const PF_NOEXCEPT {
+    return NonNull<const Voice*>(&m_voice_pool.slot(id)->voice);
+  }
+
+  [[nodiscard]] NonNull<Voice*>
+  voice(std::uint32_t id) PF_NOEXCEPT {
+    return NonNull<Voice*>(&m_voice_pool.slot(id)->voice);
   }
 
   PcmFormat
