@@ -10,6 +10,7 @@
 #include <utility>
 #include <vector>
 
+#include <catch2/catch_approx.hpp>
 #include <catch2/catch_test_macros.hpp>
 
 #include <PixelForge/core/macros.hpp>
@@ -114,6 +115,27 @@ struct AudioThreadHarness {
     ctx.process_command(pool, make_command(CommandType::Stop, ids[index]));
   }
 };
+
+void
+activate_voice(AudioThreadHarness& h,
+               std::uint32_t index,
+               std::uint64_t frame_count,
+               float gain = 1.0F,
+               bool looping = false) {
+  VoiceSlot* const slot = active_slot(h.pool, index);
+  slot->voice.frame_count = frame_count;
+  slot->voice.gain = gain;
+  slot->voice.looping = looping;
+  h.play(index);
+}
+
+void
+write_frames(VoiceSlot* slot, std::span<const StereoF32> frames) {
+  StereoF32* const data = pf::pointer_cast<StereoF32*>(slot->voice.data);
+  for (std::size_t i = 0; i < frames.size(); ++i) {
+    data[i] = frames[i];
+  }
+}
 
 }
 
@@ -684,4 +706,196 @@ PF_TEST_CASE("AudioThreadContext applies voice and global commands", "[audio][En
       h.pool, make_command(CommandType::Play, SoundId{.slot = 3U, .generation = 0U}));
   check_active_list(h.ctx, h.pool, {});
   CHECK(!slot->is_playing());
+}
+
+PF_TEST_CASE("AudioThreadContext mixes one voice with voice and global gain",
+             "[audio][Engine]") {
+  AudioThreadHarness h;
+  h.ctx.set_global_gain(0.5F);
+  VoiceSlot* const slot = active_slot(h.pool, 0U);
+  activate_voice(h, 0U, 6U, 0.5F);
+
+  std::array<StereoF32, 6> src{};
+  for (auto& frame : src)
+    frame = StereoF32{{{0.4F, -0.8F}}};
+  write_frames(slot, src);
+
+  std::array<StereoF32, 4> output{};
+  for (auto& frame : output)
+    frame = StereoF32{{{0.1F, 0.2F}}};
+  CHECK(h.ctx.mix_into(h.pool, slot, std::span<StereoF32>(output)) == invalid_slot);
+
+  for (const auto& frame : output) {
+    CHECK(frame[0] == Catch::Approx(0.2F).margin(1e-6F));
+    CHECK(frame[1] == Catch::Approx(0.0F).margin(1e-6F));
+  }
+  CHECK(slot->voice.current_frame == 4U);
+  CHECK(slot->is_playing());
+  CHECK(h.ctx.head() == 0U);
+}
+
+PF_TEST_CASE("AudioThreadContext loops voice frames until output is filled",
+             "[audio][Engine]") {
+  AudioThreadHarness h;
+  VoiceSlot* const slot = active_slot(h.pool, 0U);
+  activate_voice(h, 0U, 4U, 1.0F, true);
+
+  const std::array<StereoF32, 4> src{StereoF32{{{0.25F, -0.25F}}},
+                                     StereoF32{{{0.5F, -0.5F}}},
+                                     StereoF32{{{0.75F, -0.75F}}},
+                                     StereoF32{{{1.0F, -1.0F}}}};
+  write_frames(slot, src);
+
+  std::array<StereoF32, 6> output{};
+  CHECK(h.ctx.mix_into(h.pool, slot, std::span<StereoF32>(output)) == invalid_slot);
+  for (std::size_t i = 0; i < output.size(); ++i) {
+    CHECK(output[i] == src[i % src.size()]);
+  }
+  CHECK(slot->voice.current_frame == 2U);
+  CHECK(slot->is_playing());
+  CHECK(h.ctx.head() == 0U);
+}
+
+PF_TEST_CASE("AudioThreadContext stops and unlinks voices at end of source",
+             "[audio][Engine]") {
+  AudioThreadHarness h;
+  activate_voice(h, 1U, 8U);
+  activate_voice(h, 0U, 4U);
+  check_active_list(h.ctx, h.pool, {0U, 1U});
+
+  VoiceSlot* const slot = active_slot(h.pool, 0U);
+  const std::array<StereoF32, 4> src{StereoF32{{{0.25F, -0.25F}}},
+                                     StereoF32{{{0.5F, -0.5F}}},
+                                     StereoF32{{{0.75F, -0.75F}}},
+                                     StereoF32{{{1.0F, -1.0F}}}};
+  write_frames(slot, src);
+
+  std::array<StereoF32, 6> output{};
+  CHECK(h.ctx.mix_into(h.pool, slot, std::span<StereoF32>(output)) == 1U);
+  for (std::size_t i = 0; i < src.size(); ++i)
+    CHECK(output[i] == src[i]);
+  for (std::size_t i = src.size(); i < output.size(); ++i) {
+    CHECK(output[i] == StereoF32{});
+  }
+  CHECK(!slot->is_playing());
+  CHECK(h.ctx.head() == 1U);
+  check_active_list(h.ctx, h.pool, {1U});
+}
+
+PF_TEST_CASE("AudioThreadContext returns the next active slot while playing",
+             "[audio][Engine]") {
+  AudioThreadHarness h;
+  activate_voice(h, 1U, 8U);
+  activate_voice(h, 0U, 8U);
+
+  VoiceSlot* const slot = active_slot(h.pool, 0U);
+  std::array<StereoF32, 2> output{};
+  CHECK(h.ctx.mix_into(h.pool, slot, std::span<StereoF32>(output)) == 1U);
+  CHECK(slot->is_playing());
+  CHECK(slot->voice.current_frame == 2U);
+  check_active_list(h.ctx, h.pool, {0U, 1U});
+}
+
+PF_TEST_CASE("AudioThreadContext stops zero-frame voices and clamps gain",
+             "[audio][Engine]") {
+  AudioThreadHarness h;
+  VoiceSlot* const slot = active_slot(h.pool, 0U);
+  activate_voice(h, 0U, 1U, 2.0F);
+  write_frames(slot, std::array<StereoF32, 1>{StereoF32{{{0.8F, -0.8F}}}});
+
+  std::array<StereoF32, 1> output{};
+  CHECK(h.ctx.mix_into(h.pool, slot, std::span<StereoF32>(output)) == invalid_slot);
+  CHECK(output[0] == StereoF32{{{1.0F, -1.0F}}});
+  CHECK(!slot->is_playing());
+  CHECK(h.ctx.head() == invalid_slot);
+
+  activate_voice(h, 0U, 0U, 1.0F, true);
+  output[0] = StereoF32{};
+  CHECK(h.ctx.mix_into(h.pool, slot, std::span<StereoF32>(output)) == invalid_slot);
+  CHECK(output[0] == StereoF32{});
+  CHECK(!slot->is_playing());
+  CHECK(h.ctx.head() == invalid_slot);
+}
+
+PF_TEST_CASE("AudioThreadContext mix_into rejects null slots and overlarge sources",
+             "[audio][Engine]") {
+  AudioThreadHarness h;
+  VoiceSlot* const slot = active_slot(h.pool, 0U);
+  const std::uint64_t max_frames =
+      h.pool.frame_bytes_per_slot() / StereoF32::size_in_bytes;
+  activate_voice(h, 0U, max_frames + 1U);
+  std::array<StereoF32, 2> output{};
+
+  REQUIRE_PF_REQUIRE_FAIL(
+      (h.ctx.mix_into<PcmFormat::Type::F32, 2>(h.pool, nullptr, output)));
+  REQUIRE_PF_REQUIRE_FAIL(h.ctx.mix_into(h.pool, slot, std::span<StereoF32>(output)));
+
+  h.stop(0U);
+  REQUIRE_PF_REQUIRE_FAIL(h.ctx.mix_into(h.pool, slot, std::span<StereoF32>(output)));
+}
+
+PF_TEST_CASE("AudioThreadContext mix_into handles integer frames and empty output",
+             "[audio][Engine]") {
+  using StereoS16 = PcmFrame<PcmFormat::Type::S16, 2>;
+  AudioThreadHarness h;
+  h.ctx.set_global_gain(0.5F);
+  VoiceSlot* const slot = active_slot(h.pool, 0U);
+  activate_voice(h, 0U, 2U, 0.5F);
+
+  const std::array<StereoS16, 2> src{StereoS16{{{1000, -1000}}},
+                                     StereoS16{{{2000, -2000}}}};
+  StereoS16* const data = pf::pointer_cast<StereoS16*>(slot->voice.data);
+  for (std::size_t i = 0; i < src.size(); ++i)
+    data[i] = src[i];
+
+  std::array<StereoS16, 2> output{};
+  CHECK(h.ctx.mix_into(h.pool, slot, std::span<StereoS16>(output)) == invalid_slot);
+  CHECK(output[0] == StereoS16{{{250, -250}}});
+  CHECK(output[1] == StereoS16{{{500, -500}}});
+  CHECK(!slot->is_playing());
+  CHECK(h.ctx.head() == invalid_slot);
+
+  activate_voice(h, 0U, 0U);
+  CHECK(h.ctx.mix_into(h.pool, slot, std::span<StereoS16>()) == invalid_slot);
+  CHECK(!slot->is_playing());
+  CHECK(h.ctx.head() == invalid_slot);
+}
+
+PF_TEST_CASE("AudioThreadContext stops a middle active slot via mix_into",
+             "[audio][Engine]") {
+  AudioThreadHarness h;
+  activate_voice(h, 1U, 8U);
+  activate_voice(h, 0U, 2U);
+  activate_voice(h, 2U, 8U);
+  check_active_list(h.ctx, h.pool, {2U, 0U, 1U});
+
+  VoiceSlot* const slot = active_slot(h.pool, 0U);
+  std::array<StereoF32, 2> output{};
+  CHECK(h.ctx.mix_into(h.pool, slot, std::span<StereoF32>(output)) == 1U);
+  CHECK(!slot->is_playing());
+  check_active_list(h.ctx, h.pool, {2U, 1U});
+}
+
+PF_TEST_CASE("AudioThreadContext accumulates F32 voices unclipped until the last slot",
+             "[audio][Engine]") {
+  AudioThreadHarness h;
+  activate_voice(h, 1U, 1U);
+  activate_voice(h, 0U, 1U);
+  check_active_list(h.ctx, h.pool, {0U, 1U});
+
+  write_frames(active_slot(h.pool, 0U),
+               std::array<StereoF32, 1>{StereoF32{{{0.8F, -0.8F}}}});
+  write_frames(active_slot(h.pool, 1U),
+               std::array<StereoF32, 1>{StereoF32{{{-0.8F, 0.8F}}}});
+
+  std::array<StereoF32, 1> output{StereoF32{{{0.5F, -0.5F}}}};
+  CHECK(h.ctx.mix_into(h.pool, active_slot(h.pool, 0U), std::span<StereoF32>(output)) ==
+        1U);
+  CHECK(output[0][0] == Catch::Approx(1.3F).margin(1e-6F));
+  CHECK(output[0][1] == Catch::Approx(-1.3F).margin(1e-6F));
+
+  CHECK(h.ctx.mix_into(h.pool, active_slot(h.pool, 1U), std::span<StereoF32>(output)) ==
+        invalid_slot);
+  CHECK(output[0][0] == Catch::Approx(0.5F).margin(1e-6F));
+  CHECK(output[0][1] == Catch::Approx(-0.5F).margin(1e-6F));
 }

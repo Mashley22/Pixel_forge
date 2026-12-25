@@ -21,6 +21,7 @@ import PixelForge.mem;
 import PixelForge.containers;
 
 import :types;
+import :mix;
 import :commands;
 import :device;
 
@@ -155,7 +156,8 @@ private:
   std::atomic<std::uint64_t> m_ticket{0};
 };
 
-static constexpr std::uint32_t invalid_slot = std::numeric_limits<std::uint32_t>::max();
+export inline constexpr std::uint32_t invalid_slot =
+    std::numeric_limits<std::uint32_t>::max();
 
 PF_TEST_EXPORT
 struct alignas(PF_CACHE_LINE_SIZE) VoiceSlot : public Ticket {
@@ -416,17 +418,19 @@ private:
 PF_TEST_EXPORT
 class AudioThreadContext {
 public:
-
-  [[nodiscard]] float global_gain() const PF_NOEXCEPT {
+  [[nodiscard]] float
+  global_gain() const PF_NOEXCEPT {
     return m_global_gain;
   }
 
-  void set_global_gain(const float& new_gain) PF_NOEXCEPT {
+  void
+  set_global_gain(const float& new_gain) PF_NOEXCEPT {
     PF_REQUIRE(new_gain <= 1.0F && new_gain >= 0.0F);
     m_global_gain = new_gain;
   }
-  
-  std::uint32_t head() const PF_NOEXCEPT {
+
+  std::uint32_t
+  head() const PF_NOEXCEPT {
     return m_head;
   }
 
@@ -444,8 +448,7 @@ public:
       insert_head_(voice_pool, slot, command.id.slot);
       return;
     case CommandType::Stop:
-      if (!slot->mark_as_stopped_playing()) return;
-      remove_(voice_pool, slot);
+      stop_playing_(voice_pool, slot);
       return;
     case CommandType::SetGain:
       slot->voice.gain = command.set_gain.gain;
@@ -461,6 +464,73 @@ public:
     default:
       return;
     }
+  }
+
+  /**
+   *@brief Mix @p slot's voice into @p output and return the next active slot
+   *
+   * Wraps to frame 0 when looping; otherwise stops and removes the voice once
+   * its source is exhausted. F32 voices accumulate unclipped until the last
+   * active slot, which clips; other formats always clamp.
+   */
+  template <PcmFormat::Type TFormat, std::uint32_t TChannels>
+  std::uint32_t
+  mix_into(VoicePool& pool,
+           VoiceSlot* slot,
+           std::span<PcmFrame<TFormat, TChannels>> output) PF_NOEXCEPT {
+    using frame_type = PcmFrame<TFormat, TChannels>;
+    PF_REQUIRE(slot != nullptr);
+    PF_REQUIRE(slot->is_playing());
+    PF_REQUIRE(frame_type::size_in_bytes <= pool.frame_bytes());
+    const std::uint32_t next = slot->next;
+    const std::uint64_t frame_count = slot->voice.frame_count;
+    PF_REQUIRE(frame_count <= pool.frame_bytes_per_slot() / frame_type::size_in_bytes);
+    const float gain = slot->voice.gain * m_global_gain;
+
+    if (frame_count == 0) {
+      stop_playing_(pool, slot);
+      return next;
+    }
+
+    std::size_t mixed = 0;
+    while (mixed < output.size()) {
+      if (slot->voice.current_frame >= frame_count) {
+        if (!slot->voice.looping) {
+          stop_playing_(pool, slot);
+          return next;
+        }
+        slot->voice.current_frame = 0;
+      }
+      const std::uint64_t available = frame_count - slot->voice.current_frame;
+      const std::size_t count = static_cast<std::size_t>(
+          std::min<std::uint64_t>(output.size() - mixed, available));
+      std::byte* const data =
+          slot->voice.data + slot->voice.current_frame * frame_type::size_in_bytes;
+#if defined(__cpp_lib_start_lifetime_as) && __cpp_lib_start_lifetime_as >= 202207L
+      const frame_type* const frames =
+          std::start_lifetime_as_array<frame_type>(data, count);
+#else
+      const frame_type* const frames = std::launder(pointer_cast<frame_type*>(data));
+#endif
+      const auto dst = output.subspan(mixed, count);
+      const std::span<const frame_type> src(frames, count);
+      if constexpr (TFormat == PcmFormat::Type::F32) {
+        if (next != invalid_slot) {
+          pf::audio::mix_into_unclipped(dst, src, gain);
+        } else {
+          pf::audio::mix_into(dst, src, gain);
+        }
+      } else {
+        pf::audio::mix_into(dst, src, gain);
+      }
+      mixed += count;
+      slot->voice.current_frame += count;
+    }
+
+    if (!slot->voice.looping && slot->voice.current_frame >= frame_count) {
+      stop_playing_(pool, slot);
+    }
+    return next;
   }
 
 private:
@@ -493,6 +563,12 @@ private:
     }
   }
 
+  void
+  stop_playing_(VoicePool& pool, VoiceSlot* slot) PF_NOEXCEPT {
+    if (!slot->is_playing()) return;
+    remove_(pool, slot);
+    slot->mark_as_stopped_playing();
+  }
 };
 
 export class Engine {
@@ -575,7 +651,6 @@ private:
   AudioThreadContext m_audio_trd_ctx;
   VoicePool m_voice_pool;
   Device m_device;
-
 };
 
 }
