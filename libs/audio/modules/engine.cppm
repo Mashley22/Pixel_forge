@@ -51,6 +51,11 @@ public:
     return is_playing_val(m_ticket.load(std::memory_order::acquire));
   }
 
+  [[nodiscard]] SoundStatus
+  status() const PF_NOEXCEPT {
+    return is_playing() ? SoundStatus::Playing : SoundStatus::NotPlaying;
+  }
+
   /**
    *@brief Bump the generation for a new registration; requires the slot is not playing
    *
@@ -510,9 +515,7 @@ public:
 
     if (slot == nullptr) return SoundStatus::Expired;
 
-    if (slot->is_playing()) return SoundStatus::Playing;
-
-    return SoundStatus::NotPlaying;
+    return slot->status();
   }
 
 private:

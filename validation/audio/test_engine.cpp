@@ -25,6 +25,7 @@ using pf::audio::invalid_generation;
 using pf::audio::PcmFormat;
 using pf::audio::PcmFrame;
 using pf::audio::SoundId;
+using pf::audio::SoundStatus;
 using pf::audio::Ticket;
 using pf::audio::Voice;
 using pf::audio::VoicePool;
@@ -83,17 +84,44 @@ PF_TEST_CASE("VoiceSlot inherits Ticket state starting not playing at generation
   const VoiceSlot slot{};
   CHECK(!slot.is_playing());
   CHECK(slot.generation() == 0U);
+  CHECK(slot.status() == SoundStatus::NotPlaying);
 
   VoiceSlot mutable_slot{};
   const std::uint32_t generation = mutable_slot.try_acquire();
   REQUIRE(generation != invalid_generation);
   CHECK(mutable_slot.generation() == generation);
   CHECK(!mutable_slot.is_playing());
+  CHECK(mutable_slot.status() == SoundStatus::NotPlaying);
   CHECK(mutable_slot.start_playing());
   CHECK(static_cast<const Ticket&>(mutable_slot).is_playing());
+  CHECK(static_cast<const Ticket&>(mutable_slot).status() == SoundStatus::Playing);
   CHECK(mutable_slot.mark_as_stopped_playing());
+  CHECK(mutable_slot.status() == SoundStatus::NotPlaying);
   CHECK(mutable_slot.release(generation));
   CHECK(mutable_slot.generation() == generation + 1U);
+  CHECK(mutable_slot.status() == SoundStatus::NotPlaying);
+}
+
+PF_TEST_CASE("Ticket status tracks playback transitions", "[audio][Ticket]") {
+  Ticket ticket;
+  CHECK(ticket.status() == SoundStatus::NotPlaying);
+
+  const std::uint32_t generation = ticket.try_acquire();
+  REQUIRE(generation != invalid_generation);
+  CHECK(ticket.status() == SoundStatus::NotPlaying);
+
+  REQUIRE(ticket.start_playing());
+  CHECK(ticket.status() == SoundStatus::Playing);
+  CHECK(!ticket.start_playing());
+  CHECK(ticket.status() == SoundStatus::Playing);
+
+  REQUIRE(ticket.mark_as_stopped_playing());
+  CHECK(ticket.status() == SoundStatus::NotPlaying);
+  CHECK(!ticket.mark_as_stopped_playing());
+  CHECK(ticket.status() == SoundStatus::NotPlaying);
+
+  REQUIRE(ticket.release(generation));
+  CHECK(ticket.status() == SoundStatus::NotPlaying);
 }
 
 PF_TEST_CASE("Ticket bumps generation on acquire without claiming playback",
