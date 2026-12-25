@@ -1,5 +1,7 @@
 module;
 
+#include <algorithm>
+#include <array>
 #include <atomic>
 #include <bit>
 #include <cstddef>
@@ -495,10 +497,29 @@ private:
 
 export class Engine {
 public:
+  static constexpr std::size_t max_commands_per_drain = 64;
+
   [[nodiscard]]
   bool
   submit_command(const Command& command) PF_NOEXCEPT {
     return m_command_queue.try_push(command);
+  }
+
+  /**
+   *@brief Audio-thread-only bounded command drain
+   */
+  void
+  drain_commands() PF_NOEXCEPT {
+    const std::size_t count = std::min(m_command_queue.size(), max_commands_per_drain);
+    if (count == 0) return;
+
+    std::array<Command, max_commands_per_drain> buffer;
+    const std::span<Command> batch{buffer.data(), count};
+    if (!m_command_queue.try_pop_range(batch)) return;
+
+    for (const Command& command : batch) {
+      m_audio_trd_ctx.process_command(m_voice_pool, command);
+    }
   }
 
   [[nodiscard]] std::optional<SoundId>
