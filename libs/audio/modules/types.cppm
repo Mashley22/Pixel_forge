@@ -171,6 +171,23 @@ struct PcmFrame {
   operator==(const PcmFrame&) const = default;
 };
 
+/**
+ *@brief Compile-time counterpart of PcmFormat for supported sample layouts
+ */
+template <PcmFormat::Type TFormat, std::uint32_t TChannels>
+  requires(TChannels > 0 && sample_size_in_bytes(TFormat) > 0)
+struct CPcmFormat {
+  static constexpr PcmFormat::Type format_type = TFormat;
+  static constexpr std::uint32_t channel_count = TChannels;
+  using sample_type = pcm_sample_t<TFormat>;
+  using frame_type = PcmFrame<TFormat, TChannels>;
+
+  [[nodiscard]] static constexpr PcmFormat
+  to_runtime(std::uint32_t sample_rate = PcmFormat::default_sample_rate) PF_NOEXCEPT {
+    return PcmFormat{.type = TFormat, .channels = TChannels, .sample_rate = sample_rate};
+  }
+};
+
 [[nodiscard]] constexpr Backend
 from_native(ma_backend backend) PF_NOEXCEPT {
   return static_cast<Backend>(backend);

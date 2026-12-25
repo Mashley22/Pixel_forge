@@ -1,6 +1,7 @@
 export module PixelForge.audio;
 
 export import :types;
+export import :dispatch;
 export import :mix;
 export import :commands;
 export import :context;
