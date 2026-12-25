@@ -21,6 +21,8 @@ import PixelForge.core;
 using pf::RequireFail;
 
 using pf::audio::AudioThreadContext;
+using pf::audio::Command;
+using pf::audio::CommandType;
 using pf::audio::invalid_generation;
 using pf::audio::PcmFormat;
 using pf::audio::PcmFrame;
@@ -73,6 +75,45 @@ check_active_list(AudioThreadContext& ctx,
     CHECK(slot->next == next);
   }
 }
+
+Command
+make_command(CommandType type, SoundId id) {
+  Command command;
+  command.type = type;
+  command.id = id;
+  return command;
+}
+
+struct AudioThreadHarness {
+  PoolStorage storage;
+  VoicePool pool{storage.buffer(), pool_capacity, frames_per_slot, frame_bytes};
+  AudioThreadContext ctx;
+  std::array<SoundId, pool_capacity> ids{};
+
+  AudioThreadHarness() {
+    for (auto& id : ids) {
+      const auto acquired = pool.acquire();
+      REQUIRE(acquired.has_value());
+      id = *acquired;
+    }
+  }
+
+  ~AudioThreadHarness() {
+    for (const auto& id : ids) {
+      ctx.process_command(pool, make_command(CommandType::Stop, id));
+    }
+  }
+
+  void
+  play(std::uint32_t index) {
+    ctx.process_command(pool, make_command(CommandType::Play, ids[index]));
+  }
+
+  void
+  stop(std::uint32_t index) {
+    ctx.process_command(pool, make_command(CommandType::Stop, ids[index]));
+  }
+};
 
 }
 
@@ -549,75 +590,98 @@ PF_TEST_CASE("frame storage rounds capacity to cache lines and checks generation
 
 PF_TEST_CASE("AudioThreadContext inserts slots at the head of the active list",
              "[audio][Engine]") {
-  PoolStorage storage;
-  VoicePool pool(storage.buffer(), pool_capacity, frames_per_slot, frame_bytes);
-  AudioThreadContext ctx;
-  check_active_list(ctx, pool, {});
+  AudioThreadHarness h;
+  check_active_list(h.ctx, h.pool, {});
 
-  ctx.insert_head(pool, active_slot(pool, 2U), 2U);
-  check_active_list(ctx, pool, {2U});
+  h.play(2U);
+  check_active_list(h.ctx, h.pool, {2U});
 
-  ctx.insert_head(pool, active_slot(pool, 5U), 5U);
-  check_active_list(ctx, pool, {5U, 2U});
+  h.play(5U);
+  check_active_list(h.ctx, h.pool, {5U, 2U});
 
-  ctx.insert_head(pool, active_slot(pool, 1U), 1U);
-  check_active_list(ctx, pool, {1U, 5U, 2U});
+  h.play(1U);
+  check_active_list(h.ctx, h.pool, {1U, 5U, 2U});
 }
 
 PF_TEST_CASE("AudioThreadContext removes the only active slot", "[audio][Engine]") {
-  PoolStorage storage;
-  VoicePool pool(storage.buffer(), pool_capacity, frames_per_slot, frame_bytes);
-  AudioThreadContext ctx;
+  AudioThreadHarness h;
 
-  ctx.insert_head(pool, active_slot(pool, 3U), 3U);
-  ctx.remove(pool, active_slot(pool, 3U));
-  check_active_list(ctx, pool, {});
+  h.play(3U);
+  h.stop(3U);
+  check_active_list(h.ctx, h.pool, {});
 
-  ctx.insert_head(pool, active_slot(pool, 4U), 4U);
-  check_active_list(ctx, pool, {4U});
+  h.play(4U);
+  check_active_list(h.ctx, h.pool, {4U});
 }
 
 PF_TEST_CASE("AudioThreadContext removes the active list head", "[audio][Engine]") {
-  PoolStorage storage;
-  VoicePool pool(storage.buffer(), pool_capacity, frames_per_slot, frame_bytes);
-  AudioThreadContext ctx;
+  AudioThreadHarness h;
 
-  ctx.insert_head(pool, active_slot(pool, 2U), 2U);
-  ctx.insert_head(pool, active_slot(pool, 5U), 5U);
-  ctx.insert_head(pool, active_slot(pool, 1U), 1U);
+  h.play(2U);
+  h.play(5U);
+  h.play(1U);
 
-  ctx.remove(pool, active_slot(pool, 1U));
-  check_active_list(ctx, pool, {5U, 2U});
+  h.stop(1U);
+  check_active_list(h.ctx, h.pool, {5U, 2U});
 
-  ctx.remove(pool, active_slot(pool, 5U));
-  check_active_list(ctx, pool, {2U});
+  h.stop(5U);
+  check_active_list(h.ctx, h.pool, {2U});
 
-  ctx.remove(pool, active_slot(pool, 2U));
-  check_active_list(ctx, pool, {});
+  h.stop(2U);
+  check_active_list(h.ctx, h.pool, {});
 }
 
 PF_TEST_CASE("AudioThreadContext removes a middle active slot", "[audio][Engine]") {
-  PoolStorage storage;
-  VoicePool pool(storage.buffer(), pool_capacity, frames_per_slot, frame_bytes);
-  AudioThreadContext ctx;
+  AudioThreadHarness h;
 
-  ctx.insert_head(pool, active_slot(pool, 2U), 2U);
-  ctx.insert_head(pool, active_slot(pool, 5U), 5U);
-  ctx.insert_head(pool, active_slot(pool, 1U), 1U);
+  h.play(2U);
+  h.play(5U);
+  h.play(1U);
 
-  ctx.remove(pool, active_slot(pool, 5U));
-  check_active_list(ctx, pool, {1U, 2U});
+  h.stop(5U);
+  check_active_list(h.ctx, h.pool, {1U, 2U});
 }
 
 PF_TEST_CASE("AudioThreadContext removes the active list tail", "[audio][Engine]") {
-  PoolStorage storage;
-  VoicePool pool(storage.buffer(), pool_capacity, frames_per_slot, frame_bytes);
-  AudioThreadContext ctx;
+  AudioThreadHarness h;
 
-  ctx.insert_head(pool, active_slot(pool, 2U), 2U);
-  ctx.insert_head(pool, active_slot(pool, 5U), 5U);
-  ctx.insert_head(pool, active_slot(pool, 1U), 1U);
+  h.play(2U);
+  h.play(5U);
+  h.play(1U);
 
-  ctx.remove(pool, active_slot(pool, 2U));
-  check_active_list(ctx, pool, {1U, 5U});
+  h.stop(2U);
+  check_active_list(h.ctx, h.pool, {1U, 5U});
+}
+
+PF_TEST_CASE("AudioThreadContext applies voice and global commands", "[audio][Engine]") {
+  AudioThreadHarness h;
+  CHECK(h.ctx.global_gain() == 1.0F);
+
+  Command global_gain = make_command(CommandType::SetGlobalGain, SoundId{});
+  global_gain.set_global_gain.gain = 0.5F;
+  h.ctx.process_command(h.pool, global_gain);
+  CHECK(h.ctx.global_gain() == 0.5F);
+
+  Command set_gain = make_command(CommandType::SetGain, h.ids[3]);
+  set_gain.set_gain.gain = 0.25F;
+  h.ctx.process_command(h.pool, set_gain);
+
+  Command seek = make_command(CommandType::Seek, h.ids[3]);
+  seek.seek.frame = 120U;
+  h.ctx.process_command(h.pool, seek);
+
+  Command set_looping = make_command(CommandType::SetLooping, h.ids[3]);
+  set_looping.set_looping.looping = true;
+  h.ctx.process_command(h.pool, set_looping);
+
+  VoiceSlot* const slot = active_slot(h.pool, 3U);
+  CHECK(slot->voice.gain == 0.25F);
+  CHECK(slot->voice.current_frame == 120U);
+  CHECK(slot->voice.looping);
+  check_active_list(h.ctx, h.pool, {});
+
+  h.ctx.process_command(
+      h.pool, make_command(CommandType::Play, SoundId{.slot = 3U, .generation = 0U}));
+  check_active_list(h.ctx, h.pool, {});
+  CHECK(!slot->is_playing());
 }

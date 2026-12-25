@@ -414,8 +414,59 @@ private:
 PF_TEST_EXPORT
 class AudioThreadContext {
 public:
+
+  [[nodiscard]] float global_gain() const PF_NOEXCEPT {
+    return m_global_gain;
+  }
+
+  void set_global_gain(const float& new_gain) PF_NOEXCEPT {
+    PF_REQUIRE(new_gain <= 1.0F && new_gain >= 0.0F);
+    m_global_gain = new_gain;
+  }
+  
+  std::uint32_t head() const PF_NOEXCEPT {
+    return m_head;
+  }
+
   void
-  insert_head(VoicePool& pool, VoiceSlot* slot, std::uint32_t index) PF_NOEXCEPT {
+  process_command(VoicePool& voice_pool, const Command& command) PF_NOEXCEPT {
+    if (command.type == CommandType::SetGlobalGain) {
+      set_global_gain(command.set_global_gain.gain);
+    }
+    VoiceSlot* slot = voice_pool.slot(command.id);
+    if (slot == nullptr) return;
+
+    switch (command.type) {
+    case CommandType::Play:
+      if (!slot->ticket.start_playing()) return;
+      insert_head_(voice_pool, slot, command.id.slot);
+      return;
+    case CommandType::Stop:
+      if (!slot->ticket.mark_as_stopped_playing()) return;
+      remove_(voice_pool, slot);
+      return;
+    case CommandType::SetGain:
+      slot->voice.gain = command.set_gain.gain;
+      return;
+    case CommandType::Seek:
+      slot->voice.current_frame = command.seek.frame;
+      return;
+    case CommandType::SetLooping:
+      slot->voice.looping = command.set_looping.looping;
+      return;
+    case CommandType::SetGlobalGain:
+      std::unreachable();
+    default:
+      return;
+    }
+  }
+
+private:
+  std::uint32_t m_head{invalid_slot};
+  float m_global_gain{1.0F};
+
+  void
+  insert_head_(VoicePool& pool, VoiceSlot* slot, std::uint32_t index) PF_NOEXCEPT {
     slot->prev = invalid_slot;
     if (m_head == invalid_slot) {
       slot->next = invalid_slot;
@@ -427,7 +478,7 @@ public:
   }
 
   void
-  remove(VoicePool& pool, VoiceSlot* slot) PF_NOEXCEPT {
+  remove_(VoicePool& pool, VoiceSlot* slot) PF_NOEXCEPT {
     const std::uint32_t prev = slot->prev;
     const std::uint32_t next = slot->next;
     if (prev == invalid_slot) {
@@ -523,38 +574,6 @@ private:
   VoicePool m_voice_pool;
   Device m_device;
 
-  void
-  process_command_(const Command& command) PF_NOEXCEPT {
-    if (command.type == CommandType::SetGlobalGain) {
-      m_audio_trd_ctx.set_global_gain(command.set_global_gain.gain);
-    }
-    VoiceSlot* slot = m_voice_pool.slot(command.id);
-    if (slot == nullptr) return;
-
-    switch (command.type) {
-    case CommandType::Play:
-      if (!slot->start_playing()) return;
-      m_audio_trd_ctx.insert_head(m_voice_pool, slot, command.id.slot);
-      return;
-    case CommandType::Stop:
-      if (!slot->mark_as_stopped_playing()) return;
-      m_audio_trd_ctx.remove(m_voice_pool, slot);
-      return;
-    case CommandType::SetGain:
-      slot->voice.gain = command.set_gain.gain;
-      return;
-    case CommandType::Seek:
-      slot->voice.current_frame = command.seek.frame;
-      return;
-    case CommandType::SetLooping:
-      slot->voice.looping = command.set_looping.looping;
-      return;
-    case CommandType::SetGlobalGain:
-      std::unreachable();
-    default:
-      return;
-    }
-  }
 };
 
 }
