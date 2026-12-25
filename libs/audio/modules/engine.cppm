@@ -156,7 +156,8 @@ private:
   std::atomic<std::uint64_t> m_ticket{0};
 };
 
-static constexpr std::uint32_t invalid_slot = std::numeric_limits<std::uint32_t>::max();
+export inline constexpr std::uint32_t invalid_slot =
+    std::numeric_limits<std::uint32_t>::max();
 
 PF_TEST_EXPORT
 struct alignas(PF_CACHE_LINE_SIZE) VoiceSlot : public Ticket {
