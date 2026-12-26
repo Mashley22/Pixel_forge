@@ -4,6 +4,9 @@ module;
 #include <cstddef>
 #include <cstdint>
 #include <cstring>
+#include <limits>
+#include <new>
+#include <span>
 #include <type_traits>
 
 #include <miniaudio.h>
@@ -16,19 +19,7 @@ import PixelForge.core;
 
 export namespace pf::audio {
 
-enum class SoundStatus : std::uint8_t {
-  Expired,
-  NotPlaying,
-  Playing
-};
-
-struct Voice {
-  std::byte* data{nullptr};
-  std::uint64_t frame_count{0};
-  std::uint64_t current_frame{0};
-  float gain{1.0f};
-  bool looping{false};
-};
+enum class SoundStatus : std::uint8_t { Expired, NotPlaying, Playing };
 
 struct PcmFormat {
   // NOLINTNEXTLINE(performance-enum-size) — mirrors the 32-bit ma_format
@@ -169,6 +160,58 @@ struct PcmFrame {
 
   [[nodiscard]] constexpr bool
   operator==(const PcmFrame&) const = default;
+};
+
+struct Voice {
+  /**
+   *@brief Typed view over frame_count interleaved frames stored at data
+   *
+   * data must remain valid and hold frame_count * sizeof(PcmFrame) bytes.
+   */
+  template <PcmFormat::Type TFormat, std::uint32_t TChannels>
+  [[nodiscard]] std::span<PcmFrame<TFormat, TChannels>>
+  frame_span() PF_NOEXCEPT {
+    using frame_type = PcmFrame<TFormat, TChannels>;
+    const std::size_t count = checked_frame_count_<frame_type>();
+    return {frame_array_<frame_type>(data, count), count};
+  }
+
+  template <PcmFormat::Type TFormat, std::uint32_t TChannels>
+  [[nodiscard]] std::span<const PcmFrame<TFormat, TChannels>>
+  frame_span() const PF_NOEXCEPT {
+    using frame_type = PcmFrame<TFormat, TChannels>;
+    const std::size_t count = checked_frame_count_<frame_type>();
+    return {frame_array_<frame_type>(data, count), count};
+  }
+
+  std::byte* data{nullptr};
+  std::uint64_t frame_count{0};
+  std::uint64_t current_frame{0};
+  float gain{1.0f};
+  bool looping{false};
+
+private:
+  template <typename TFrame>
+  [[nodiscard]] std::size_t
+  checked_frame_count_() const PF_NOEXCEPT {
+    PF_REQUIRE(data != nullptr, "voice frame data cannot be null");
+    PF_REQUIRE(is_aligned<TFrame>(data),
+               "voice frame data must be aligned for the frame type");
+    PF_REQUIRE(frame_count <=
+                   std::numeric_limits<std::size_t>::max() / TFrame::size_in_bytes,
+               "voice frame count exceeds the addressable buffer size");
+    return static_cast<std::size_t>(frame_count);
+  }
+
+  template <typename TFrame>
+  [[nodiscard]] static TFrame*
+  frame_array_(std::byte* bytes, [[maybe_unused]] std::size_t count) PF_NOEXCEPT {
+#if defined(__cpp_lib_start_lifetime_as) && __cpp_lib_start_lifetime_as >= 202207L
+    return std::start_lifetime_as_array<TFrame>(bytes, count);
+#else
+    return std::launder(pointer_cast<TFrame*>(bytes));
+#endif
+  }
 };
 
 [[nodiscard]] constexpr Backend

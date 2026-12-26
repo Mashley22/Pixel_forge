@@ -2,6 +2,7 @@
 #include <array>
 #include <cstddef>
 #include <cstdint>
+#include <limits>
 #include <span>
 #include <string_view>
 #include <type_traits>
@@ -12,6 +13,11 @@
 #include <PixelForgeValidationHelpers/helpers.hpp>
 
 import PixelForge.audio;
+import PixelForge.core;
+
+using pf::Buffer;
+using pf::BufferView;
+using pf::RequireFail;
 
 PF_TEST_CASE("succeeded only accepts MA_SUCCESS", "[audio]") {
   CHECK(pf::audio::succeeded(MA_SUCCESS));
@@ -175,6 +181,101 @@ PF_TEST_CASE("arrays of PcmFrame match flat arrays of the underlying sample type
   check_frame_array_layout<PcmFormat::Type::S16, 2, 4>();
   check_frame_array_layout<PcmFormat::Type::S32, 3, 4>();
   check_frame_array_layout<PcmFormat::Type::F32, 2, 8>();
+}
+
+template <pf::audio::PcmFormat::Type TFormat, std::uint32_t TChannels>
+void
+check_voice_frame_span() {
+  using pf::audio::PcmFrame;
+  using pf::audio::Voice;
+
+  using Frame = PcmFrame<TFormat, TChannels>;
+  using Sample = typename Frame::sample_type;
+
+  alignas(64) std::array<std::byte, 5U * Frame::size_in_bytes> storage{};
+  Voice voice{.data = storage.data(), .frame_count = 3U};
+
+  auto frames = voice.frame_span<TFormat, TChannels>();
+  STATIC_REQUIRE(std::is_same_v<decltype(frames), std::span<Frame>>);
+  REQUIRE(frames.size() == 3U);
+  for (std::size_t i = 0; i < frames.size(); ++i) {
+    for (std::uint32_t ch = 0; ch < TChannels; ++ch) {
+      frames[i][ch] = make_sample<Sample>(i * TChannels + ch);
+    }
+  }
+  for (std::size_t i = 0; i < frames.size(); ++i) {
+    for (std::uint32_t ch = 0; ch < TChannels; ++ch) {
+      CHECK(frames[i][ch] == make_sample<Sample>(i * TChannels + ch));
+    }
+  }
+}
+
+PF_TEST_CASE("Voice frame_span exposes frame_count typed frames", "[audio][Voice]") {
+  using pf::audio::PcmFormat;
+  using pf::audio::PcmFrame;
+  using pf::audio::Voice;
+
+  using Frame = PcmFrame<PcmFormat::Type::F32, 2>;
+  alignas(64) std::array<std::byte, 8U * Frame::size_in_bytes> storage{};
+  Voice voice{.data = storage.data(), .frame_count = 3U};
+
+  auto frames = voice.frame_span<PcmFormat::Type::F32, 2>();
+  STATIC_REQUIRE(std::is_same_v<decltype(frames), std::span<Frame>>);
+  REQUIRE(frames.size() == 3U);
+  for (std::size_t i = 0; i < frames.size(); ++i) {
+    frames[i][0] = static_cast<float>(i) + 0.25F;
+    frames[i][1] = -static_cast<float>(i);
+  }
+
+  const Voice& const_voice = voice;
+  auto const_frames = const_voice.frame_span<PcmFormat::Type::F32, 2>();
+  STATIC_REQUIRE(std::is_same_v<decltype(const_frames), std::span<const Frame>>);
+  REQUIRE(const_frames.size() == 3U);
+  for (std::size_t i = 0; i < const_frames.size(); ++i) {
+    CHECK(const_frames[i][0] == static_cast<float>(i) + 0.25F);
+    CHECK(const_frames[i][1] == -static_cast<float>(i));
+  }
+
+  const Buffer expected = Buffer::from(storage.data(), 3U * Frame::size_in_bytes);
+  const Buffer frame_bytes = Buffer::from_type(frames);
+  const BufferView actual = frame_bytes;
+  REQUIRE(expected.size == actual.size);
+  CHECK(std::equal(expected.data, expected.data + expected.size, actual.data));
+}
+
+PF_TEST_CASE("Voice frame_span handles every sample format and channel count",
+             "[audio][Voice]") {
+  using pf::audio::PcmFormat;
+
+  check_voice_frame_span<PcmFormat::Type::U8, 1>();
+  check_voice_frame_span<PcmFormat::Type::S16, 2>();
+  check_voice_frame_span<PcmFormat::Type::S32, 3>();
+  check_voice_frame_span<PcmFormat::Type::F32, 4>();
+}
+
+PF_TEST_CASE("Voice frame_span rejects null, misaligned and oversized inputs",
+             "[audio][Voice]") {
+  using pf::audio::PcmFormat;
+  using pf::audio::PcmFrame;
+  using pf::audio::Voice;
+
+  using Frame = PcmFrame<PcmFormat::Type::F32, 2>;
+  alignas(64) std::array<std::byte, 4U * Frame::size_in_bytes> storage{};
+
+  Voice null_voice{.data = nullptr, .frame_count = 1U};
+  REQUIRE_PF_REQUIRE_FAIL((null_voice.frame_span<PcmFormat::Type::F32, 2>()));
+  const Voice& const_null_voice = null_voice;
+  REQUIRE_PF_REQUIRE_FAIL((const_null_voice.frame_span<PcmFormat::Type::F32, 2>()));
+
+  Voice misaligned{.data = storage.data() + 1U, .frame_count = 1U};
+  REQUIRE_PF_REQUIRE_FAIL((misaligned.frame_span<PcmFormat::Type::F32, 2>()));
+
+  Voice oversized{.data = storage.data(),
+                  .frame_count = std::numeric_limits<std::uint64_t>::max()};
+  REQUIRE_PF_REQUIRE_FAIL((oversized.frame_span<PcmFormat::Type::F32, 2>()));
+
+  Voice empty{.data = storage.data(), .frame_count = 0U};
+  CHECK(empty.frame_span<PcmFormat::Type::F32, 2>().empty());
 }
 
 PF_TEST_CASE("throw_on_failure accepts success", "[audio]") {
