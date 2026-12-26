@@ -85,9 +85,6 @@ jobs:
         run: cmake --build --preset perf_val --parallel $(nproc)
 
       - name: Lint and Format
-        continue-on-error: true
-        env:
-          CLANG_TIDY: /usr/bin/clang-tidy-22
         run: |
           ./tools/format.sh
           ./tools/lint.sh

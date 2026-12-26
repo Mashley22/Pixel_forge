@@ -12,6 +12,13 @@ This document records the agreed decisions (dependencies, layer placement)
 and proposes the architecture for the GPU layer and the unified compute
 abstraction.
 
+> **Current status:** the implemented GPU layer in `libs/gpu` is the headless
+> compute subset (see `docs/architecture/general.md`). It links only
+> `volk::volk` and `PixelForge_core`, routes validation messages through
+> `log::ConsoleBackend`, and has no SDL3 dependency, Alloc integration, or
+> unified compute graph/executor yet. The decisions below describe the target
+> design.
+
 ## Decisions already made
 
 - **Dependencies are acceptable**: volk (Vulkan loader) and SDL3
@@ -93,8 +100,8 @@ Conventions that carry over from the rest of the library:
 - **Error policy**: `VkResult` is converted at the `loader` boundary into
   the `pf` error policy (`PF_REQUIRE` for programmer error, error
   values/exception for runtime failure per the existing `errors`
-  conventions). Vulkan validation-layer messages route through the fast
-  logger.
+  conventions). Vulkan validation-layer messages currently route through
+  `log::ConsoleBackend`; fast-logger routing is planned.
 - **Observability**: GPU timestamp queries and per-queue submission stats
   are emitted through the existing logging layer, reusing the Job-based
   collection the fast backend already provides.
@@ -293,7 +300,7 @@ by anything earlier.
   reported as environment-dependent, matching the existing `perf_val`
   policy.
 - Vulkan validation layers enabled (debug builds) with messages routed
-  into the fast logger; validation errors fail the test.
+  through `log::ConsoleBackend`; validation errors fail the test.
 
 ## Open questions
 

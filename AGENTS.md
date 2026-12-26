@@ -55,7 +55,7 @@ The `perf_val` preset enables the aggressive optimizations required by `PIXELFOR
 ## Making changes
 
 - Keep changes focused and follow the architecture documents rather than introducing reverse or cross-layer dependencies.
-- Public APIs are named modules, not new header-only interfaces. Register module files with the existing `target_cxx_modules_public`/`target_cxx_modules_private` helpers and export intended public partitions from the appropriate umbrella module.
+- Public APIs are named modules, not new header-only interfaces. Register module files with the existing `target_cxx_modules_public` helper and export intended public partitions from the appropriate umbrella module.
 - Follow nearby import/include, namespace, error-policy, and module-partition patterns. Project code uses the `pf` namespace and nested subsystem namespaces.
 - Write self-descriptive code and minimize comments: prefer clear names, small functions, and expressive types so the code explains itself; reserve comments for non-obvious intent, invariants, or rationale that the code cannot convey.
 - Follow [the conventions document](docs/conventions.md) and `.clang-format`; do not replace `pf::require`/`PF_REQUIRE` with `assert`.
