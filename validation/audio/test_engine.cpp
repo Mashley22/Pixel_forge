@@ -297,6 +297,11 @@ PF_TEST_CASE("Ticket concurrent playback toggles preserve release generation bum
 
   std::thread audio_thread([&] {
     for (std::size_t i = 0; i < playback_iterations; ++i) {
+      if (i == playback_iterations / 2) {
+        while (bumps.load(std::memory_order::acquire) == 0U) {
+          std::this_thread::yield();
+        }
+      }
       if (ticket.start_playing()) starts.fetch_add(1, std::memory_order::relaxed);
       if (ticket.mark_as_stopped_playing())
         stops.fetch_add(1, std::memory_order::relaxed);
