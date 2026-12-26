@@ -146,7 +146,6 @@ public:
     }
 
     mem::ConcurrentPoolArena m_pool;
-    Buffer m_pool_storage{};
   };
 
   /**

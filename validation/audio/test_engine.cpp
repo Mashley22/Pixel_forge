@@ -688,10 +688,11 @@ PF_TEST_CASE("AudioThreadContext applies voice and global commands", "[audio][En
   AudioThreadHarness h;
   CHECK(h.ctx.global_gain() == 1.0F);
 
-  Command global_gain = make_command(CommandType::SetGlobalGain, SoundId{});
+  Command global_gain = make_command(CommandType::SetGlobalGain, h.ids[3]);
   global_gain.set_global_gain.gain = 0.5F;
   h.ctx.process_command(h.pool, global_gain);
   CHECK(h.ctx.global_gain() == 0.5F);
+  check_active_list(h.ctx, h.pool, {});
 
   Command set_gain = make_command(CommandType::SetGain, h.ids[3]);
   set_gain.set_gain.gain = 0.25F;

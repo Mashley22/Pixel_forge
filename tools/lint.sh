@@ -5,13 +5,13 @@ set -euo pipefail
 # library, and extern/ dependency code.
 #
 # Usage:
-#   scripts/lint.sh                          lint all files (41 TUs, parallel)
-#   scripts/lint.sh --fix                    auto-apply safe clang-tidy fixes
-#   scripts/lint.sh --verbose                show per-file progress (default is quiet)
-#   scripts/lint.sh --jobs N                 override $(nproc)
-#   scripts/lint.sh --preset NAME            compile DB under build/<NAME> (default: perf_val)
-#   scripts/lint.sh <file>...                lint only the given files
-#   scripts/lint.sh --help
+#   tools/lint.sh                          lint all files (parallel)
+#   tools/lint.sh --fix                    auto-apply safe clang-tidy fixes
+#   tools/lint.sh --verbose                show per-file progress (default is quiet)
+#   tools/lint.sh --jobs N                 override $(nproc)
+#   tools/lint.sh --preset NAME            compile DB under build/<NAME> (default: perf_val)
+#   tools/lint.sh <file>...                lint only the given files
+#   tools/lint.sh --help
 #
 # The default perf_val compile database has require failures configured to
 # terminate/continue rather than throw, so lint sees the production paths.

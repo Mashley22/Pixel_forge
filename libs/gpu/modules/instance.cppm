@@ -549,12 +549,16 @@ public:
     std::array<VkPhysicalDevice, PhysicalDevice::max_count> native_phys_devices{
         VK_NULL_HANDLE};
     auto count = static_cast<uint32_t>(native_phys_devices.size());
-    throw_on_failure(
-        vkEnumeratePhysicalDevices(m_instance, &count, native_phys_devices.data()));
-    for (std::size_t i = 0; i < std::min(static_cast<uint64_t>(count), out.size()); i++) {
+    const auto result =
+        vkEnumeratePhysicalDevices(m_instance, &count, native_phys_devices.data());
+    if (result != VK_SUCCESS && result != VK_INCOMPLETE) {
+      throw VulkanError(result, "failed to enumerate physical devices");
+    }
+    const std::size_t written = std::min<std::size_t>(count, out.size());
+    for (std::size_t i = 0; i < written; i++) {
       out[i] = native_phys_devices[i];
     }
-    return count;
+    return static_cast<std::uint32_t>(written);
   }
 
   /**

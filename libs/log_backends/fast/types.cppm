@@ -313,12 +313,6 @@ private:
   }
 
   PF_PURE_FUNC [[nodiscard]]
-  constexpr Payload*
-  last_payload() PF_NOEXCEPT {
-    return m_impl.impl.tail;
-  }
-
-  PF_PURE_FUNC [[nodiscard]]
   constexpr bool
   is_empty() const PF_NOEXCEPT {
     return m_impl.impl.first.size == 0;

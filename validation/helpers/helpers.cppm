@@ -124,10 +124,6 @@ export struct ThrowOnMoveAssign {
   ~ThrowOnMoveAssign() = default;
 };
 
-export struct alignas(LifeTimeTracker) LifeTimeTrackerStorage {
-  std::byte data[sizeof(LifeTimeTracker)];
-};
-
 std::unordered_map<const LifeTimeTracker*, std::vector<LifeTimeTracker::OpInfo>>
     LifeTimeTracker::s_opLogs;
 

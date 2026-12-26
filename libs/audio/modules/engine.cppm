@@ -9,7 +9,6 @@ module;
 #include <limits>
 #include <memory>
 #include <span>
-#include <utility>
 
 #include <PixelForge/core/macros.hpp>
 
@@ -162,11 +161,6 @@ struct alignas(PF_CACHE_LINE_SIZE) VoiceSlot : public Ticket {
 };
 
 static_assert(sizeof(VoiceSlot) <= PF_CACHE_LINE_SIZE);
-
-[[nodiscard]] constexpr bool
-is_last(const VoiceSlot& voice) {
-  return voice.next == std::numeric_limits<decltype(voice.next)>::max();
-}
 
 PF_TEST_EXPORT
 class VoicePool {
@@ -422,7 +416,7 @@ public:
   }
 
   void
-  set_global_gain(const float& new_gain) PF_NOEXCEPT {
+  set_global_gain(float new_gain) PF_NOEXCEPT {
     PF_REQUIRE(new_gain <= 1.0F && new_gain >= 0.0F);
     m_global_gain = new_gain;
   }
@@ -436,6 +430,7 @@ public:
   process_command(VoicePool& voice_pool, const Command& command) PF_NOEXCEPT {
     if (command.type == CommandType::SetGlobalGain) {
       set_global_gain(command.set_global_gain.gain);
+      return;
     }
     VoiceSlot* slot = voice_pool.slot(command.id);
     if (slot == nullptr) return;
@@ -463,7 +458,6 @@ public:
       (void) voice_pool.release(command.id);
       return;
     case CommandType::SetGlobalGain:
-      std::unreachable();
     default:
       return;
     }
