@@ -572,6 +572,13 @@ public:
     });
   }
 
+  void
+  stop_all(VoicePool& pool) PF_NOEXCEPT {
+    while (m_head != SoundId::invalid_slot) {
+      stop_playing_(pool, pool.slot(m_head).get());
+    }
+  }
+
 private:
   std::uint32_t m_head{SoundId::invalid_slot};
   float m_global_gain{1.0F};
@@ -610,30 +617,74 @@ private:
   }
 };
 
+export struct EngineConfig {
+  static constexpr std::size_t default_command_capacity = 64;
+  static constexpr std::size_t default_voice_capacity = 64;
+  static constexpr std::size_t default_frames_per_voice = 1024;
+
+  DeviceConfig device{};
+  Context* context{nullptr};
+  std::size_t command_capacity{default_command_capacity};
+  std::size_t voice_capacity{default_voice_capacity};
+  std::size_t frames_per_voice{default_frames_per_voice};
+};
+
 export class Engine {
 public:
   static constexpr std::size_t max_commands_per_drain = 64;
+
+  Engine(const EngineConfig& config, PF_LIFETIMEBOUND Buffer storage)
+    : m_command_queue(command_storage_(config, storage)),
+      m_voice_pool(
+          voice_storage_(config, storage),
+          config.voice_capacity,
+          config.frames_per_voice,
+          frame_size_in_bytes(config.device.format.type, config.device.format.channels)),
+      m_device(make_device_config_(config.device, this), config.context) {}
+
+  // NOLINTNEXTLINE(bugprone-exception-escape) - member destructors use PF_REQUIRE
+  ~Engine() PF_NOEXCEPT {
+    try {
+      m_device.stop();
+      // NOLINTNEXTLINE(bugprone-empty-catch) - teardown must not throw
+    } catch (...) {
+    }
+    while (m_command_queue.size() > 0) {
+      (void) m_command_queue.try_pop();
+    }
+    m_audio_trd_ctx.stop_all(m_voice_pool);
+  }
+
+  PF_DELETE_COPY_CONSTRUCTOR(Engine);
+  PF_DELETE_MOVE_CONSTRUCTOR(Engine);
+
+  /**
+   *@brief Storage size and alignment required by the Engine constructor
+   */
+  [[nodiscard]] static constexpr BufferSpec
+  buffer_spec(const EngineConfig& config) {
+    PF_REQUIRE(config.frames_per_voice >= config.device.period_size_frames,
+               "voice frame count must be at least the requested device period size");
+    const std::size_t voice_bytes = VoicePool::required_storage_size(
+        config.voice_capacity,
+        config.frames_per_voice,
+        frame_size_in_bytes(config.device.format.type, config.device.format.channels));
+    const std::size_t offset = voice_offset(config);
+    PF_REQUIRE(voice_bytes <= std::numeric_limits<std::size_t>::max() - offset);
+    return {.size = offset + voice_bytes, .alignment = PF_CACHE_LINE_SIZE};
+  }
+
+#ifdef PIXELFORGE_TEST
+  [[nodiscard]] static DataCallback
+  audio_callback_for_test() PF_NOEXCEPT {
+    return &Engine::audio_callback_;
+  }
+#endif
 
   [[nodiscard]]
   bool
   submit_command(const Command& command) PF_NOEXCEPT {
     return m_command_queue.try_push(command);
-  }
-
-  /**
-   *@brief Device audio callback; @p user_data must point to an Engine
-   */
-  static void
-  audio_callback(DeviceHandle,
-                 void* output,
-                 const void*,
-                 std::uint32_t frame_count,
-                 void* user_data) PF_NOEXCEPT {
-    auto* const self = static_cast<Engine*>(user_data);
-    const PcmFormat format = self->format();
-    const std::size_t frame_bytes = frame_size_in_bytes(format.type, format.channels);
-    self->play_all_(Buffer::from(pointer_cast<std::byte*>(output),
-                                 static_cast<std::size_t>(frame_count) * frame_bytes));
   }
 
   [[nodiscard]] SoundId
@@ -684,7 +735,81 @@ public:
     return m_voice_pool.slot(id.slot)->status(id.generation);
   }
 
+  void
+  start() {
+    m_device.start();
+  }
+
+  void
+  stop() {
+    m_device.stop();
+  }
+
+  [[nodiscard]] bool
+  is_started() const PF_NOEXCEPT {
+    return m_device.is_started();
+  }
+
+  void
+  set_master_volume(float volume) {
+    m_device.set_master_volume(volume);
+  }
+
+  [[nodiscard]] float
+  master_volume() {
+    return m_device.master_volume();
+  }
+
 private:
+  /**
+   *@brief Device audio callback; @p user_data must point to an Engine
+   */
+  static void
+  audio_callback_(DeviceHandle,
+                  void* output,
+                  const void*,
+                  std::uint32_t frame_count,
+                  void* user_data) PF_NOEXCEPT {
+    auto* const self = static_cast<Engine*>(user_data);
+    const PcmFormat format = self->format();
+    const std::size_t frame_bytes = frame_size_in_bytes(format.type, format.channels);
+    self->play_all_(Buffer::from(pointer_cast<std::byte*>(output),
+                                 static_cast<std::size_t>(frame_count) * frame_bytes));
+  }
+
+  [[nodiscard]] static constexpr std::size_t
+  voice_offset(const EngineConfig& config) {
+    PF_REQUIRE(std::has_single_bit(config.command_capacity));
+    PF_REQUIRE(config.command_capacity <=
+               std::numeric_limits<std::size_t>::max() / sizeof(Command));
+    return mem::align_up_checked(config.command_capacity * sizeof(Command),
+                                 PF_CACHE_LINE_SIZE);
+  }
+
+  [[nodiscard]] static ObjectStorage<Command>
+  command_storage_(const EngineConfig& config, Buffer storage) {
+    const BufferSpec spec = buffer_spec(config);
+    PF_REQUIRE(spec.is_satisfied_by(storage),
+               "Engine storage does not meet its size and alignment requirements");
+    return {.data = storage.data, .size = config.command_capacity};
+  }
+
+  [[nodiscard]] static Buffer
+  voice_storage_(const EngineConfig& config, Buffer storage) {
+    const std::size_t offset = voice_offset(config);
+    return Buffer::from(storage.data + offset, storage.size - offset);
+  }
+
+  [[nodiscard]] static DeviceConfig
+  make_device_config_(const DeviceConfig& config, Engine* self) {
+    PF_REQUIRE(config.data_callback == nullptr, "Engine owns the device data callback");
+    PF_REQUIRE(config.user_data == nullptr, "Engine owns the device callback user data");
+    DeviceConfig result = config;
+    result.data_callback = &Engine::audio_callback_;
+    result.user_data = self;
+    return result;
+  }
+
   /**
    *@brief Audio-thread-only drain of all pending commands in bounded batches
    */

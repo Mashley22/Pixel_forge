@@ -35,6 +35,16 @@ count_callback(
   state->count.fetch_add(1U, std::memory_order_relaxed);
 }
 
+void
+record_frame_count(pf::audio::DeviceHandle,
+                   void*,
+                   const void*,
+                   std::uint32_t frame_count,
+                   void* user_data) {
+  static_cast<std::atomic<unsigned>*>(user_data)->store(frame_count,
+                                                        std::memory_order_relaxed);
+}
+
 bool
 wait_for_callback(const std::atomic<unsigned>& counter) {
   const auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(1);
@@ -62,6 +72,23 @@ PF_TEST_CASE("device starts, fires its callback and stops on the null backend",
   CHECK_FALSE(device.is_started());
   CHECK(state.count.load(std::memory_order_relaxed) > 0U);
   CHECK(state.handle_valid.load(std::memory_order_relaxed));
+}
+
+PF_TEST_CASE("device period size in frames sizes data callbacks", "[audio][device]") {
+  constexpr unsigned period_frames = 256U;
+  std::atomic<unsigned> frames{0};
+  pf::audio::Device device({.format = {.sample_rate = 48000},
+                            .period_size_frames = period_frames,
+                            .null_backend = true,
+                            .user_data = &frames,
+                            .data_callback = record_frame_count});
+
+  CHECK(device.native_handle()->playback.internalPeriodSizeInFrames == period_frames);
+  device.start();
+  const bool fired = wait_for_callback(frames);
+  device.stop();
+  REQUIRE(fired);
+  CHECK(frames.load(std::memory_order_relaxed) == period_frames);
 }
 
 PF_TEST_CASE("device exposes its configured rate and channel count", "[audio][device]") {

@@ -7,6 +7,7 @@
 #include <string_view>
 #include <type_traits>
 
+#include <catch2/catch_approx.hpp>
 #include <catch2/catch_test_macros.hpp>
 #include <miniaudio.h>
 
@@ -57,6 +58,15 @@ PF_TEST_CASE("pcm_sample_t maps formats to native storage types", "[audio]") {
   STATIC_REQUIRE(std::is_same_v<pcm_sample_t<PcmFormat::Type::F32>, float>);
   STATIC_REQUIRE(std::is_same_v<PcmSampleType<PcmFormat::Type::F32>::type, float>);
   SUCCEED();
+}
+
+PF_TEST_CASE("frames_to_milliseconds converts PCM frames to duration", "[audio]") {
+  using pf::audio::frames_to_milliseconds;
+
+  STATIC_REQUIRE(frames_to_milliseconds(480U, 48000U) == 10.0);
+  STATIC_REQUIRE(frames_to_milliseconds(0U, 48000U) == 0.0);
+  CHECK(frames_to_milliseconds(1024U, 48000U) == Catch::Approx(21.333333).margin(1e-6));
+  REQUIRE_PF_REQUIRE_FAIL(frames_to_milliseconds(480U, 0U));
 }
 
 PF_TEST_CASE("sample and frame byte sizes match miniaudio", "[audio]") {

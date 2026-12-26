@@ -62,6 +62,21 @@ PF_TEST_CASE("from_type", "[core][Buffer]") {
   REQUIRE(const_view.size == const_span.size_bytes());
 }
 
+PF_TEST_CASE("BufferSpec checks size and alignment", "[core][Buffer]") {
+  alignas(64) std::array<std::byte, 128> storage{};
+  constexpr BufferSpec spec{.size = 64, .alignment = 64};
+
+  CHECK_FALSE(spec.is_satisfied_by(Buffer::null()));
+  CHECK_FALSE(spec.is_satisfied_by(Buffer::from(storage.data(), spec.size - 1)));
+  CHECK_FALSE(spec.is_satisfied_by(Buffer::from(storage.data() + 1, storage.size() - 1)));
+  CHECK(spec.is_satisfied_by(Buffer::from(storage.data(), spec.size)));
+  CHECK(spec.is_satisfied_by(Buffer::from(storage.data(), storage.size())));
+  REQUIRE_PF_REQUIRE_FAIL((BufferSpec{.size = 64, .alignment = 0}.is_satisfied_by(
+      Buffer::from(storage.data(), storage.size()))));
+  REQUIRE_PF_REQUIRE_FAIL((BufferSpec{.size = 64, .alignment = 3}.is_satisfied_by(
+      Buffer::from(storage.data(), storage.size()))));
+}
+
 PF_TEST_CASE("as_objects", "[core][Buffer][ObjectStorage]") {
   alignas(std::max_align_t) std::array<std::byte, 64> storage{};
   Buffer buf{.data = storage.data(), .size = storage.size()};

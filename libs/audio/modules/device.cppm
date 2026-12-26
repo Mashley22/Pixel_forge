@@ -30,8 +30,8 @@ using DataCallback = void (*)(DeviceHandle,
  *@brief Device settings mirroring miniaudio's native ma_device_config fields
  *
  * format's type, channels, and sample_rate map to playback.format,
- * playback.channels, and sampleRate; period_size_ms maps to
- * periodSizeInMilliseconds. data_callback is invoked through
+ * playback.channels, and sampleRate; period_size_frames maps to
+ * periodSizeInFrames. data_callback is invoked through
  * Device::dispatch_data_ with a DeviceHandle and @p user_data as its last
  * argument. null_backend selects an explicit {Backend::Null} list with a
  * self-managed context. An unset device_id selects the default playback
@@ -39,7 +39,7 @@ using DataCallback = void (*)(DeviceHandle,
  */
 struct DeviceConfig {
   PcmFormat format{};
-  std::uint32_t period_size_ms{0};
+  std::uint32_t period_size_frames{0};
   bool null_backend{false};
   std::optional<DeviceId> device_id{};
   void* user_data{nullptr};
@@ -65,7 +65,7 @@ public:
     native_config.sampleRate = config.format.sample_rate;
     native_config.playback.channels = config.format.channels;
     native_config.playback.format = to_native(config.format);
-    native_config.periodSizeInMilliseconds = config.period_size_ms;
+    native_config.periodSizeInFrames = config.period_size_frames;
     native_config.dataCallback =
         config.data_callback != nullptr ? &Device::dispatch_data_ : &Device::ignore_data_;
     native_config.pUserData = this;
@@ -148,8 +148,8 @@ public:
   /**
    *@brief Master volume in the range [0, 1]
    *
-   * MA_NOT_IMPLEMENTED is a documented no-op: backends without master volume
-   * control leave the value unchanged.
+   * Applied by miniaudio as a software attenuation factor to the mixed output
+   * after the data callback, rather than to the backend's hardware volume.
    */
   void
   set_master_volume(float volume) {
@@ -160,7 +160,7 @@ public:
   }
 
   /**
-   *@brief Current master volume, or 1.0f when unsupported by the backend
+   *@brief Current master volume, initially 1.0f
    */
   [[nodiscard]] float
   master_volume() {
