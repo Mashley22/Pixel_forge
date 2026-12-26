@@ -81,3 +81,9 @@ add_executable(test_audio_engine
 
 add_audio_unit_test(test_audio_engine)
 
+add_executable(test_audio_sound
+  test_sound.cpp
+)
+
+add_audio_unit_test(test_audio_sound)
+

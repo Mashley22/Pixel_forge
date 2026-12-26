@@ -10,4 +10,5 @@ export import :decoder;
 
 #ifdef PIXELFORGE_TEST
 export import :engine;
+export import :sound;
 #endif
