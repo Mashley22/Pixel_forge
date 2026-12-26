@@ -93,6 +93,13 @@ PF_TEST_CASE("SoundId and Command are trivially copyable", "[audio]") {
   STATIC_REQUIRE(SoundId{1U, 2U} != SoundId{1U, 3U});
 }
 
+PF_TEST_CASE("SoundId::is_null detects invalid sentinels", "[audio]") {
+  STATIC_REQUIRE(!SoundId{0U, 1U}.is_null());
+  STATIC_REQUIRE(SoundId{SoundId::invalid_slot, SoundId::invalid_generation}.is_null());
+  STATIC_REQUIRE(SoundId{SoundId::invalid_slot, 1U}.is_null());
+  STATIC_REQUIRE(SoundId{0U, SoundId::invalid_generation}.is_null());
+}
+
 PF_TEST_CASE("command ring preserves FIFO order and payload across wraps", "[audio]") {
   constexpr std::size_t capacity = 16;
   alignas(Command) std::array<std::byte, capacity * sizeof(Command)> buf{};

@@ -8,7 +8,6 @@ module;
 #include <cstdint>
 #include <limits>
 #include <memory>
-#include <optional>
 #include <span>
 #include <utility>
 
@@ -28,15 +27,13 @@ import :device;
 
 namespace pf::audio {
 
-export inline constexpr std::uint32_t invalid_generation =
-    std::numeric_limits<std::uint32_t>::max();
-
 [[nodiscard]] constexpr std::uint32_t
 next_generation(std::uint32_t generation) PF_NOEXCEPT {
-  return generation >= invalid_generation - 1U ? 1U : generation + 1U;
+  return generation >= SoundId::invalid_generation - 1U ? 1U : generation + 1U;
 }
 
-static_assert(next_generation(invalid_generation - 1U) != invalid_generation);
+static_assert(next_generation(SoundId::invalid_generation - 1U) !=
+              SoundId::invalid_generation);
 
 /**
  *@brief Per-slot generation and audio-thread playback marker
@@ -65,7 +62,7 @@ public:
   /**
    *@brief Bump the generation for a new registration; requires the slot is not playing
    *
-   * Returns invalid_generation if the ticket changed concurrently.
+   * Returns SoundId::invalid_generation if the ticket changed concurrently.
    */
   std::uint32_t
   try_acquire() PF_NOEXCEPT {
@@ -81,7 +78,7 @@ public:
                                          std::memory_order::acquire)) {
       return new_generation;
     }
-    return invalid_generation;
+    return SoundId::invalid_generation;
   }
 
   /**
@@ -157,13 +154,10 @@ private:
   std::atomic<std::uint64_t> m_ticket{0};
 };
 
-export inline constexpr std::uint32_t invalid_slot =
-    std::numeric_limits<std::uint32_t>::max();
-
 PF_TEST_EXPORT
 struct alignas(PF_CACHE_LINE_SIZE) VoiceSlot : public Ticket {
   std::uint32_t next{0};
-  std::uint32_t prev{invalid_slot}; // for the audio thread only
+  std::uint32_t prev{SoundId::invalid_slot}; // for the audio thread only
   Voice voice{};
 };
 
@@ -196,7 +190,7 @@ public:
     PF_REQUIRE(!storage.is_null(), "a null buffer cannot back a voice pool");
     PF_REQUIRE(pointer_cast<std::uintptr_t>(m_storage) % slot_alignment == 0,
                "voice pool storage must be cache-line aligned");
-    PF_REQUIRE(std::has_single_bit(size) && size <= invalid_slot);
+    PF_REQUIRE(std::has_single_bit(size) && size <= SoundId::invalid_slot);
     PF_REQUIRE(size <= std::numeric_limits<std::size_t>::max() / stride);
     PF_REQUIRE(storage.size >= size * stride,
                "storage too small for voice slots and their frame data");
@@ -206,7 +200,7 @@ public:
       slot->next = static_cast<std::uint32_t>(i + 1);
       slot->voice.data = frame_at_(i);
     }
-    slot_at_(m_size - 1)->next = invalid_slot;
+    slot_at_(m_size - 1)->next = SoundId::invalid_slot;
   }
 
   [[nodiscard]] static constexpr std::size_t
@@ -254,13 +248,16 @@ public:
     return stride_unchecked(m_frames_per_slot, m_frame_bytes);
   }
 
-  [[nodiscard]] std::optional<SoundId>
+  [[nodiscard]] SoundId
   acquire() PF_NOEXCEPT {
     std::uint64_t head = m_free_head.load(std::memory_order::acquire);
 
     for (;;) {
       const std::uint32_t index = index_of(head);
-      if (index == invalid_slot) return std::nullopt;
+      if (index == SoundId::invalid_slot) {
+        return SoundId{.slot = SoundId::invalid_slot,
+                       .generation = SoundId::invalid_generation};
+      }
 
       const std::uint32_t next =
           std::atomic_ref(slot_at_(index)->next).load(std::memory_order::acquire);
@@ -268,7 +265,7 @@ public:
 
       if (m_free_head.compare_exchange_weak(head, desired, std::memory_order::acq_rel)) {
         const std::uint32_t generation = slot_at_(index)->try_acquire();
-        if (generation == invalid_generation) {
+        if (generation == SoundId::invalid_generation) {
           head = m_free_head.load(std::memory_order::acquire);
           continue;
         }
@@ -516,7 +513,7 @@ public:
       const auto dst = output.subspan(mixed, count);
       const std::span<const frame_type> src(frames, count);
       if constexpr (TFormat == PcmFormat::Type::F32) {
-        if (next != invalid_slot) {
+        if (next != SoundId::invalid_slot) {
           pf::audio::mix_into_unclipped(dst, src, gain);
         } else {
           pf::audio::mix_into(dst, src, gain);
@@ -568,7 +565,7 @@ public:
         std::ranges::fill(std::span<std::byte>(output.data, output.size), std::byte{0});
       }
       std::uint32_t index = m_head;
-      while (index != invalid_slot) {
+      while (index != SoundId::invalid_slot) {
         PF_REQUIRE(index < pool.capacity());
         VoiceSlot* const slot = pool.slot(index);
         index = mix_into(pool, slot, frames);
@@ -577,14 +574,14 @@ public:
   }
 
 private:
-  std::uint32_t m_head{invalid_slot};
+  std::uint32_t m_head{SoundId::invalid_slot};
   float m_global_gain{1.0F};
 
   void
   insert_head_(VoicePool& pool, VoiceSlot* slot, std::uint32_t index) PF_NOEXCEPT {
-    slot->prev = invalid_slot;
-    if (m_head == invalid_slot) {
-      slot->next = invalid_slot;
+    slot->prev = SoundId::invalid_slot;
+    if (m_head == SoundId::invalid_slot) {
+      slot->next = SoundId::invalid_slot;
     } else {
       pool.slot(m_head)->prev = index;
       slot->next = m_head;
@@ -596,12 +593,12 @@ private:
   remove_(VoicePool& pool, VoiceSlot* slot) PF_NOEXCEPT {
     const std::uint32_t prev = slot->prev;
     const std::uint32_t next = slot->next;
-    if (prev == invalid_slot) {
+    if (prev == SoundId::invalid_slot) {
       m_head = next;
     } else {
       pool.slot(prev)->next = next;
     }
-    if (next != invalid_slot) {
+    if (next != SoundId::invalid_slot) {
       pool.slot(next)->prev = prev;
     }
   }
@@ -653,7 +650,7 @@ public:
     m_audio_trd_ctx.mix_all(m_voice_pool, m_device.format(), output);
   }
 
-  [[nodiscard]] std::optional<SoundId>
+  [[nodiscard]] SoundId
   acquire() PF_NOEXCEPT {
     return m_voice_pool.acquire();
   }
