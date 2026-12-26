@@ -622,14 +622,14 @@ public:
   }
 
   /**
-   *@brief Device data callback; @p user_data must point to an Engine
+   *@brief Device audio callback; @p user_data must point to an Engine
    */
   static void
-  data_callback(DeviceHandle,
-                void* output,
-                const void*,
-                std::uint32_t frame_count,
-                void* user_data) PF_NOEXCEPT {
+  audio_callback(DeviceHandle,
+                 void* output,
+                 const void*,
+                 std::uint32_t frame_count,
+                 void* user_data) PF_NOEXCEPT {
     auto* const self = static_cast<Engine*>(user_data);
     const PcmFormat format = self->format();
     const std::size_t frame_bytes = frame_size_in_bytes(format.type, format.channels);
@@ -687,24 +687,24 @@ public:
 
 private:
   /**
-   *@brief Audio-thread-only bounded command drain
+   *@brief Audio-thread-only drain of all pending commands in bounded batches
    */
   void
   drain_commands_() PF_NOEXCEPT {
-    const std::size_t count = std::min(m_command_queue.size(), max_commands_per_drain);
-    if (count == 0) return;
+    while (m_command_queue.size() > 0) {
+      const std::size_t count = std::min(m_command_queue.size(), max_commands_per_drain);
+      std::array<Command, max_commands_per_drain> buffer;
+      const std::span<Command> batch{buffer.data(), count};
+      if (!m_command_queue.try_pop_range(batch)) return;
 
-    std::array<Command, max_commands_per_drain> buffer;
-    const std::span<Command> batch{buffer.data(), count};
-    if (!m_command_queue.try_pop_range(batch)) return;
-
-    for (const Command& command : batch) {
-      m_audio_trd_ctx.process_command(m_voice_pool, command);
+      for (const Command& command : batch) {
+        m_audio_trd_ctx.process_command(m_voice_pool, command);
+      }
     }
   }
 
   /**
-   *@brief Drain pending commands and play all active sounds into @p output
+   *@brief Drain all pending commands and play all active sounds into @p output
    *
    * @p output holds interleaved frames in format() aligned to the frame type.
    */

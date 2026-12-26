@@ -33,7 +33,7 @@ using pf::audio::Voice;
 using pf::audio::VoicePool;
 using pf::audio::VoiceSlot;
 
-static_assert(std::is_convertible_v<decltype(&Engine::data_callback), DataCallback>);
+static_assert(std::is_convertible_v<decltype(&Engine::audio_callback), DataCallback>);
 
 namespace {
 
