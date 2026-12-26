@@ -237,6 +237,24 @@ using Buffer = BasicBuffer<std::byte>;           // NOLINT
 using BufferView = BasicBuffer<const std::byte>; // NOLINT
 
 /**
+ *@brief Size and alignment requirements for a caller-provided byte buffer
+ *
+ * alignment must be a power of two.
+ */
+struct BufferSpec {
+  std::size_t size{0};
+  std::size_t alignment{1};
+
+  [[nodiscard]] constexpr bool
+  is_satisfied_by(const Buffer& buffer) const {
+    PF_REQUIRE(alignment != 0 && std::has_single_bit(alignment));
+    return !buffer.is_null() &&
+           pointer_cast<std::uintptr_t>(buffer.data) % alignment == 0 &&
+           buffer.size >= size;
+  }
+};
+
+/**
  *@brief Copies memory from a source buffer to a destination buffer
  *        (host-to-host, non-overlapping).
  *

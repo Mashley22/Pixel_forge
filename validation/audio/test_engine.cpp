@@ -2,6 +2,8 @@
 #include <atomic>
 #include <cstddef>
 #include <cstdint>
+#include <cstring>
+#include <new>
 #include <span>
 #include <thread>
 #include <type_traits>
@@ -23,7 +25,9 @@ using pf::audio::AudioThreadContext;
 using pf::audio::Command;
 using pf::audio::CommandType;
 using pf::audio::DataCallback;
+using pf::audio::DeviceHandle;
 using pf::audio::Engine;
+using pf::audio::EngineConfig;
 using pf::audio::PcmFormat;
 using pf::audio::PcmFrame;
 using pf::audio::SoundId;
@@ -33,7 +37,7 @@ using pf::audio::Voice;
 using pf::audio::VoicePool;
 using pf::audio::VoiceSlot;
 
-static_assert(std::is_convertible_v<decltype(&Engine::audio_callback), DataCallback>);
+static_assert(std::is_same_v<decltype(Engine::audio_callback_for_test()), DataCallback>);
 
 namespace {
 
@@ -1072,5 +1076,164 @@ PF_TEST_CASE("Voice frame_span matches VoicePool frame_span for the same slot",
   for (std::size_t i = 0; i < frames.size(); ++i) {
     CHECK(frames[i][0] == static_cast<float>(i));
     CHECK(frames[i][1] == -static_cast<float>(i));
+  }
+}
+
+namespace {
+
+struct EngineStorage {
+  explicit EngineStorage(const pf::BufferSpec& spec)
+    : m_size(spec.size), m_alignment(spec.alignment),
+      m_data(static_cast<std::byte*>(
+          ::operator new(spec.size, std::align_val_t{m_alignment}))) {
+    std::memset(m_data, 0, m_size);
+  }
+
+  ~EngineStorage() { ::operator delete(m_data, std::align_val_t{m_alignment}); }
+
+  EngineStorage(const EngineStorage&) = delete;
+  EngineStorage&
+  operator=(const EngineStorage&) = delete;
+
+  [[nodiscard]] pf::Buffer
+  buffer() PF_NOEXCEPT {
+    return pf::Buffer::from(m_data, m_size);
+  }
+
+private:
+  std::size_t m_size;
+  std::size_t m_alignment;
+  std::byte* m_data;
+};
+
+[[nodiscard]] EngineConfig
+make_engine_config() {
+  EngineConfig config;
+  config.device =
+      pf::audio::DeviceConfig{.format = {.type = PcmFormat::Type::F32, .channels = 2U},
+                              .period_size_frames = 16U,
+                              .null_backend = true};
+  config.command_capacity = 128U;
+  config.voice_capacity = 8U;
+  config.frames_per_voice = 64U;
+  return config;
+}
+
+void
+noop_device_callback(DeviceHandle, void*, const void*, std::uint32_t, void*) {}
+
+} // namespace
+
+PF_TEST_CASE("Engine constructs from EngineConfig and forwards device control",
+             "[audio][Engine]") {
+  const EngineConfig config = make_engine_config();
+  const pf::BufferSpec spec = Engine::buffer_spec(config);
+  CHECK(spec.alignment == static_cast<std::size_t>(PF_CACHE_LINE_SIZE));
+  CHECK(spec.size > 0U);
+
+  EngineStorage storage(spec);
+  Engine engine(config, storage.buffer());
+  CHECK_FALSE(engine.is_started());
+  CHECK(engine.format() == config.device.format);
+  CHECK(Engine::audio_callback_for_test() != nullptr);
+
+  engine.start();
+  CHECK(engine.is_started());
+  engine.stop();
+  CHECK_FALSE(engine.is_started());
+}
+
+PF_TEST_CASE("Engine rejects invalid storage, callback config and short voice slots",
+             "[audio][Engine]") {
+  const EngineConfig config = make_engine_config();
+  const pf::BufferSpec spec = Engine::buffer_spec(config);
+  EngineStorage storage(spec);
+
+  REQUIRE_PF_REQUIRE_FAIL(Engine(config, pf::Buffer::null()));
+  REQUIRE_PF_REQUIRE_FAIL(
+      Engine(config, pf::Buffer::from(storage.buffer().data, spec.size - 1U)));
+  REQUIRE_PF_REQUIRE_FAIL(
+      Engine(config, pf::Buffer::from(storage.buffer().data + 1U, spec.size - 1U)));
+
+  EngineConfig with_callback = config;
+  with_callback.device.data_callback = noop_device_callback;
+  REQUIRE_PF_REQUIRE_FAIL(Engine(with_callback, storage.buffer()));
+
+  EngineConfig with_user_data = config;
+  with_user_data.device.user_data = &storage;
+  REQUIRE_PF_REQUIRE_FAIL(Engine(with_user_data, storage.buffer()));
+
+  EngineConfig short_slots = config;
+  short_slots.frames_per_voice = short_slots.device.period_size_frames - 1U;
+  REQUIRE_PF_REQUIRE_FAIL(Engine::buffer_spec(short_slots));
+  REQUIRE_PF_REQUIRE_FAIL(Engine(short_slots, storage.buffer()));
+}
+
+PF_TEST_CASE("Engine audio callback drains all commands before mixing",
+             "[audio][Engine]") {
+  const EngineConfig config = make_engine_config();
+  EngineStorage storage(Engine::buffer_spec(config));
+  Engine engine(config, storage.buffer());
+
+  const SoundId id = engine.acquire();
+  REQUIRE(!id.is_null());
+  Voice* const voice = engine.voice(id);
+  REQUIRE(voice != nullptr);
+  constexpr std::uint64_t source_frames = 4U;
+  voice->frame_count = source_frames;
+  for (auto& frame : voice->frame_span<PcmFormat::Type::F32, 2>()) {
+    frame = StereoF32{{{0.5F, -0.5F}}};
+  }
+
+  REQUIRE(engine.submit_command(make_command(CommandType::Play, id)));
+  for (std::size_t i = 0; i < Engine::max_commands_per_drain + 1U; ++i) {
+    Command command = make_command(CommandType::SetGain, id);
+    command.set_gain.gain = 0.25F;
+    REQUIRE(engine.submit_command(command));
+  }
+  Command final_gain = make_command(CommandType::SetGain, id);
+  final_gain.set_gain.gain = 0.5F;
+  REQUIRE(engine.submit_command(final_gain));
+
+  alignas(PF_CACHE_LINE_SIZE)
+      std::array<std::byte, StereoF32::size_in_bytes * source_frames>
+          output_bytes;
+  output_bytes.fill(std::byte{0xFF});
+  Engine::audio_callback_for_test()(DeviceHandle{nullptr},
+                                    output_bytes.data(),
+                                    nullptr,
+                                    static_cast<std::uint32_t>(source_frames),
+                                    &engine);
+
+  const auto* const frames = pf::pointer_cast<const StereoF32*>(output_bytes.data());
+  for (std::size_t i = 0; i < source_frames; ++i) {
+    CHECK(frames[i][0] == Catch::Approx(0.25F).margin(1e-6F));
+    CHECK(frames[i][1] == Catch::Approx(-0.25F).margin(1e-6F));
+  }
+  SoundId status_id = id;
+  CHECK(engine.sound_status(status_id) == SoundStatus::NotPlaying);
+}
+
+PF_TEST_CASE("Engine destruction stops active voices and discards pending commands",
+             "[audio][Engine]") {
+  const EngineConfig config = make_engine_config();
+  EngineStorage storage(Engine::buffer_spec(config));
+  {
+    Engine engine(config, storage.buffer());
+    const SoundId id = engine.acquire();
+    REQUIRE(!id.is_null());
+    Voice* const voice = engine.voice(id);
+    REQUIRE(voice != nullptr);
+    voice->frame_count = config.frames_per_voice;
+    voice->looping = true;
+    REQUIRE(engine.submit_command(make_command(CommandType::Play, id)));
+
+    alignas(PF_CACHE_LINE_SIZE) std::array<std::byte, StereoF32::size_in_bytes>
+        output_bytes{};
+    Engine::audio_callback_for_test()(
+        DeviceHandle{nullptr}, output_bytes.data(), nullptr, 1U, &engine);
+    SoundId status_id = id;
+    CHECK(engine.sound_status(status_id) == SoundStatus::Playing);
+    REQUIRE(engine.submit_command(make_command(CommandType::SetGain, id)));
   }
 }

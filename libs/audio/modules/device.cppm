@@ -30,8 +30,8 @@ using DataCallback = void (*)(DeviceHandle,
  *@brief Device settings mirroring miniaudio's native ma_device_config fields
  *
  * format's type, channels, and sample_rate map to playback.format,
- * playback.channels, and sampleRate; period_size_ms maps to
- * periodSizeInMilliseconds. data_callback is invoked through
+ * playback.channels, and sampleRate; period_size_frames maps to
+ * periodSizeInFrames. data_callback is invoked through
  * Device::dispatch_data_ with a DeviceHandle and @p user_data as its last
  * argument. null_backend selects an explicit {Backend::Null} list with a
  * self-managed context. An unset device_id selects the default playback
@@ -39,7 +39,7 @@ using DataCallback = void (*)(DeviceHandle,
  */
 struct DeviceConfig {
   PcmFormat format{};
-  std::uint32_t period_size_ms{0};
+  std::uint32_t period_size_frames{0};
   bool null_backend{false};
   std::optional<DeviceId> device_id{};
   void* user_data{nullptr};
@@ -65,7 +65,7 @@ public:
     native_config.sampleRate = config.format.sample_rate;
     native_config.playback.channels = config.format.channels;
     native_config.playback.format = to_native(config.format);
-    native_config.periodSizeInMilliseconds = config.period_size_ms;
+    native_config.periodSizeInFrames = config.period_size_frames;
     native_config.dataCallback =
         config.data_callback != nullptr ? &Device::dispatch_data_ : &Device::ignore_data_;
     native_config.pUserData = this;

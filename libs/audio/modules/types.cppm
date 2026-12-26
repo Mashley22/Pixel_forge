@@ -132,6 +132,17 @@ frame_size_in_bytes(PcmFormat::Type type, std::uint32_t channels) PF_NOEXCEPT {
 }
 
 /**
+ *@brief Duration of @p frames PCM frames in milliseconds at @p sample_rate Hz
+ */
+[[nodiscard]] constexpr double
+frames_to_milliseconds(std::uint64_t frames, std::uint32_t sample_rate) {
+  constexpr double milliseconds_per_second = 1000.0;
+  PF_REQUIRE(sample_rate > 0);
+  return static_cast<double>(frames) * milliseconds_per_second /
+         static_cast<double>(sample_rate);
+}
+
+/**
  *@brief One interleaved PCM frame with a sample for each channel
  *
  * Layout matches miniaudio's interleaved PCM buffers, so an array of PcmFrame
