@@ -17,6 +17,20 @@ export module PixelForge.audio:types;
 
 import PixelForge.core;
 
+export namespace pf::audio::detail {
+
+template <typename TFrame>
+[[nodiscard]] TFrame*
+frame_array(std::byte* bytes, [[maybe_unused]] std::size_t count) PF_NOEXCEPT {
+#if defined(__cpp_lib_start_lifetime_as) && __cpp_lib_start_lifetime_as >= 202207L
+  return std::start_lifetime_as_array<TFrame>(bytes, count);
+#else
+  return std::launder(pointer_cast<TFrame*>(bytes));
+#endif
+}
+
+}
+
 export namespace pf::audio {
 
 enum class SoundStatus : std::uint8_t { Expired, NotPlaying, Playing };
@@ -173,7 +187,7 @@ struct Voice {
   frame_span() PF_NOEXCEPT {
     using frame_type = PcmFrame<TFormat, TChannels>;
     const std::size_t count = checked_frame_count_<frame_type>();
-    return {frame_array_<frame_type>(data, count), count};
+    return {detail::frame_array<frame_type>(data, count), count};
   }
 
   template <PcmFormat::Type TFormat, std::uint32_t TChannels>
@@ -181,7 +195,7 @@ struct Voice {
   frame_span() const PF_NOEXCEPT {
     using frame_type = PcmFrame<TFormat, TChannels>;
     const std::size_t count = checked_frame_count_<frame_type>();
-    return {frame_array_<frame_type>(data, count), count};
+    return {detail::frame_array<frame_type>(data, count), count};
   }
 
   std::byte* data{nullptr};
@@ -201,16 +215,6 @@ private:
                    std::numeric_limits<std::size_t>::max() / TFrame::size_in_bytes,
                "voice frame count exceeds the addressable buffer size");
     return static_cast<std::size_t>(frame_count);
-  }
-
-  template <typename TFrame>
-  [[nodiscard]] static TFrame*
-  frame_array_(std::byte* bytes, [[maybe_unused]] std::size_t count) PF_NOEXCEPT {
-#if defined(__cpp_lib_start_lifetime_as) && __cpp_lib_start_lifetime_as >= 202207L
-    return std::start_lifetime_as_array<TFrame>(bytes, count);
-#else
-    return std::launder(pointer_cast<TFrame*>(bytes));
-#endif
   }
 };
 
