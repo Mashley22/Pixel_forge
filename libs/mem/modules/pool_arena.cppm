@@ -15,6 +15,7 @@ export module PixelForge.mem:pool_arena;
 
 import PixelForge.core;
 import :align;
+import PixelForge.containers;
 
 namespace pf::mem {
 
@@ -210,29 +211,33 @@ public:
   void
   deallocate(size_type block_idx) PF_NOEXCEPT {
     size_type* const ptr = pointer_cast<size_type*>(resolve(block_idx));
-    for (;;) {
-      size_type head = m_free_head.load(std::memory_order_acquire);
+    bool pushed = false;
+    while (!pushed) {
+      detail::spin_until([&] {
+        size_type head = m_free_head.load(std::memory_order_acquire);
 
-      // the null tag carries the claimed bit, an exhausted pool stays
-      // pushable
-      if (head != null && (head & claimed_bit) != 0) {
-        continue;
-      }
+        // the null tag carries the claimed bit, an exhausted pool stays
+        // pushable
+        if (head != null && (head & claimed_bit) != 0) {
+          return false;
+        }
 
-      // the link write is a relaxed atomic: its ordering comes entirely from
-      // the head CAS protocol below (the release of the successful exchange
-      // publishes it to the popper that claims the head), the atomic access
-      // only makes the sharing visible to the thread sanitizer
-      std::atomic_ref<size_type>(*ptr).store(head == null ? null : index_of(head),
-                                             std::memory_order_relaxed);
-      const size_type generation = head == null ? 0 : generation_of(head);
+        // the link write is a relaxed atomic: its ordering comes entirely from
+        // the head CAS protocol below (the release of the successful exchange
+        // publishes it to the popper that claims the head), the atomic access
+        // only makes the sharing visible to the thread sanitizer
+        std::atomic_ref<size_type>(*ptr).store(head == null ? null : index_of(head),
+                                               std::memory_order_relaxed);
+        const size_type generation = head == null ? 0 : generation_of(head);
 
-      if (m_free_head.compare_exchange_weak(
-              head,
-              tag_idx(bump_generation(generation), block_idx),
-              std::memory_order_acq_rel)) {
-        return;
-      }
+        if (m_free_head.compare_exchange_weak(
+                head,
+                tag_idx(bump_generation(generation), block_idx),
+                std::memory_order_acq_rel)) {
+          pushed = true;
+        }
+        return pushed;
+      });
     }
   }
 
@@ -317,6 +322,10 @@ private:
 
       if ((head & claimed_bit) != 0) {
         // another popper holds the claim, it releases it in bounded steps
+        detail::spin_until([&] {
+          const size_type cur = m_free_head.load(std::memory_order_acquire);
+          return cur == null || (cur & claimed_bit) == 0;
+        });
         continue;
       }
 
@@ -330,18 +339,25 @@ private:
       // a successful exchange leaves the expected holding the unclaimed
       // value, adopt the claim the head now carries
       head = claim;
+      const size_type generation = generation_of(claim);
+      bool released = false;
 
       for (;;) {
-        const size_type next_block_idx = get_next_block_idx_(head_block_idx);
-        const size_type generation = generation_of(claim);
-        const size_type next_head =
-            next_block_idx == null ? null : tag_idx(generation, next_block_idx);
+        detail::spin_until([&] {
+          const size_type next_block_idx = get_next_block_idx_(head_block_idx);
+          const size_type next_head =
+              next_block_idx == null ? null : tag_idx(generation, next_block_idx);
 
-        if (m_free_head.compare_exchange_weak(
-                head, next_head, std::memory_order_acq_rel)) {
+          if (m_free_head.compare_exchange_weak(
+                  head, next_head, std::memory_order_acq_rel)) {
+            released = true;
+            return true;
+          }
+          return head != claim;
+        });
+        if (released) {
           return head_block_idx;
         }
-
         if (head != claim) {
           // unreachable while pushes respect the claim, kept so a future
           // protocol change degrades to a retry instead of a deadlock

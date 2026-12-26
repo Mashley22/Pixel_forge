@@ -1,10 +1,41 @@
 module;
 
 #include <atomic>
+#include <cstdint>
 #include <ranges>
+#include <thread>
 #include <type_traits>
 
+#include <PixelForge/core/macros.hpp>
+
 export module PixelForge.containers:utils.traits;
+
+export namespace pf::detail {
+
+/**
+ *@brief re-checks a predicate a bounded number of times before a thread
+ *  parks, a short spin is cheaper than a park and covers the case where a
+ *  signal is already in flight
+ */
+template <class Predicate>
+void
+spin_until(Predicate&& predicate) PF_NOEXCEPT {
+  using spin_count = std::uint32_t;
+
+  constexpr spin_count spin_limit = 65536;
+  constexpr spin_count yield_interval = 128;
+
+  for (spin_count i = 0; i < spin_limit; ++i) {
+    if (predicate()) {
+      return;
+    }
+    if ((i & yield_interval) == yield_interval) {
+      std::this_thread::yield();
+    }
+  }
+}
+
+}
 
 export namespace pf::adapters {
 

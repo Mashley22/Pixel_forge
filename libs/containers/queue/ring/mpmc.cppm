@@ -3,11 +3,9 @@ module;
 #include <atomic>
 #include <bit>
 #include <cstddef>
-#include <cstdint>
 #include <memory>
 #include <optional>
 #include <ranges>
-#include <thread>
 #include <type_traits>
 #include <utility>
 
@@ -19,33 +17,6 @@ export module PixelForge.containers:mpmcRingQueue;
 import :utils.traits;
 
 import PixelForge.core;
-
-namespace pf::detail {
-
-/**
- *@brief re-checks a predicate a bounded number of times before a thread
- *  parks, a short spin is cheaper than a park and covers the case where a
- *  signal is already in flight
- */
-template <class Predicate>
-void
-spin_until(Predicate&& predicate) PF_NOEXCEPT {
-  using spin_count = std::uint32_t;
-
-  constexpr spin_count spin_limit = 65536;
-
-  for (spin_count i = 0; i < spin_limit; ++i) {
-    if (predicate()) {
-      return;
-    }
-    constexpr spin_count random_num = 128;
-    if ((i & random_num) == random_num) {
-      std::this_thread::yield();
-    }
-  }
-}
-
-}
 
 export namespace pf::adapters {
 
