@@ -22,6 +22,8 @@ using pf::gpu::BufferUsageFlags;
 using pf::gpu::CommandDispatcher;
 using pf::gpu::DescriptorDispatcher;
 using pf::gpu::download;
+using pf::gpu::GroupCount;
+using pf::gpu::GroupSize;
 using pf::gpu::Pipeline;
 using pf::gpu::Shader;
 using pf::gpu::TimelineSemaphore;
@@ -145,19 +147,17 @@ PF_TEST_CASE("compute kernel doubles a storage buffer", "[gpu]") {
   constexpr std::size_t element_count = 64;
   constexpr std::uint64_t data_size = element_count * sizeof(std::uint32_t);
   const auto spirv = load_spirv();
-  const Shader shader{
-      result->device,
-      Shader::Desc{
-          .spirv = spirv, .local_size_x = 64, .local_size_y = 1, .local_size_z = 1}};
+  const Shader shader{result->device,
+                      Shader::Desc{.spirv = spirv, .local_size = GroupSize{.x = 64}}};
   CHECK_FALSE(shader.is_null());
-  CHECK(shader.local_size_x() == 64u);
-  CHECK(shader.local_size_y() == 1u);
-  CHECK(shader.local_size_z() == 1u);
+  CHECK(shader.local_size().x == 64u);
+  CHECK(shader.local_size().y == 1u);
+  CHECK(shader.local_size().z == 1u);
   const Pipeline pipeline{result->device, shader};
   CHECK_FALSE(pipeline.is_null());
-  CHECK(pipeline.local_size_x() == 64u);
-  CHECK(pipeline.local_size_y() == 1u);
-  CHECK(pipeline.local_size_z() == 1u);
+  CHECK(pipeline.local_size().x == 64u);
+  CHECK(pipeline.local_size().y == 1u);
+  CHECK(pipeline.local_size().z == 1u);
 
   constexpr BufferUsageFlags storage_usage =
       BufferUsageFlags(BufferUsageFlagBits::StorageBuffer) |
@@ -207,7 +207,7 @@ PF_TEST_CASE("compute kernel doubles a storage buffer", "[gpu]") {
   descriptors.update(data.buffer, 0, 0);
 
   const auto dispatch_ticket = pf::gpu::dispatch_compute(
-      dispatcher, signal, pipeline, descriptors, data.buffer, 1);
+      dispatcher, signal, pipeline, descriptors, data.buffer, GroupCount{});
   CHECK(dispatch_ticket == 2);
 
   (void) download_staging.buffer.map();
@@ -227,7 +227,7 @@ PF_TEST_CASE("compute kernel doubles a storage buffer", "[gpu]") {
   descriptors.reset();
   descriptors.update(data.buffer, 0, 0);
   const auto repeat_ticket = pf::gpu::dispatch_compute(
-      dispatcher, signal, pipeline, descriptors, data.buffer, 1);
+      dispatcher, signal, pipeline, descriptors, data.buffer, GroupCount{});
   CHECK(repeat_ticket == 4);
   (void) download_staging.buffer.map();
   const auto readback_ticket =
@@ -261,15 +261,14 @@ PF_TEST_CASE("3D compute dispatch doubles a storage buffer", "[gpu]") {
   const auto spirv = load_spirv(PF_GPU_COMPUTE_SHADER_3D_PATH);
   const Shader shader{
       result->device,
-      Shader::Desc{
-          .spirv = spirv, .local_size_x = 4, .local_size_y = 2, .local_size_z = 2}};
-  CHECK(shader.local_size_x() == 4u);
-  CHECK(shader.local_size_y() == 2u);
-  CHECK(shader.local_size_z() == 2u);
+      Shader::Desc{.spirv = spirv, .local_size = GroupSize{.x = 4, .y = 2, .z = 2}}};
+  CHECK(shader.local_size().x == 4u);
+  CHECK(shader.local_size().y == 2u);
+  CHECK(shader.local_size().z == 2u);
   const Pipeline pipeline{result->device, shader};
-  CHECK(pipeline.local_size_x() == 4u);
-  CHECK(pipeline.local_size_y() == 2u);
-  CHECK(pipeline.local_size_z() == 2u);
+  CHECK(pipeline.local_size().x == 4u);
+  CHECK(pipeline.local_size().y == 2u);
+  CHECK(pipeline.local_size().z == 2u);
 
   constexpr BufferUsageFlags storage_usage =
       BufferUsageFlags(BufferUsageFlagBits::StorageBuffer) |
@@ -315,8 +314,12 @@ PF_TEST_CASE("3D compute dispatch doubles a storage buffer", "[gpu]") {
 
   DescriptorDispatcher<1> descriptors{result->device, shader};
   descriptors.update(data.buffer, 0, 0);
-  (void) pf::gpu::dispatch_compute(
-      dispatcher, signal, pipeline, descriptors, data.buffer, 2, 3, 2);
+  (void) pf::gpu::dispatch_compute(dispatcher,
+                                   signal,
+                                   pipeline,
+                                   descriptors,
+                                   data.buffer,
+                                   GroupCount{.x = 2, .y = 3, .z = 2});
 
   (void) download_staging.buffer.map();
   (void) download(dispatcher,
@@ -331,8 +334,12 @@ PF_TEST_CASE("3D compute dispatch doubles a storage buffer", "[gpu]") {
   }
 
 #ifdef PIXELFORGE_REQUIRE_THROWS_ON_FAILURE
-  REQUIRE_PF_REQUIRE_FAIL(pf::gpu::dispatch_compute(
-      dispatcher, signal, pipeline, descriptors, data.buffer, 2, 3, 9));
+  REQUIRE_PF_REQUIRE_FAIL(pf::gpu::dispatch_compute(dispatcher,
+                                                    signal,
+                                                    pipeline,
+                                                    descriptors,
+                                                    data.buffer,
+                                                    GroupCount{.x = 2, .y = 3, .z = 9}));
 #endif
 }
 
@@ -352,28 +359,29 @@ PF_TEST_CASE("compute kernel and dispatch validate their arguments", "[gpu]") {
   }
 
   const auto spirv = load_spirv();
-  REQUIRE_PF_REQUIRE_FAIL(
-      (Shader{result->device, Shader::Desc{.spirv = {}, .local_size_x = 64}}));
-  REQUIRE_PF_REQUIRE_FAIL(
-      (Shader{result->device, Shader::Desc{.spirv = spirv, .local_size_x = 0}}));
-  REQUIRE_PF_REQUIRE_FAIL(
-      (Shader{result->device, Shader::Desc{.spirv = spirv, .local_size_y = 0}}));
-  REQUIRE_PF_REQUIRE_FAIL(
-      (Shader{result->device, Shader::Desc{.spirv = spirv, .local_size_z = 0}}));
+  REQUIRE_PF_REQUIRE_FAIL((Shader{
+      result->device, Shader::Desc{.spirv = {}, .local_size = GroupSize{.x = 64}}}));
+  REQUIRE_PF_REQUIRE_FAIL((Shader{
+      result->device, Shader::Desc{.spirv = spirv, .local_size = GroupSize{.x = 0}}}));
+  REQUIRE_PF_REQUIRE_FAIL((Shader{
+      result->device, Shader::Desc{.spirv = spirv, .local_size = GroupSize{.y = 0}}}));
+  REQUIRE_PF_REQUIRE_FAIL((Shader{
+      result->device, Shader::Desc{.spirv = spirv, .local_size = GroupSize{.z = 0}}}));
   REQUIRE_PF_REQUIRE_FAIL(
       (Shader{result->device, Shader::Desc{.spirv = spirv, .entry_point = ""}}));
   REQUIRE_PF_REQUIRE_FAIL(
       (Shader{result->device, Shader::Desc{.spirv = spirv, .storage_bindings = 0}}));
 
-  Shader shader{result->device, Shader::Desc{.spirv = spirv, .local_size_x = 64}};
+  Shader shader{result->device,
+                Shader::Desc{.spirv = spirv, .local_size = GroupSize{.x = 64}}};
   const Pipeline pipeline{result->device, shader};
   Shader moved_shader{std::move(shader)};
-  CHECK(moved_shader.local_size_x() == 64u);
-  CHECK(moved_shader.local_size_y() == 1u);
-  CHECK(moved_shader.local_size_z() == 1u);
-  CHECK(shader.local_size_x() == 1u);
-  CHECK(shader.local_size_y() == 1u);
-  CHECK(shader.local_size_z() == 1u);
+  CHECK(moved_shader.local_size().x == 64u);
+  CHECK(moved_shader.local_size().y == 1u);
+  CHECK(moved_shader.local_size().z == 1u);
+  CHECK(shader.local_size().x == 1u);
+  CHECK(shader.local_size().y == 1u);
+  CHECK(shader.local_size().z == 1u);
   REQUIRE_PF_REQUIRE_FAIL((Pipeline{result->device, shader}));
   REQUIRE_PF_REQUIRE_FAIL((DescriptorDispatcher<1>{result->device, shader}));
 
@@ -395,25 +403,40 @@ PF_TEST_CASE("compute kernel and dispatch validate their arguments", "[gpu]") {
   TimelineSemaphore signal{result->device};
 
   REQUIRE_PF_REQUIRE_FAIL(pf::gpu::dispatch_compute(
-      dispatcher, signal, pipeline, descriptors, data.buffer, 0));
+      dispatcher, signal, pipeline, descriptors, data.buffer, GroupCount{.x = 0}));
   REQUIRE_PF_REQUIRE_FAIL(pf::gpu::dispatch_compute(
-      dispatcher, signal, pipeline, descriptors, data.buffer, 5));
-  REQUIRE_PF_REQUIRE_FAIL(pf::gpu::dispatch_compute(
-      dispatcher, signal, pipeline, descriptors, data.buffer, 1, 0));
-  REQUIRE_PF_REQUIRE_FAIL(pf::gpu::dispatch_compute(
-      dispatcher, signal, pipeline, descriptors, data.buffer, 1, 1, 0));
-  REQUIRE_PF_REQUIRE_FAIL(pf::gpu::dispatch_compute(
-      dispatcher, signal, pipeline, descriptors, data.buffer, 1, 5));
-  REQUIRE_PF_REQUIRE_FAIL(pf::gpu::dispatch_compute(
-      dispatcher, signal, pipeline, descriptors, data.buffer, 1, 1, 5));
+      dispatcher, signal, pipeline, descriptors, data.buffer, GroupCount{.x = 5}));
   REQUIRE_PF_REQUIRE_FAIL(pf::gpu::dispatch_compute(dispatcher,
                                                     signal,
                                                     pipeline,
                                                     descriptors,
                                                     data.buffer,
-                                                    0xFFFFFFFFu,
-                                                    0xFFFFFFFFu,
-                                                    0xFFFFFFFFu));
+                                                    GroupCount{.x = 1, .y = 0}));
+  REQUIRE_PF_REQUIRE_FAIL(pf::gpu::dispatch_compute(dispatcher,
+                                                    signal,
+                                                    pipeline,
+                                                    descriptors,
+                                                    data.buffer,
+                                                    GroupCount{.x = 1, .y = 1, .z = 0}));
+  REQUIRE_PF_REQUIRE_FAIL(pf::gpu::dispatch_compute(dispatcher,
+                                                    signal,
+                                                    pipeline,
+                                                    descriptors,
+                                                    data.buffer,
+                                                    GroupCount{.x = 1, .y = 5}));
+  REQUIRE_PF_REQUIRE_FAIL(pf::gpu::dispatch_compute(dispatcher,
+                                                    signal,
+                                                    pipeline,
+                                                    descriptors,
+                                                    data.buffer,
+                                                    GroupCount{.x = 1, .y = 1, .z = 5}));
+  REQUIRE_PF_REQUIRE_FAIL(pf::gpu::dispatch_compute(
+      dispatcher,
+      signal,
+      pipeline,
+      descriptors,
+      data.buffer,
+      GroupCount{.x = 0xFFFFFFFFu, .y = 0xFFFFFFFFu, .z = 0xFFFFFFFFu}));
 }
 
 #endif

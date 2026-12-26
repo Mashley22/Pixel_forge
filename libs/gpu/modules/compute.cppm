@@ -22,6 +22,24 @@ import :sync;
 export namespace pf::gpu {
 
 /**
+ *@brief Local workgroup dimensions of a compute shader
+ */
+struct GroupSize {
+  std::uint32_t x{1};
+  std::uint32_t y{1};
+  std::uint32_t z{1};
+};
+
+/**
+ *@brief Number of workgroups dispatched along each axis
+ */
+struct GroupCount {
+  std::uint32_t x{1};
+  std::uint32_t y{1};
+  std::uint32_t z{1};
+};
+
+/**
  *@brief Owning handle to a SPIR-V shader module and its descriptor layout
  *
  * Owns the VkShaderModule created from SPIR-V words and the
@@ -38,9 +56,7 @@ public:
 
   struct Desc {
     std::span<const std::uint32_t> spirv;
-    std::uint32_t local_size_x{1};
-    std::uint32_t local_size_y{1};
-    std::uint32_t local_size_z{1};
+    GroupSize local_size{};
     std::uint32_t storage_bindings{1};
     std::string_view entry_point{"main"};
   };
@@ -51,18 +67,17 @@ public:
    * Storage-buffer bindings are indexed contiguously from 0 up to
    * storage_bindings - 1.
    *
-   *@pre @p device is not null, @p desc.spirv is non-empty, local_size_x/y/z
-   * match the SPIR-V module's LocalSize, storage_bindings is positive and
+   *@pre @p device is not null, @p desc.spirv is non-empty, desc.local_size
+   * matches the SPIR-V module's LocalSize, storage_bindings is positive and
    * at most max_storage_bindings and matches the SPIR-V module's bindings,
    * and @p desc.entry_point is non-empty and shorter than max_entry_point_size
    */
   explicit Shader(const LogicalDevice& device, const Desc& desc)
-    : m_device(device.native_handle()), m_local_size_x(desc.local_size_x),
-      m_local_size_y(desc.local_size_y), m_local_size_z(desc.local_size_z),
+    : m_device(device.native_handle()), m_local_size(desc.local_size),
       m_storage_bindings(desc.storage_bindings) {
     PF_REQUIRE(!device.is_null(), "logical device handle is null");
     PF_REQUIRE(!desc.spirv.empty(), "shader SPIR-V is empty");
-    PF_REQUIRE(desc.local_size_x > 0 && desc.local_size_y > 0 && desc.local_size_z > 0,
+    PF_REQUIRE(desc.local_size.x > 0 && desc.local_size.y > 0 && desc.local_size.z > 0,
                "shader local size is zero");
     PF_REQUIRE(desc.storage_bindings > 0 && desc.storage_bindings <= max_storage_bindings,
                "shader storage binding count is out of range");
@@ -112,9 +127,7 @@ public:
                                        m_shader(other.m_shader),
                                        m_set_layout(other.m_set_layout),
                                        m_entry_point(other.m_entry_point),
-                                       m_local_size_x(other.m_local_size_x),
-                                       m_local_size_y(other.m_local_size_y),
-                                       m_local_size_z(other.m_local_size_z),
+                                       m_local_size(other.m_local_size),
                                        m_storage_bindings(other.m_storage_bindings) {
     other.reset_();
   }
@@ -127,9 +140,7 @@ public:
       m_shader = other.m_shader;
       m_set_layout = other.m_set_layout;
       m_entry_point = other.m_entry_point;
-      m_local_size_x = other.m_local_size_x;
-      m_local_size_y = other.m_local_size_y;
-      m_local_size_z = other.m_local_size_z;
+      m_local_size = other.m_local_size;
       m_storage_bindings = other.m_storage_bindings;
       other.reset_();
     }
@@ -151,19 +162,9 @@ public:
     return m_entry_point.data();
   }
 
-  [[nodiscard]] constexpr std::uint32_t
-  local_size_x() const PF_NOEXCEPT {
-    return m_local_size_x;
-  }
-
-  [[nodiscard]] constexpr std::uint32_t
-  local_size_y() const PF_NOEXCEPT {
-    return m_local_size_y;
-  }
-
-  [[nodiscard]] constexpr std::uint32_t
-  local_size_z() const PF_NOEXCEPT {
-    return m_local_size_z;
+  [[nodiscard]] constexpr GroupSize
+  local_size() const PF_NOEXCEPT {
+    return m_local_size;
   }
 
   [[nodiscard]] constexpr std::uint32_t
@@ -194,9 +195,7 @@ private:
     m_shader = VK_NULL_HANDLE;
     m_set_layout = VK_NULL_HANDLE;
     m_entry_point = {};
-    m_local_size_x = 1;
-    m_local_size_y = 1;
-    m_local_size_z = 1;
+    m_local_size = {};
     m_storage_bindings = 1;
   }
 
@@ -204,9 +203,7 @@ private:
   VkShaderModule m_shader{VK_NULL_HANDLE};
   VkDescriptorSetLayout m_set_layout{VK_NULL_HANDLE};
   std::array<char, max_entry_point_size> m_entry_point{};
-  std::uint32_t m_local_size_x{1};
-  std::uint32_t m_local_size_y{1};
-  std::uint32_t m_local_size_z{1};
+  GroupSize m_local_size{};
   std::uint32_t m_storage_bindings{1};
 };
 
@@ -222,8 +219,7 @@ private:
 class Pipeline {
 public:
   explicit Pipeline(const LogicalDevice& device, const Shader& shader)
-    : m_device(device.native_handle()), m_local_size_x(shader.local_size_x()),
-      m_local_size_y(shader.local_size_y()), m_local_size_z(shader.local_size_z()) {
+    : m_device(device.native_handle()), m_local_size(shader.local_size()) {
     PF_REQUIRE(!device.is_null(), "logical device handle is null");
     PF_REQUIRE(!shader.is_null(), "shader handle is null");
 
@@ -273,9 +269,7 @@ public:
   Pipeline(Pipeline&& other) PF_NOEXCEPT : m_device(other.m_device),
                                            m_pipeline_layout(other.m_pipeline_layout),
                                            m_pipeline(other.m_pipeline),
-                                           m_local_size_x(other.m_local_size_x),
-                                           m_local_size_y(other.m_local_size_y),
-                                           m_local_size_z(other.m_local_size_z) {
+                                           m_local_size(other.m_local_size) {
     other.reset_();
   }
 
@@ -286,9 +280,7 @@ public:
       m_device = other.m_device;
       m_pipeline_layout = other.m_pipeline_layout;
       m_pipeline = other.m_pipeline;
-      m_local_size_x = other.m_local_size_x;
-      m_local_size_y = other.m_local_size_y;
-      m_local_size_z = other.m_local_size_z;
+      m_local_size = other.m_local_size;
       other.reset_();
     }
     return *this;
@@ -304,19 +296,9 @@ public:
     return m_pipeline;
   }
 
-  [[nodiscard]] constexpr std::uint32_t
-  local_size_x() const PF_NOEXCEPT {
-    return m_local_size_x;
-  }
-
-  [[nodiscard]] constexpr std::uint32_t
-  local_size_y() const PF_NOEXCEPT {
-    return m_local_size_y;
-  }
-
-  [[nodiscard]] constexpr std::uint32_t
-  local_size_z() const PF_NOEXCEPT {
-    return m_local_size_z;
+  [[nodiscard]] constexpr GroupSize
+  local_size() const PF_NOEXCEPT {
+    return m_local_size;
   }
 
   [[nodiscard]] constexpr bool
@@ -341,17 +323,13 @@ private:
     m_device = VK_NULL_HANDLE;
     m_pipeline_layout = VK_NULL_HANDLE;
     m_pipeline = VK_NULL_HANDLE;
-    m_local_size_x = 1;
-    m_local_size_y = 1;
-    m_local_size_z = 1;
+    m_local_size = {};
   }
 
   VkDevice m_device{VK_NULL_HANDLE};
   VkPipelineLayout m_pipeline_layout{VK_NULL_HANDLE};
   VkPipeline m_pipeline{VK_NULL_HANDLE};
-  std::uint32_t m_local_size_x{1};
-  std::uint32_t m_local_size_y{1};
-  std::uint32_t m_local_size_z{1};
+  GroupSize m_local_size{};
 };
 
 /**
@@ -536,10 +514,9 @@ private:
  *@pre @p dispatcher is not null and has no pending commands, @p signal is
  * not null, @p pipeline, @p descriptors and @p buffer are not null,
  * @p descriptors was created from the same shader as @p pipeline and its set
- * was bound to @p buffer, group counts are positive, and
- * group_count_x * group_count_y * group_count_z * pipeline.local_size_x() *
- * pipeline.local_size_y() * pipeline.local_size_z() does not exceed
- * buffer.size_bytes()
+ * was bound to @p buffer, group_count components are positive, and
+ * the product of all components of group_count and pipeline.local_size()
+ * does not exceed buffer.size_bytes()
  */
 [[nodiscard]] TimelineSemaphore::ticket_t
 dispatch_compute(CommandDispatcher<1>& dispatcher,
@@ -547,9 +524,7 @@ dispatch_compute(CommandDispatcher<1>& dispatcher,
                  const Pipeline& pipeline,
                  const DescriptorDispatcher<1>& descriptors,
                  const Buffer& buffer,
-                 std::uint32_t group_count_x,
-                 std::uint32_t group_count_y = 1,
-                 std::uint32_t group_count_z = 1);
+                 GroupCount group_count);
 
 } // namespace pf::gpu
 
@@ -561,9 +536,7 @@ dispatch_compute(CommandDispatcher<1>& dispatcher,
                  const Pipeline& pipeline,
                  const DescriptorDispatcher<1>& descriptors,
                  const Buffer& buffer,
-                 std::uint32_t group_count_x,
-                 std::uint32_t group_count_y,
-                 std::uint32_t group_count_z) {
+                 GroupCount group_count) {
   PF_REQUIRE(!dispatcher.is_null(), "command dispatcher is null");
   PF_REQUIRE(!signal.is_null(), "timeline semaphore handle is null");
   PF_REQUIRE(!pipeline.is_null(), "pipeline handle is null");
@@ -571,15 +544,15 @@ dispatch_compute(CommandDispatcher<1>& dispatcher,
   VkDescriptorSet set = descriptors.native_set(0);
   PF_REQUIRE(set != VK_NULL_HANDLE, "descriptor set handle is null");
   PF_REQUIRE(!buffer.is_null(), "buffer handle is null");
-  PF_REQUIRE(group_count_x > 0 && group_count_y > 0 && group_count_z > 0,
+  PF_REQUIRE(group_count.x > 0 && group_count.y > 0 && group_count.z > 0,
              "compute group count is zero");
-  const std::array<std::uint64_t, 6> factors{
-      static_cast<std::uint64_t>(pipeline.local_size_x()),
-      static_cast<std::uint64_t>(pipeline.local_size_y()),
-      static_cast<std::uint64_t>(pipeline.local_size_z()),
-      static_cast<std::uint64_t>(group_count_x),
-      static_cast<std::uint64_t>(group_count_y),
-      static_cast<std::uint64_t>(group_count_z)};
+  const GroupSize local_size = pipeline.local_size();
+  const std::array<std::uint64_t, 6> factors{static_cast<std::uint64_t>(local_size.x),
+                                             static_cast<std::uint64_t>(local_size.y),
+                                             static_cast<std::uint64_t>(local_size.z),
+                                             static_cast<std::uint64_t>(group_count.x),
+                                             static_cast<std::uint64_t>(group_count.y),
+                                             static_cast<std::uint64_t>(group_count.z)};
   std::uint64_t invocations = 1;
   for (const std::uint64_t factor : factors) {
     if (factor == 0) {
@@ -626,7 +599,7 @@ dispatch_compute(CommandDispatcher<1>& dispatcher,
                             &set,
                             0,
                             nullptr);
-    vkCmdDispatch(command, group_count_x, group_count_y, group_count_z);
+    vkCmdDispatch(command, group_count.x, group_count.y, group_count.z);
 
     const VkBufferMemoryBarrier shader_to_transfer{
         VK_STRUCTURE_TYPE_BUFFER_MEMORY_BARRIER,
