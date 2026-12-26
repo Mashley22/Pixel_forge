@@ -31,16 +31,6 @@ export constexpr std::size_t block_size = PIXELFORGE_FAST_LOG_BACKEND_BLOCK_SIZE
 static_assert(std::has_single_bit(block_size),
               "PIXELFORGE_FAST_LOG_BACKEND_BLOCK_SIZE must be a power of two");
 
-inline std::atomic<std::uint64_t> g_sequence_counter{0};
-
-export [[nodiscard]] std::uint64_t
-next_sequence() PF_NOEXCEPT;
-
-export [[nodiscard]] std::uint64_t
-next_sequence() PF_NOEXCEPT {
-  return g_sequence_counter.fetch_add(1, std::memory_order_relaxed) + 1;
-}
-
 static_assert(sizeof(time_point_t) == sizeof(std::uint64_t));
 
 PF_TEST_EXPORT
@@ -59,14 +49,13 @@ struct Header {
   }
 
   time_point_t time{};
-  std::uint64_t seq{};
   std::uint32_t id{};
   std::uint16_t size{0};
   Level level{Level::Debug};
   Status status{single};
 };
 
-constexpr size_type expected_header_size = 24;
+constexpr size_type expected_header_size = 16;
 constexpr size_type expected_header_alignment = 8;
 
 static_assert(sizeof(Header) == expected_header_size);
@@ -189,14 +178,7 @@ public:
   // NOTE: the status is stored as given, no fragment bookkeeping; record
   // splitting with real fragment flags is the logger's job
   [[nodiscard]] constexpr size_type
-  add_record(const Record& record) {
-    return add_record(record, next_sequence(), Header::single);
-  }
-
-  [[nodiscard]] constexpr size_type
-  add_record(const Record& record,
-             std::uint64_t seq,
-             Header::Status status = Header::single) {
+  add_record(const Record& record, Header::Status status = Header::single) {
     PF_REQUIRE(record.msg.size() > 0);
     constexpr size_type iota = 64;
     const size_type remaining = max_remaining_payload_capacity();
@@ -221,7 +203,6 @@ public:
 
     *static_cast<Header*>(new_payload) = Header{
         .time = record.time,
-        .seq = seq,
         .id = record.id,
         .size = static_cast<std::uint16_t>(std::min(record.msg.size(), remaining)),
         .level = record.level,

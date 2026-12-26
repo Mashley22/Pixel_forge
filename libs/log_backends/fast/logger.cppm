@@ -28,9 +28,8 @@ namespace pf::log::fast_backend {
  *
  * @note Drop policy: logging never blocks the producer. On pool exhaustion
  *       the affected record is dropped, counted once via
- *       @ref records_dropped, and leaves a gap in the record stream: its
- *       sequence number is consumed and already published fragments never
- *       see their last fragment
+ *       @ref records_dropped, and leaves a gap in the record stream:
+ *       already published fragments never see their last fragment
  */
 export class Logger {
 public:
@@ -194,8 +193,6 @@ public:
     PF_REQUIRE(!record.msg.empty());
     if (record.level < min_level) return;
 
-    const std::uint64_t seq = next_sequence();
-
     const char* pos = record.msg.data();
     size_type left = record.msg.size();
     bool first_fragment = true;
@@ -234,7 +231,7 @@ public:
       }
 
       const size_type written =
-          m_current->add_record(fragment, seq, static_cast<Header::Status>(bits));
+          m_current->add_record(fragment, static_cast<Header::Status>(bits));
       // the fragment fits the measured capacity, add_record cannot reject it
       PF_REQUIRE_ASSUME(written == chunk);
 
