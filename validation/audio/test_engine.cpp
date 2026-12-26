@@ -710,6 +710,71 @@ PF_TEST_CASE("AudioThreadContext applies voice and global commands", "[audio][En
   CHECK(!slot->is_playing());
 }
 
+PF_TEST_CASE("AudioThreadContext Release stops an active voice and frees its slot",
+             "[audio][Engine]") {
+  AudioThreadHarness h;
+  h.play(2U);
+  h.play(5U);
+  h.play(1U);
+  check_active_list(h.ctx, h.pool, {1U, 5U, 2U});
+
+  const SoundId released = h.ids[5];
+  h.ctx.process_command(h.pool, make_command(CommandType::Release, released));
+  check_active_list(h.ctx, h.pool, {1U, 2U});
+  CHECK(active_slot(h.pool, 5U)->status(released.generation) == SoundStatus::Expired);
+  CHECK(h.pool.slot(released) == nullptr);
+
+  const SoundId reused = h.pool.acquire();
+  REQUIRE(!reused.is_null());
+  CHECK(reused.slot == 5U);
+  CHECK(reused.generation != released.generation);
+  CHECK(active_slot(h.pool, 5U)->status(reused.generation) == SoundStatus::NotPlaying);
+}
+
+PF_TEST_CASE("AudioThreadContext Release handles active list head and tail",
+             "[audio][Engine]") {
+  AudioThreadHarness h;
+  h.play(0U);
+  h.play(2U);
+  h.play(4U);
+  check_active_list(h.ctx, h.pool, {4U, 2U, 0U});
+
+  h.ctx.process_command(h.pool, make_command(CommandType::Release, h.ids[4]));
+  check_active_list(h.ctx, h.pool, {2U, 0U});
+  h.ctx.process_command(h.pool, make_command(CommandType::Release, h.ids[0]));
+  check_active_list(h.ctx, h.pool, {2U});
+  CHECK(active_slot(h.pool, 2U)->is_playing());
+}
+
+PF_TEST_CASE("AudioThreadContext Release frees an idle voice and ignores stale handles",
+             "[audio][Engine]") {
+  AudioThreadHarness h;
+  const SoundId released = h.ids[3];
+  h.ctx.process_command(h.pool, make_command(CommandType::Release, released));
+  CHECK(h.pool.slot(released) == nullptr);
+
+  const SoundId reused = h.pool.acquire();
+  REQUIRE(reused.slot == 3U);
+  CHECK(reused.generation != released.generation);
+
+  h.ctx.process_command(h.pool, make_command(CommandType::Play, released));
+  check_active_list(h.ctx, h.pool, {});
+  h.ctx.process_command(h.pool, make_command(CommandType::Release, released));
+  CHECK(h.pool.slot(reused) != nullptr);
+  CHECK(active_slot(h.pool, 3U)->status(reused.generation) == SoundStatus::NotPlaying);
+
+  h.ctx.process_command(h.pool, make_command(CommandType::Play, reused));
+  check_active_list(h.ctx, h.pool, {3U});
+  h.ctx.process_command(h.pool, make_command(CommandType::Release, reused));
+  check_active_list(h.ctx, h.pool, {});
+  CHECK(h.pool.slot(reused) == nullptr);
+
+  h.ctx.process_command(h.pool, make_command(CommandType::Release, reused));
+  const SoundId after_double_release = h.pool.acquire();
+  CHECK(after_double_release.slot == 3U);
+  CHECK(h.pool.acquire().is_null());
+}
+
 PF_TEST_CASE("AudioThreadContext mixes one voice with voice and global gain",
              "[audio][Engine]") {
   AudioThreadHarness h;

@@ -457,6 +457,10 @@ public:
     case CommandType::SetLooping:
       slot->voice.looping = command.set_looping.looping;
       return;
+    case CommandType::Release:
+      stop_playing_(voice_pool, slot);
+      (void) voice_pool.release(command.id);
+      return;
     case CommandType::SetGlobalGain:
       std::unreachable();
     default:

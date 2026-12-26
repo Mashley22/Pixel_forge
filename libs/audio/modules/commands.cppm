@@ -41,7 +41,9 @@ enum class CommandType : std::uint8_t {
   SetGain,
   Seek,
   SetLooping,
-  SetGlobalGain
+  SetGlobalGain,
+  // Stop playback, invalidate the handle, and return the slot to the free list
+  Release
 };
 
 /**
