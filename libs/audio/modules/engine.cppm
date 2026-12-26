@@ -622,32 +622,19 @@ public:
   }
 
   /**
-   *@brief Audio-thread-only bounded command drain
+   *@brief Device audio callback; @p user_data must point to an Engine
    */
-  void
-  drain_commands() PF_NOEXCEPT {
-    const std::size_t count = std::min(m_command_queue.size(), max_commands_per_drain);
-    if (count == 0) return;
-
-    std::array<Command, max_commands_per_drain> buffer;
-    const std::span<Command> batch{buffer.data(), count};
-    if (!m_command_queue.try_pop_range(batch)) return;
-
-    for (const Command& command : batch) {
-      m_audio_trd_ctx.process_command(m_voice_pool, command);
-    }
-  }
-
-  /**
-   *@brief Drain pending commands and play all active sounds into @p output
-   *
-   * Audio-thread-only; @p output holds interleaved frames in format() aligned
-   * to the frame type.
-   */
-  void
-  play_all(Buffer output) PF_NOEXCEPT {
-    drain_commands();
-    m_audio_trd_ctx.mix_all(m_voice_pool, m_device.format(), output);
+  static void
+  audio_callback(DeviceHandle,
+                 void* output,
+                 const void*,
+                 std::uint32_t frame_count,
+                 void* user_data) PF_NOEXCEPT {
+    auto* const self = static_cast<Engine*>(user_data);
+    const PcmFormat format = self->format();
+    const std::size_t frame_bytes = frame_size_in_bytes(format.type, format.channels);
+    self->play_all_(Buffer::from(pointer_cast<std::byte*>(output),
+                                 static_cast<std::size_t>(frame_count) * frame_bytes));
   }
 
   [[nodiscard]] SoundId
@@ -699,6 +686,34 @@ public:
   }
 
 private:
+  /**
+   *@brief Audio-thread-only drain of all pending commands in bounded batches
+   */
+  void
+  drain_commands_() PF_NOEXCEPT {
+    while (m_command_queue.size() > 0) {
+      const std::size_t count = std::min(m_command_queue.size(), max_commands_per_drain);
+      std::array<Command, max_commands_per_drain> buffer;
+      const std::span<Command> batch{buffer.data(), count};
+      if (!m_command_queue.try_pop_range(batch)) return;
+
+      for (const Command& command : batch) {
+        m_audio_trd_ctx.process_command(m_voice_pool, command);
+      }
+    }
+  }
+
+  /**
+   *@brief Drain all pending commands and play all active sounds into @p output
+   *
+   * @p output holds interleaved frames in format() aligned to the frame type.
+   */
+  void
+  play_all_(Buffer output) PF_NOEXCEPT {
+    drain_commands_();
+    m_audio_trd_ctx.mix_all(m_voice_pool, m_device.format(), output);
+  }
+
   adapters::MPSCRingQueue<Command> m_command_queue;
   AudioThreadContext m_audio_trd_ctx;
   VoicePool m_voice_pool;
