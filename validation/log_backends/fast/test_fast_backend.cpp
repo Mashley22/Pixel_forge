@@ -33,7 +33,6 @@ require_same_payloads(const Block& lhs, const Block& rhs) {
   while (true) {
     REQUIRE(l != r);
     REQUIRE(l->time == r->time);
-    REQUIRE(l->seq == r->seq);
     REQUIRE(l->id == r->id);
     REQUIRE(l->size == r->size);
     REQUIRE(l->level == r->level);
@@ -61,7 +60,6 @@ fill_block(Block& block) {
   record.msg = "beta";
   REQUIRE(block.add_record(
               record,
-              99,
               static_cast<Header::Status>(
                   pf::Flag<Header::Status>(Header::Status::FirstFragment).val() |
                   pf::Flag<Header::Status>(Header::Status::LastFragment).val())) ==
@@ -229,7 +227,7 @@ PF_TEST_CASE("Block truncates an oversized record", "[log][backends][fast]") {
 
 PF_TEST_CASE("Block add_record overload stores header fields", "[log][backends][fast]") {
   // pins Header layout; capacity math depends on sizeof(Header)
-  REQUIRE(sizeof(Header) == 24);
+  REQUIRE(sizeof(Header) == 16);
   REQUIRE(alignof(Header) == 8);
   REQUIRE(static_cast<std::uint8_t>(Header::Status::LastInBlock) == 0b001);
   REQUIRE(static_cast<std::uint8_t>(Header::Status::FirstFragment) == 0b010);
@@ -240,8 +238,6 @@ PF_TEST_CASE("Block add_record overload stores header fields", "[log][backends][
   std::memset(buffer.data(), 0, buffer.size());
   Block& block = *std::construct_at(pf::pointer_cast<Block*>(buffer.data()));
 
-  std::uint64_t seq = 1;
-
   pf::log::Record record;
   record.time = {};
   record.level = pf::log::Level::Info;
@@ -249,32 +245,26 @@ PF_TEST_CASE("Block add_record overload stores header fields", "[log][backends][
   record.msg = "first";
   const std::size_t first =
       block.add_record(record,
-                       seq++,
                        static_cast<Header::Status>(
                            pf::Flag<Header::Status>(Header::Status::FirstFragment).val() |
                            pf::Flag<Header::Status>(Header::Status::LastInBlock).val()));
   REQUIRE(first == record.msg.size());
 
   record.msg = "second";
-  const std::size_t second = block.add_record(record, seq++, Header::single);
+  const std::size_t second = block.add_record(record, Header::single);
   REQUIRE(second == record.msg.size());
 
-  // delegation: record.id -> id, single
   record.msg = "third";
-  const std::size_t third = block.add_record(record, seq++, Header::single);
+  const std::size_t third = block.add_record(record, Header::single);
   REQUIRE(third == record.msg.size());
 
   const Payload* payload = block.first();
   REQUIRE(payload->id == 9);
-  REQUIRE(payload->seq > 0);
-  const std::uint64_t seq1 = payload->seq;
   REQUIRE(payload->status == Header::Status::FirstFragment);
   REQUIRE(!payload->is_last());
 
   payload = payload->next();
   REQUIRE(payload->id == 9);
-  REQUIRE(payload->seq > seq1);
-  const std::uint64_t seq2 = payload->seq;
   REQUIRE(payload->status ==
           (static_cast<Header::Status>(
               pf::Flag<Header::Status>(Header::Status::FirstFragment).val() |
@@ -283,7 +273,6 @@ PF_TEST_CASE("Block add_record overload stores header fields", "[log][backends][
 
   payload = payload->next();
   REQUIRE(payload->id == 9);
-  REQUIRE(payload->seq > seq2);
   REQUIRE(payload->status == Header::single);
   REQUIRE(payload->is_last());
 }
@@ -584,7 +573,6 @@ PF_TEST_CASE("Logger log appends and stores header fields", "[log][backends][fas
   REQUIRE(payload->level == record.level);
   REQUIRE(payload->id == record.id);
   REQUIRE(payload->size == record.msg.size());
-  REQUIRE(payload->seq > 0);
   REQUIRE(payload->status == Header::single);
   REQUIRE(payload->is_last());
   REQUIRE(std::string_view(payload->data().data(), payload->data().size()) == record.msg);
@@ -624,7 +612,6 @@ PF_TEST_CASE("Logger log splits records across sealed blocks", "[log][backends][
 
   const Payload* payload = published->first();
   REQUIRE(payload->size == 5);
-  REQUIRE(payload->seq > 0);
   REQUIRE(std::string_view(payload->data().data(), payload->data().size()) == "first");
   // LAST_IN_BLOCK moved to the appended fragment
   REQUIRE(payload->status ==
@@ -634,10 +621,9 @@ PF_TEST_CASE("Logger log splits records across sealed blocks", "[log][backends][
   REQUIRE(!payload->is_last());
 
   payload = payload->next();
+  REQUIRE(published->first()->next() == payload);
   REQUIRE(payload->is_last());
   REQUIRE(payload->size == remaining);
-  REQUIRE(payload->seq > published->first()->seq);
-  const std::uint64_t split_seq = payload->seq;
   REQUIRE(payload->status ==
           static_cast<Header::Status>(
               pf::Flag<Header::Status>(Header::Status::FirstFragment).val() |
@@ -648,7 +634,6 @@ PF_TEST_CASE("Logger log splits records across sealed blocks", "[log][backends][
   // the last fragment sits in the fresh current block, unsealed
   REQUIRE(logger.current_block() != nullptr);
   const Payload* last = logger.current_block()->first();
-  REQUIRE(last->seq == split_seq);
   REQUIRE(last->size == tail.size());
   REQUIRE(last->status ==
           static_cast<Header::Status>(
