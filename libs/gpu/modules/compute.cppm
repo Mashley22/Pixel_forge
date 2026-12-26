@@ -514,9 +514,7 @@ private:
  *@pre @p dispatcher is not null and has no pending commands, @p signal is
  * not null, @p pipeline, @p descriptors and @p buffer are not null,
  * @p descriptors was created from the same shader as @p pipeline and its set
- * was bound to @p buffer, group_count components are positive, and
- * the product of all components of group_count and pipeline.local_size()
- * does not exceed buffer.size_bytes()
+ * was bound to @p buffer, and group_count components are positive
  */
 [[nodiscard]] TimelineSemaphore::ticket_t
 dispatch_compute(CommandDispatcher<1>& dispatcher,
@@ -546,25 +544,6 @@ dispatch_compute(CommandDispatcher<1>& dispatcher,
   PF_REQUIRE(!buffer.is_null(), "buffer handle is null");
   PF_REQUIRE(group_count.x > 0 && group_count.y > 0 && group_count.z > 0,
              "compute group count is zero");
-  const GroupSize local_size = pipeline.local_size();
-  const std::array<std::uint64_t, 6> factors{static_cast<std::uint64_t>(local_size.x),
-                                             static_cast<std::uint64_t>(local_size.y),
-                                             static_cast<std::uint64_t>(local_size.z),
-                                             static_cast<std::uint64_t>(group_count.x),
-                                             static_cast<std::uint64_t>(group_count.y),
-                                             static_cast<std::uint64_t>(group_count.z)};
-  std::uint64_t invocations = 1;
-  for (const std::uint64_t factor : factors) {
-    if (factor == 0) {
-      continue;
-    }
-    const bool fits = invocations <= buffer.size_bytes() / factor;
-    PF_REQUIRE(fits, "compute dispatch exceeds buffer capacity");
-    if (!fits) {
-      break;
-    }
-    invocations *= factor;
-  }
 
   dispatcher.reset();
   dispatcher.record([&](VkCommandBuffer command) {

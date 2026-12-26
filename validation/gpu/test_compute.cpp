@@ -332,15 +332,6 @@ PF_TEST_CASE("3D compute dispatch doubles a storage buffer", "[gpu]") {
   for (std::size_t i = 0; i < output.size(); ++i) {
     CHECK(output[i] == input[i] * 2u);
   }
-
-#ifdef PIXELFORGE_REQUIRE_THROWS_ON_FAILURE
-  REQUIRE_PF_REQUIRE_FAIL(pf::gpu::dispatch_compute(dispatcher,
-                                                    signal,
-                                                    pipeline,
-                                                    descriptors,
-                                                    data.buffer,
-                                                    GroupCount{.x = 2, .y = 3, .z = 9}));
-#endif
 }
 
 #ifdef PIXELFORGE_REQUIRE_THROWS_ON_FAILURE
@@ -404,8 +395,6 @@ PF_TEST_CASE("compute kernel and dispatch validate their arguments", "[gpu]") {
 
   REQUIRE_PF_REQUIRE_FAIL(pf::gpu::dispatch_compute(
       dispatcher, signal, pipeline, descriptors, data.buffer, GroupCount{.x = 0}));
-  REQUIRE_PF_REQUIRE_FAIL(pf::gpu::dispatch_compute(
-      dispatcher, signal, pipeline, descriptors, data.buffer, GroupCount{.x = 5}));
   REQUIRE_PF_REQUIRE_FAIL(pf::gpu::dispatch_compute(dispatcher,
                                                     signal,
                                                     pipeline,
@@ -418,25 +407,6 @@ PF_TEST_CASE("compute kernel and dispatch validate their arguments", "[gpu]") {
                                                     descriptors,
                                                     data.buffer,
                                                     GroupCount{.x = 1, .y = 1, .z = 0}));
-  REQUIRE_PF_REQUIRE_FAIL(pf::gpu::dispatch_compute(dispatcher,
-                                                    signal,
-                                                    pipeline,
-                                                    descriptors,
-                                                    data.buffer,
-                                                    GroupCount{.x = 1, .y = 5}));
-  REQUIRE_PF_REQUIRE_FAIL(pf::gpu::dispatch_compute(dispatcher,
-                                                    signal,
-                                                    pipeline,
-                                                    descriptors,
-                                                    data.buffer,
-                                                    GroupCount{.x = 1, .y = 1, .z = 5}));
-  REQUIRE_PF_REQUIRE_FAIL(pf::gpu::dispatch_compute(
-      dispatcher,
-      signal,
-      pipeline,
-      descriptors,
-      data.buffer,
-      GroupCount{.x = 0xFFFFFFFFu, .y = 0xFFFFFFFFu, .z = 0xFFFFFFFFu}));
 }
 
 #endif
