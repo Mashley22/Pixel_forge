@@ -4,7 +4,6 @@
 #include <memory>
 #include <span>
 #include <tuple>
-#include <type_traits>
 #include <utility>
 
 #include <catch2/catch_test_macros.hpp>
@@ -17,11 +16,11 @@ import PixelForge.core;
 
 using pf::RequireFail;
 
-using pf::audio::CPcmFormat;
 using pf::audio::dispatch_pcm_format;
 using pf::audio::frame_size_in_bytes;
 using pf::audio::mix_into;
 using pf::audio::mix_into_unclipped;
+using pf::audio::pcm_sample_t;
 using pf::audio::PcmFormat;
 using pf::audio::PcmFrame;
 using pf::audio::supported_pcm_channel_counts;
@@ -29,7 +28,7 @@ using pf::audio::supported_pcm_channel_counts;
 namespace {
 
 template <PcmFormat::Type TFormat>
-constexpr typename CPcmFormat<TFormat, 1U>::sample_type
+constexpr pcm_sample_t<TFormat>
 silence_for() {
   if constexpr (TFormat == PcmFormat::Type::U8) {
     return 128U;
@@ -43,7 +42,7 @@ silence_for() {
 }
 
 template <PcmFormat::Type TFormat>
-constexpr typename CPcmFormat<TFormat, 1U>::sample_type
+constexpr pcm_sample_t<TFormat>
 sample_for(std::uint8_t index) {
   if constexpr (TFormat == PcmFormat::Type::U8) {
     return static_cast<std::uint8_t>(128U + index);
@@ -71,7 +70,7 @@ template <PcmFormat::Type TFormat, std::uint32_t TChannels>
 void
 check_clipped_mix(const PcmFormat& format) {
   using frame_type = PcmFrame<TFormat, TChannels>;
-  using sample_type = typename frame_type::sample_type;
+  using sample_type = pcm_sample_t<TFormat>;
 
   std::array<std::byte, frame_type::size_in_bytes * 2U> dst_bytes{};
   std::array<std::byte, frame_type::size_in_bytes * 2U> src_bytes{};
@@ -91,7 +90,7 @@ check_clipped_mix(const PcmFormat& format) {
 
   const std::size_t mixed = dispatch_pcm_format(
       format,
-      [](auto, std::span<frame_type> out, std::span<const frame_type> in) {
+      []<PcmFormat::Type F, std::uint32_t C>(auto out, auto in) {
         return mix_into(out, in, 1.0F);
       },
       dst,
@@ -120,7 +119,7 @@ check_unclipped_f32_mix(const PcmFormat& format) {
       frame[ch] = 0.75F;
   }
 
-  dispatch_pcm_format(format, [&](auto) {
+  dispatch_pcm_format(format, [&]<PcmFormat::Type F, std::uint32_t C> {
     mix_into_unclipped(dst, std::span<const frame_type>(src), 1.0F);
   });
   for (const auto& frame : dst) {
@@ -164,38 +163,7 @@ check_channel_case(const PcmFormat& format) {
 
 } // namespace
 
-PF_TEST_CASE("CPcmFormat describes compile-time PCM layouts", "[audio]") {
-  using U8Mono = CPcmFormat<PcmFormat::Type::U8, 1U>;
-  using S16Stereo = CPcmFormat<PcmFormat::Type::S16, 2U>;
-  using S32Quad = CPcmFormat<PcmFormat::Type::S32, 4U>;
-  using F32Surround = CPcmFormat<PcmFormat::Type::F32, 6U>;
-
-  STATIC_REQUIRE(U8Mono::format_type == PcmFormat::Type::U8);
-  STATIC_REQUIRE(U8Mono::channel_count == 1U);
-  STATIC_REQUIRE(std::is_same_v<U8Mono::sample_type, std::uint8_t>);
-  STATIC_REQUIRE(std::is_same_v<U8Mono::frame_type, PcmFrame<PcmFormat::Type::U8, 1U>>);
-  STATIC_REQUIRE(U8Mono::frame_type::size_in_bytes ==
-                 frame_size_in_bytes(PcmFormat::Type::U8, 1U));
-
-  STATIC_REQUIRE(std::is_same_v<S16Stereo::sample_type, std::int16_t>);
-  STATIC_REQUIRE(S16Stereo::frame_type::size_in_bytes ==
-                 frame_size_in_bytes(PcmFormat::Type::S16, 2U));
-  STATIC_REQUIRE(std::is_same_v<S32Quad::sample_type, std::int32_t>);
-  STATIC_REQUIRE(S32Quad::frame_type::size_in_bytes ==
-                 frame_size_in_bytes(PcmFormat::Type::S32, 4U));
-  STATIC_REQUIRE(std::is_same_v<F32Surround::sample_type, float>);
-  STATIC_REQUIRE(F32Surround::frame_type::size_in_bytes ==
-                 frame_size_in_bytes(PcmFormat::Type::F32, 6U));
-
-  constexpr PcmFormat runtime = F32Surround::to_runtime(44100U);
-  CHECK(runtime.type == PcmFormat::Type::F32);
-  CHECK(runtime.channels == 6U);
-  CHECK(runtime.sample_rate == 44100U);
-  CHECK(U8Mono::to_runtime() == PcmFormat{.type = PcmFormat::Type::U8, .channels = 1U});
-  SUCCEED();
-}
-
-PF_TEST_CASE("dispatch_pcm_format selects the matching CPcmFormat and forwards arguments",
+PF_TEST_CASE("dispatch_pcm_format selects the matching format and forwards arguments",
              "[audio]") {
   constexpr std::array<PcmFormat::Type, 4> types{PcmFormat::Type::U8,
                                                  PcmFormat::Type::S16,
@@ -207,12 +175,8 @@ PF_TEST_CASE("dispatch_pcm_format selects the matching CPcmFormat and forwards a
       const std::uint32_t extra = 7U;
       const auto result = dispatch_pcm_format(
           format,
-          [&](auto tag, std::uint32_t value) {
-            using tag_type = decltype(tag);
-            return std::tuple{static_cast<PcmFormat::Type>(tag_type::format_type),
-                              tag_type::channel_count,
-                              tag_type::frame_type::size_in_bytes,
-                              value};
+          []<PcmFormat::Type F, std::uint32_t C>(std::uint32_t value) {
+            return std::tuple{F, C, frame_size_in_bytes(F, C), value};
           },
           extra);
       CHECK(std::get<0>(result) == type);
@@ -236,7 +200,7 @@ PF_TEST_CASE("dispatch_pcm_format drives mix_into and mix_into_unclipped", "[aud
 }
 
 PF_TEST_CASE("dispatch_pcm_format fails on unsupported format types", "[audio]") {
-  const auto fail = [](auto) {};
+  const auto fail = []<PcmFormat::Type, std::uint32_t> {};
   REQUIRE_PF_REQUIRE_FAIL(dispatch_pcm_format(
       PcmFormat{.type = PcmFormat::Type::Unknown, .channels = 2U}, fail));
   REQUIRE_PF_REQUIRE_FAIL(dispatch_pcm_format(
@@ -250,14 +214,26 @@ PF_TEST_CASE("dispatch_pcm_format forwards move-only arguments", "[audio]") {
   auto sink = std::make_unique<std::uint32_t>(5U);
   const auto result = dispatch_pcm_format(
       format,
-      [](auto, std::unique_ptr<std::uint32_t> value) { return *value; },
+      []<PcmFormat::Type, std::uint32_t>(std::unique_ptr<std::uint32_t> value) {
+        return *value;
+      },
       std::move(sink));
   CHECK(result == 5U);
   CHECK(sink == nullptr);
 }
 
+PF_TEST_CASE("dispatch_pcm_format forwards lvalue references", "[audio]") {
+  const PcmFormat format{.type = PcmFormat::Type::S16, .channels = 4U};
+  std::uint32_t value = 3U;
+  dispatch_pcm_format(
+      format,
+      []<PcmFormat::Type, std::uint32_t>(std::uint32_t& out) { out += 4U; },
+      value);
+  CHECK(value == 7U);
+}
+
 PF_TEST_CASE("dispatch_pcm_format fails on unsupported channel counts", "[audio]") {
-  const auto fail = [](auto) {};
+  const auto fail = []<PcmFormat::Type, std::uint32_t> {};
   for (const std::uint32_t channels : {0U, 3U, 5U, 7U, 9U, 32U}) {
     REQUIRE_PF_REQUIRE_FAIL(dispatch_pcm_format(
         PcmFormat{.type = PcmFormat::Type::F32, .channels = channels}, fail));

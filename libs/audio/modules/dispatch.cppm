@@ -3,8 +3,6 @@ module;
 #include <array>
 #include <cstddef>
 #include <cstdint>
-#include <functional>
-#include <type_traits>
 #include <utility>
 
 #include <PixelForge/core/macros.hpp>
@@ -26,18 +24,18 @@ namespace pf::audio::detail {
 
 template <typename TFn, typename... TArgs>
 using pcm_dispatch_result_t =
-    std::invoke_result_t<TFn,
-                         CPcmFormat<PcmFormat::Type::U8, supported_pcm_channel_counts[0]>,
-                         TArgs...>;
+    decltype(std::declval<TFn>().template
+             operator()<PcmFormat::Type::U8, supported_pcm_channel_counts[0]>(
+                 std::declval<TArgs>()...));
 
 template <PcmFormat::Type TFormat, std::size_t TIndex, typename TFn, typename... TArgs>
 pcm_dispatch_result_t<TFn, TArgs...>
 dispatch_channels(std::uint32_t channels, TFn&& fn, TArgs&&... args) PF_NOEXCEPT {
   if constexpr (TIndex < supported_pcm_channel_counts.size()) {
     if (channels == supported_pcm_channel_counts[TIndex]) {
-      return std::invoke(std::forward<TFn>(fn),
-                         CPcmFormat<TFormat, supported_pcm_channel_counts[TIndex]>{},
-                         std::forward<TArgs>(args)...);
+      return std::forward<TFn>(fn)
+          .template operator()<TFormat, supported_pcm_channel_counts[TIndex]>(
+              std::forward<TArgs>(args)...);
     }
     return dispatch_channels<TFormat, TIndex + 1>(
         channels, std::forward<TFn>(fn), std::forward<TArgs>(args)...);
@@ -52,12 +50,13 @@ dispatch_channels(std::uint32_t channels, TFn&& fn, TArgs&&... args) PF_NOEXCEPT
 export namespace pf::audio {
 
 /**
- *@brief Invoke @p fn with a CPcmFormat tag matching the runtime @p format
+ *@brief Invoke @p fn with compile-time format and channel arguments matching @p format
  *
- * @p fn must accept CPcmFormat<TFormat, TChannels> as its first argument and
- * return the same type for every supported layout; any additional arguments
- * are forwarded. Callables and arguments must not throw in release builds.
- * Unsupported format types and channel counts fail through PF_REQUIRE.
+ * @p fn must provide a template call operator taking
+ * `<PcmFormat::Type, std::uint32_t>` and return the same type for every supported
+ * layout; any additional arguments are forwarded. Callables and arguments must
+ * not throw in release builds. Unsupported format types and channel counts fail
+ * through PF_REQUIRE.
  */
 template <typename TFn, typename... TArgs>
 detail::pcm_dispatch_result_t<TFn, TArgs...>
