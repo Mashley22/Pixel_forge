@@ -23,5 +23,6 @@ target_cxx_modules_public(PixelForge_audio
   modules/device.cppm
   modules/decoder.cppm
   modules/engine.cppm
+  modules/sound.cppm
   audio.cppm
 )

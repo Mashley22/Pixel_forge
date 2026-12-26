@@ -684,7 +684,7 @@ public:
   }
 
   SoundStatus
-  sound_status(SoundId& id) const PF_NOEXCEPT {
+  sound_status(const SoundId& id) const PF_NOEXCEPT {
     PF_REQUIRE(id.slot < m_voice_pool.capacity());
     return m_voice_pool.slot(id.slot)->status(id.generation);
   }
