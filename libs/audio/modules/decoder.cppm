@@ -95,6 +95,16 @@ public:
     return m_format;
   }
 
+  [[nodiscard]] ma_decoder*
+  native_handle() PF_NOEXCEPT {
+    return &m_decoder;
+  }
+
+  [[nodiscard]] const ma_decoder*
+  native_handle() const PF_NOEXCEPT {
+    return &m_decoder;
+  }
+
 private:
   void
   resolve_format_() {

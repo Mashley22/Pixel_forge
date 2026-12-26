@@ -16,15 +16,19 @@
 
 #ifdef _MSC_VER
 #define PF_PURE_FUNC
+#define PF_CONST_FUNC __declspec(restrict)
 #elif defined(__GNUC__) || defined(__clang__)
 #define PF_PURE_FUNC __attribute__((pure))
+#define PF_CONST_FUNC __attribute__((const))
 #endif
 
 #ifdef _MSC_VER
+#define PF_CACHE_LINE_ALIGN_FUNC __declspec(align(PF_CACHE_LINE_SIZE))
 #define PF_NOINLINE_FUNC __declspec(noinline)
 #define PF_NOINLINE_CACHE_LINE_ALIGN_FUNC \
   __declspec(align(PF_CACHE_LINE_SIZE)) __declspec(noinline)
 #elif defined(__GNUC__) || defined(__clang__)
+#define PF_CACHE_LINE_ALIGN_FUNC __attribute__((aligned(PF_CACHE_LINE_SIZE)))
 #define PF_NOINLINE_FUNC __attribute__((noinline))
 #define PF_NOINLINE_CACHE_LINE_ALIGN_FUNC \
   __attribute__((noinline, aligned(PF_CACHE_LINE_SIZE)))
@@ -98,6 +102,13 @@
     PF_ASSUME(expr);                                                          \
   } while (0)
 
+#define PF_READONLY_VAR(type, name, accessor_name, default_val) \
+private:                                                        \
+  type name{default_val};                                       \
+                                                                \
+public:                                                         \
+  [[nodiscard]] constexpr const type& accessor_name() const PF_NOEXCEPT { return name; }
+
 #ifdef _MSC_VER
 #define PF_FUNC_INFO __FUNCSIG__
 #elif defined(__GNUC__) || defined(__clang__)
@@ -122,6 +133,14 @@
 #define PF_DELETE_MOVE_CONSTRUCTOR(__type) \
   __type(__type&&) = delete;               \
   __type& operator=(__type&&) = delete
+
+#define PF_DEFAULT_COPY_CONSTRUCTOR(__type) \
+  __type(const __type&) = default;          \
+  __type& operator=(const __type&) = default
+
+#define PF_DEFAULT_MOVE_CONSTRUCTOR(__type) \
+  __type(__type&&) = default;               \
+  __type& operator=(__type&&) = default
 
 #ifdef PIXELFORGE_TEST
 #define PF_TEST_EXPORT export
