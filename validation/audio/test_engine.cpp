@@ -2,8 +2,6 @@
 #include <atomic>
 #include <cstddef>
 #include <cstdint>
-#include <limits>
-#include <optional>
 #include <span>
 #include <thread>
 #include <type_traits>
@@ -24,7 +22,6 @@ using pf::RequireFail;
 using pf::audio::AudioThreadContext;
 using pf::audio::Command;
 using pf::audio::CommandType;
-using pf::audio::invalid_generation;
 using pf::audio::PcmFormat;
 using pf::audio::PcmFrame;
 using pf::audio::SoundId;
@@ -39,7 +36,6 @@ namespace {
 constexpr std::size_t pool_capacity = 8;
 constexpr std::size_t frames_per_slot = 8;
 constexpr std::size_t frame_bytes = 16;
-constexpr std::uint32_t invalid_slot = std::numeric_limits<std::uint32_t>::max();
 using StereoF32 = PcmFrame<PcmFormat::Type::F32, 2>;
 
 struct PoolStorage {
@@ -64,14 +60,15 @@ check_active_list(AudioThreadContext& ctx,
                   VoicePool& pool,
                   const std::vector<std::uint32_t>& expected) {
   if (expected.empty()) {
-    CHECK(ctx.head() == invalid_slot);
+    CHECK(ctx.head() == SoundId::invalid_slot);
     return;
   }
   CHECK(ctx.head() == expected.front());
   for (std::size_t i = 0; i < expected.size(); ++i) {
     VoiceSlot* const slot = active_slot(pool, expected[i]);
-    const std::uint32_t prev = i == 0 ? invalid_slot : expected[i - 1];
-    const std::uint32_t next = i + 1 < expected.size() ? expected[i + 1] : invalid_slot;
+    const std::uint32_t prev = i == 0 ? SoundId::invalid_slot : expected[i - 1];
+    const std::uint32_t next =
+        i + 1 < expected.size() ? expected[i + 1] : SoundId::invalid_slot;
     CHECK(slot->prev == prev);
     CHECK(slot->next == next);
   }
@@ -93,9 +90,8 @@ struct AudioThreadHarness {
 
   AudioThreadHarness() {
     for (auto& id : ids) {
-      const auto acquired = pool.acquire();
-      REQUIRE(acquired.has_value());
-      id = *acquired;
+      id = pool.acquire();
+      REQUIRE(!id.is_null());
     }
   }
 
@@ -152,7 +148,7 @@ PF_TEST_CASE("VoiceSlot inherits Ticket state starting not playing at generation
 
   VoiceSlot mutable_slot{};
   const std::uint32_t generation = mutable_slot.try_acquire();
-  REQUIRE(generation != invalid_generation);
+  REQUIRE(generation != SoundId::invalid_generation);
   CHECK(mutable_slot.generation() == generation);
   CHECK(!mutable_slot.is_playing());
   CHECK(mutable_slot.status(generation) == SoundStatus::NotPlaying);
@@ -160,7 +156,7 @@ PF_TEST_CASE("VoiceSlot inherits Ticket state starting not playing at generation
   CHECK(static_cast<const Ticket&>(mutable_slot).is_playing());
   CHECK(static_cast<const Ticket&>(mutable_slot).status(generation) ==
         SoundStatus::Playing);
-  CHECK(mutable_slot.status(invalid_generation) == SoundStatus::Expired);
+  CHECK(mutable_slot.status(SoundId::invalid_generation) == SoundStatus::Expired);
   CHECK(mutable_slot.mark_as_stopped_playing());
   CHECK(mutable_slot.status(generation) == SoundStatus::NotPlaying);
   CHECK(mutable_slot.release(generation));
@@ -176,7 +172,7 @@ PF_TEST_CASE("Ticket status covers expired, not playing and playing states",
   CHECK(ticket.status(1U) == SoundStatus::Expired);
 
   const std::uint32_t generation = ticket.try_acquire();
-  REQUIRE(generation != invalid_generation);
+  REQUIRE(generation != SoundId::invalid_generation);
   CHECK(ticket.status(generation) == SoundStatus::NotPlaying);
 
   REQUIRE(ticket.start_playing());
@@ -202,13 +198,13 @@ PF_TEST_CASE("Ticket bumps generation on acquire without claiming playback",
   CHECK(ticket.generation() == 0U);
 
   const std::uint32_t first = ticket.try_acquire();
-  REQUIRE(first != invalid_generation);
+  REQUIRE(first != SoundId::invalid_generation);
   CHECK(first == 1U);
   CHECK(ticket.generation() == first);
   CHECK(!ticket.is_playing());
 
   const std::uint32_t second = ticket.try_acquire();
-  REQUIRE(second != invalid_generation);
+  REQUIRE(second != SoundId::invalid_generation);
   CHECK(second == 2U);
   CHECK(ticket.generation() == second);
   CHECK(!ticket.is_playing());
@@ -226,7 +222,7 @@ PF_TEST_CASE("Ticket start_playing claims playback once and preserves generation
 
   Ticket ticket;
   const std::uint32_t generation = ticket.try_acquire();
-  REQUIRE(generation != invalid_generation);
+  REQUIRE(generation != SoundId::invalid_generation);
   CHECK(!ticket.is_playing());
 
   CHECK(ticket.start_playing());
@@ -245,7 +241,7 @@ PF_TEST_CASE(
   CHECK(!ticket.is_playing());
 
   const std::uint32_t generation = ticket.try_acquire();
-  REQUIRE(generation != invalid_generation);
+  REQUIRE(generation != SoundId::invalid_generation);
   CHECK(!ticket.mark_as_stopped_playing());
   CHECK(ticket.generation() == generation);
 
@@ -261,7 +257,7 @@ PF_TEST_CASE("Ticket playback flags interoperate with release and try_acquire",
              "[audio][Ticket]") {
   Ticket ticket;
   const std::uint32_t first = ticket.try_acquire();
-  REQUIRE(first != invalid_generation);
+  REQUIRE(first != SoundId::invalid_generation);
 
   REQUIRE(ticket.start_playing());
   CHECK(!ticket.release(first));
@@ -288,7 +284,7 @@ PF_TEST_CASE("Ticket concurrent playback toggles preserve release generation bum
   constexpr std::size_t playback_iterations = 10000;
   Ticket ticket;
   const std::uint32_t initial = ticket.try_acquire();
-  REQUIRE(initial != invalid_generation);
+  REQUIRE(initial != SoundId::invalid_generation);
 
   std::atomic<std::size_t> starts{0};
   std::atomic<std::size_t> stops{0};
@@ -330,7 +326,7 @@ PF_TEST_CASE("Ticket concurrent playback toggles preserve release generation bum
 PF_TEST_CASE("Ticket release validates generation and bumps it", "[audio][VoicePool]") {
   Ticket ticket;
   const std::uint32_t first = ticket.try_acquire();
-  REQUIRE(first != invalid_generation);
+  REQUIRE(first != SoundId::invalid_generation);
   CHECK(!ticket.release(0U));
   CHECK(ticket.generation() == first);
 
@@ -350,42 +346,43 @@ PF_TEST_CASE(
 
   std::vector<SoundId> ids;
   for (std::size_t i = 0; i < pool_capacity; ++i) {
-    const auto id = pool.acquire();
-    REQUIRE(id.has_value());
-    CHECK(id->slot == i);
-    CHECK(id->generation == 1U);
-    ids.push_back(*id);
+    const SoundId id = pool.acquire();
+    REQUIRE(!id.is_null());
+    CHECK(id.slot == i);
+    CHECK(id.generation == 1U);
+    ids.push_back(id);
   }
-  CHECK(!pool.acquire().has_value());
+  CHECK(pool.acquire().is_null());
+  CHECK(pool.acquire() == SoundId{SoundId::invalid_slot, SoundId::invalid_generation});
 
   CHECK(!pool.release(SoundId{.slot = 0U, .generation = 999U}));
-  CHECK(!pool.acquire().has_value());
+  CHECK(pool.acquire().is_null());
 
   CHECK(pool.release(ids[0]));
-  const auto reused = pool.acquire();
-  REQUIRE(reused.has_value());
-  CHECK(reused->slot == 0U);
-  CHECK(reused->generation == 3U);
-  CHECK(!pool.acquire().has_value());
+  const SoundId reused = pool.acquire();
+  REQUIRE(!reused.is_null());
+  CHECK(reused.slot == 0U);
+  CHECK(reused.generation == 3U);
+  CHECK(pool.acquire().is_null());
 
   CHECK(!pool.release(ids[0]));
-  CHECK(!pool.acquire().has_value());
+  CHECK(pool.acquire().is_null());
 
-  CHECK(pool.release(*reused));
-  const auto reused_again = pool.acquire();
-  REQUIRE(reused_again.has_value());
-  CHECK(reused_again->slot == 0U);
-  CHECK(reused_again->generation == 5U);
-  CHECK(!pool.acquire().has_value());
+  CHECK(pool.release(reused));
+  const SoundId reused_again = pool.acquire();
+  REQUIRE(!reused_again.is_null());
+  CHECK(reused_again.slot == 0U);
+  CHECK(reused_again.generation == 5U);
+  CHECK(pool.acquire().is_null());
 }
 
 PF_TEST_CASE("VoicePool derives record geometry from caller-provided storage",
              "[audio][VoicePool]") {
   PoolStorage storage;
   VoicePool pool(storage.buffer(), pool_capacity, frames_per_slot, frame_bytes);
-  const auto id = pool.acquire();
-  REQUIRE(id.has_value());
-  CHECK(id->slot == 0U);
+  const SoundId id = pool.acquire();
+  REQUIRE(!id.is_null());
+  CHECK(id.slot == 0U);
 
   CHECK(pool.capacity() == pool_capacity);
   CHECK(pool.frames_per_slot() == frames_per_slot);
@@ -419,9 +416,9 @@ PF_TEST_CASE("VoicePool concurrent acquires return unique slots", "[audio][Voice
   for (std::size_t t = 0; t < thread_count; ++t) {
     threads[t] = std::thread([&, t] {
       for (;;) {
-        const auto id = pool.acquire();
-        if (!id.has_value()) break;
-        acquired[t].push_back(*id);
+        const SoundId id = pool.acquire();
+        if (id.is_null()) break;
+        acquired[t].push_back(id);
       }
     });
   }
@@ -455,9 +452,9 @@ PF_TEST_CASE("VoicePool concurrent acquire/release churn keeps handles unique",
   for (std::size_t t = 0; t < thread_count; ++t) {
     threads[t] = std::thread([&] {
       for (std::size_t i = 0; i < iterations; ++i) {
-        const auto id = pool.acquire();
-        if (!id.has_value()) continue;
-        if (id->slot >= pool_capacity || id->generation == 0U || !pool.release(*id)) {
+        const SoundId id = pool.acquire();
+        if (id.is_null()) continue;
+        if (id.slot >= pool_capacity || id.generation == 0U || !pool.release(id)) {
           failures.fetch_add(1, std::memory_order::relaxed);
         } else {
           successes.fetch_add(1, std::memory_order::relaxed);
@@ -475,12 +472,12 @@ PF_TEST_CASE("VoicePool concurrent acquire/release churn keeps handles unique",
 PF_TEST_CASE("VoicePool slots expose read-only voice properties", "[audio][VoicePool]") {
   PoolStorage storage;
   VoicePool pool(storage.buffer(), pool_capacity, frames_per_slot, frame_bytes);
-  const auto id = pool.acquire();
-  REQUIRE(id.has_value());
+  const SoundId id = pool.acquire();
+  REQUIRE(!id.is_null());
 
   const VoicePool& const_pool = pool;
-  static_assert(std::is_same_v<decltype(const_pool.slot(*id)), const VoiceSlot*>);
-  const VoiceSlot* slot = const_pool.slot(*id);
+  static_assert(std::is_same_v<decltype(const_pool.slot(id)), const VoiceSlot*>);
+  const VoiceSlot* slot = const_pool.slot(id);
   REQUIRE(slot != nullptr);
   CHECK(slot->voice.data == storage.bytes.data() + PF_CACHE_LINE_SIZE);
   CHECK(slot->voice.frame_count == 0U);
@@ -493,17 +490,17 @@ PF_TEST_CASE("VoicePool slot voice writes are visible through a const slot",
              "[audio][VoicePool]") {
   PoolStorage storage;
   VoicePool pool(storage.buffer(), pool_capacity, frames_per_slot, frame_bytes);
-  const auto id = pool.acquire();
-  REQUIRE(id.has_value());
+  const SoundId id = pool.acquire();
+  REQUIRE(!id.is_null());
 
-  static_assert(std::is_same_v<decltype(pool.slot(*id)), VoiceSlot*>);
-  Voice* voice = &pool.slot(*id)->voice;
+  static_assert(std::is_same_v<decltype(pool.slot(id)), VoiceSlot*>);
+  Voice* voice = &pool.slot(id)->voice;
   voice->frame_count = 4800U;
   voice->current_frame = 120U;
   voice->gain = 0.5F;
   voice->looping = true;
 
-  const VoiceSlot* view = std::as_const(pool).slot(*id);
+  const VoiceSlot* view = std::as_const(pool).slot(id);
   REQUIRE(view != nullptr);
   CHECK(view->voice.data == voice->data);
   CHECK(view->voice.frame_count == 4800U);
@@ -516,18 +513,18 @@ PF_TEST_CASE("VoicePool slot returns nullptr on stale generations",
              "[audio][VoicePool]") {
   PoolStorage storage;
   VoicePool pool(storage.buffer(), pool_capacity, frames_per_slot, frame_bytes);
-  const auto id = pool.acquire();
-  REQUIRE(id.has_value());
+  const SoundId id = pool.acquire();
+  REQUIRE(!id.is_null());
 
-  CHECK(pool.slot(SoundId{.slot = id->slot, .generation = 0U}) == nullptr);
+  CHECK(pool.slot(SoundId{.slot = id.slot, .generation = 0U}) == nullptr);
 
-  REQUIRE(pool.release(*id));
-  const auto reused = pool.acquire();
-  REQUIRE(reused.has_value());
-  CHECK(reused->generation != id->generation);
+  REQUIRE(pool.release(id));
+  const SoundId reused = pool.acquire();
+  REQUIRE(!reused.is_null());
+  CHECK(reused.generation != id.generation);
 
-  CHECK(pool.slot(*id) == nullptr);
-  const VoiceSlot* reused_slot = pool.slot(*reused);
+  CHECK(pool.slot(id) == nullptr);
+  const VoiceSlot* reused_slot = pool.slot(reused);
   REQUIRE(reused_slot != nullptr);
   CHECK(reused_slot->voice.gain == 1.0F);
 }
@@ -539,7 +536,7 @@ PF_TEST_CASE("VoicePool slot requires in-range slots", "[audio][VoicePool]") {
   const SoundId out_of_range{.slot = pool_capacity, .generation = 1U};
   REQUIRE_PF_REQUIRE_FAIL(pool.slot(out_of_range));
 
-  const SoundId max_slot{.slot = invalid_slot, .generation = 1U};
+  const SoundId max_slot{.slot = SoundId::invalid_slot, .generation = 1U};
   REQUIRE_PF_REQUIRE_FAIL(pool.slot(max_slot));
 }
 
@@ -550,9 +547,9 @@ PF_TEST_CASE("each voice slot owns distinct frame data immediately behind it",
 
   std::vector<SoundId> ids;
   for (std::size_t i = 0; i < pool_capacity; ++i) {
-    const auto id = pool.acquire();
-    REQUIRE(id.has_value());
-    ids.push_back(*id);
+    const SoundId id = pool.acquire();
+    REQUIRE(!id.is_null());
+    ids.push_back(id);
   }
 
   for (const auto& id : ids) {
@@ -596,20 +593,20 @@ PF_TEST_CASE("frame storage rounds capacity to cache lines and checks generation
   alignas(PF_CACHE_LINE_SIZE) std::array<std::byte, slots * expected_stride>
       bytes_storage{};
   VoicePool pool(pf::Buffer::from(bytes_storage), slots, frames, bytes);
-  const auto id = pool.acquire();
-  REQUIRE(id.has_value());
+  const SoundId id = pool.acquire();
+  REQUIRE(!id.is_null());
 
   CHECK(pool.stride() == expected_stride);
   CHECK(pool.frame_bytes_per_slot() == frames * bytes);
-  CHECK(pool.frame_data(*id).size() == frames * bytes);
-  CHECK(pool.frame_span<PcmFormat::Type::F32, 3>(*id).size() == frames);
+  CHECK(pool.frame_data(id).size() == frames * bytes);
+  CHECK(pool.frame_span<PcmFormat::Type::F32, 3>(id).size() == frames);
 
-  const SoundId stale{.slot = id->slot, .generation = 0U};
+  const SoundId stale{.slot = id.slot, .generation = 0U};
   const SoundId out_of_range{.slot = slots, .generation = 1U};
   REQUIRE_PF_REQUIRE_FAIL(pool.frame_data(stale));
   REQUIRE_PF_REQUIRE_FAIL(pool.frame_data(out_of_range));
   REQUIRE_PF_REQUIRE_FAIL((pool.frame_span<PcmFormat::Type::F32, 3>(stale)));
-  REQUIRE_PF_REQUIRE_FAIL((pool.frame_span<PcmFormat::Type::F32, 4>(*id)));
+  REQUIRE_PF_REQUIRE_FAIL((pool.frame_span<PcmFormat::Type::F32, 4>(id)));
 }
 
 // The playing bit has no public setter, so the !is_playing() requirement in
@@ -728,7 +725,8 @@ PF_TEST_CASE("AudioThreadContext mixes one voice with voice and global gain",
   std::array<StereoF32, 4> output{};
   for (auto& frame : output)
     frame = StereoF32{{{0.1F, 0.2F}}};
-  CHECK(h.ctx.mix_into(h.pool, slot, std::span<StereoF32>(output)) == invalid_slot);
+  CHECK(h.ctx.mix_into(h.pool, slot, std::span<StereoF32>(output)) ==
+        SoundId::invalid_slot);
 
   for (const auto& frame : output) {
     CHECK(frame[0] == Catch::Approx(0.2F).margin(1e-6F));
@@ -752,7 +750,8 @@ PF_TEST_CASE("AudioThreadContext loops voice frames until output is filled",
   write_frames(slot, src);
 
   std::array<StereoF32, 6> output{};
-  CHECK(h.ctx.mix_into(h.pool, slot, std::span<StereoF32>(output)) == invalid_slot);
+  CHECK(h.ctx.mix_into(h.pool, slot, std::span<StereoF32>(output)) ==
+        SoundId::invalid_slot);
   for (std::size_t i = 0; i < output.size(); ++i) {
     CHECK(output[i] == src[i % src.size()]);
   }
@@ -809,17 +808,19 @@ PF_TEST_CASE("AudioThreadContext stops zero-frame voices and clamps gain",
   write_frames(slot, std::array<StereoF32, 1>{StereoF32{{{0.8F, -0.8F}}}});
 
   std::array<StereoF32, 1> output{};
-  CHECK(h.ctx.mix_into(h.pool, slot, std::span<StereoF32>(output)) == invalid_slot);
+  CHECK(h.ctx.mix_into(h.pool, slot, std::span<StereoF32>(output)) ==
+        SoundId::invalid_slot);
   CHECK(output[0] == StereoF32{{{1.0F, -1.0F}}});
   CHECK(!slot->is_playing());
-  CHECK(h.ctx.head() == invalid_slot);
+  CHECK(h.ctx.head() == SoundId::invalid_slot);
 
   activate_voice(h, 0U, 0U, 1.0F, true);
   output[0] = StereoF32{};
-  CHECK(h.ctx.mix_into(h.pool, slot, std::span<StereoF32>(output)) == invalid_slot);
+  CHECK(h.ctx.mix_into(h.pool, slot, std::span<StereoF32>(output)) ==
+        SoundId::invalid_slot);
   CHECK(output[0] == StereoF32{});
   CHECK(!slot->is_playing());
-  CHECK(h.ctx.head() == invalid_slot);
+  CHECK(h.ctx.head() == SoundId::invalid_slot);
 }
 
 PF_TEST_CASE("AudioThreadContext mix_into rejects null slots and overlarge sources",
@@ -854,16 +855,17 @@ PF_TEST_CASE("AudioThreadContext mix_into handles integer frames and empty outpu
     data[i] = src[i];
 
   std::array<StereoS16, 2> output{};
-  CHECK(h.ctx.mix_into(h.pool, slot, std::span<StereoS16>(output)) == invalid_slot);
+  CHECK(h.ctx.mix_into(h.pool, slot, std::span<StereoS16>(output)) ==
+        SoundId::invalid_slot);
   CHECK(output[0] == StereoS16{{{250, -250}}});
   CHECK(output[1] == StereoS16{{{500, -500}}});
   CHECK(!slot->is_playing());
-  CHECK(h.ctx.head() == invalid_slot);
+  CHECK(h.ctx.head() == SoundId::invalid_slot);
 
   activate_voice(h, 0U, 0U);
-  CHECK(h.ctx.mix_into(h.pool, slot, std::span<StereoS16>()) == invalid_slot);
+  CHECK(h.ctx.mix_into(h.pool, slot, std::span<StereoS16>()) == SoundId::invalid_slot);
   CHECK(!slot->is_playing());
-  CHECK(h.ctx.head() == invalid_slot);
+  CHECK(h.ctx.head() == SoundId::invalid_slot);
 }
 
 PF_TEST_CASE("AudioThreadContext stops a middle active slot via mix_into",
@@ -900,7 +902,7 @@ PF_TEST_CASE("AudioThreadContext accumulates F32 voices unclipped until the last
   CHECK(output[0][1] == Catch::Approx(-1.3F).margin(1e-6F));
 
   CHECK(h.ctx.mix_into(h.pool, active_slot(h.pool, 1U), std::span<StereoF32>(output)) ==
-        invalid_slot);
+        SoundId::invalid_slot);
   CHECK(output[0][0] == Catch::Approx(0.5F).margin(1e-6F));
   CHECK(output[0][1] == Catch::Approx(-0.5F).margin(1e-6F));
 }

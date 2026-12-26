@@ -1,7 +1,10 @@
 module;
 
 #include <cstdint>
+#include <limits>
 #include <type_traits>
+
+#include <PixelForge/core/macros.hpp>
 
 export module PixelForge.audio:commands;
 
@@ -13,8 +16,17 @@ export namespace pf::audio {
  *@brief Stable handle identifying a voice slot; generation invalidates stale handles
  */
 struct SoundId {
+  static constexpr std::uint32_t invalid_slot = std::numeric_limits<std::uint32_t>::max();
+  static constexpr std::uint32_t invalid_generation =
+      std::numeric_limits<std::uint32_t>::max();
+
   std::uint32_t slot{};
   std::uint32_t generation{};
+
+  [[nodiscard]] constexpr bool
+  is_null() const PF_NOEXCEPT {
+    return slot == invalid_slot || generation == invalid_generation;
+  }
 
   bool
   operator==(const SoundId&) const = default;
