@@ -981,3 +981,25 @@ PF_TEST_CASE("AudioThreadContext mix_all rejects invalid formats and output size
   CHECK(active_slot(h.pool, 0U)->is_playing());
   check_active_list(h.ctx, h.pool, {0U});
 }
+
+PF_TEST_CASE("Voice frame_span matches VoicePool frame_span for the same slot",
+             "[audio][Voice]") {
+  PoolStorage storage;
+  VoicePool pool(storage.buffer(), pool_capacity, frames_per_slot, frame_bytes);
+  const auto id = pool.acquire();
+  REQUIRE(id.has_value());
+
+  Voice& voice = pool.slot(*id)->voice;
+  voice.frame_count = frames_per_slot;
+  for (std::size_t i = 0; i < frames_per_slot; ++i) {
+    voice.frame_span<PcmFormat::Type::F32, 2>()[i] =
+        StereoF32{{{static_cast<float>(i), -static_cast<float>(i)}}};
+  }
+
+  const auto frames = pool.frame_span<PcmFormat::Type::F32, 2>(*id);
+  REQUIRE(frames.size() == frames_per_slot);
+  for (std::size_t i = 0; i < frames.size(); ++i) {
+    CHECK(frames[i][0] == static_cast<float>(i));
+    CHECK(frames[i][1] == -static_cast<float>(i));
+  }
+}
