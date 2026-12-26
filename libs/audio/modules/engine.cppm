@@ -22,6 +22,7 @@ import PixelForge.containers;
 
 import :types;
 import :mix;
+import :dispatch;
 import :commands;
 import :device;
 
@@ -533,6 +534,48 @@ public:
     return next;
   }
 
+  /**
+   *@brief Mix all active voices into @p output, starting from silence
+   *
+   * Audio-thread-only. @p output holds interleaved frames in @p format and must
+   * be aligned to the frame type.
+   */
+  void
+  mix_all(VoicePool& pool, const PcmFormat& format, Buffer output) PF_NOEXCEPT {
+    const std::size_t frame_bytes = frame_size_in_bytes(format.type, format.channels);
+    PF_REQUIRE(frame_bytes > 0);
+    PF_REQUIRE(output.size % frame_bytes == 0);
+    const std::size_t frame_count = output.size / frame_bytes;
+
+    dispatch_pcm_format(format, [&]<PcmFormat::Type TFormat, std::uint32_t TChannels>() {
+      using frame_type = PcmFrame<TFormat, TChannels>;
+      PF_REQUIRE(frame_count == 0 ||
+                 (output.data != nullptr &&
+                  pointer_cast<std::uintptr_t>(output.data) % alignof(frame_type) == 0));
+      if (frame_count == 0) return;
+#if defined(__cpp_lib_start_lifetime_as) && __cpp_lib_start_lifetime_as >= 202207L
+      const std::span<frame_type> frames{
+          std::start_lifetime_as_array<frame_type>(output.data, frame_count),
+          frame_count};
+#else
+      const std::span<frame_type> frames{
+          std::launder(pointer_cast<frame_type*>(output.data)), frame_count};
+#endif
+      if constexpr (TFormat == PcmFormat::Type::U8) {
+        constexpr std::byte u8_silence{128};
+        std::ranges::fill(std::span<std::byte>(output.data, output.size), u8_silence);
+      } else {
+        std::ranges::fill(std::span<std::byte>(output.data, output.size), std::byte{0});
+      }
+      std::uint32_t index = m_head;
+      while (index != invalid_slot) {
+        PF_REQUIRE(index < pool.capacity());
+        VoiceSlot* const slot = pool.slot(index);
+        index = mix_into(pool, slot, frames);
+      }
+    });
+  }
+
 private:
   std::uint32_t m_head{invalid_slot};
   float m_global_gain{1.0F};
@@ -596,6 +639,18 @@ public:
     for (const Command& command : batch) {
       m_audio_trd_ctx.process_command(m_voice_pool, command);
     }
+  }
+
+  /**
+   *@brief Drain pending commands and play all active sounds into @p output
+   *
+   * Audio-thread-only; @p output holds interleaved frames in format() aligned
+   * to the frame type.
+   */
+  void
+  play_all(Buffer output) PF_NOEXCEPT {
+    drain_commands();
+    m_audio_trd_ctx.mix_all(m_voice_pool, m_device.format(), output);
   }
 
   [[nodiscard]] std::optional<SoundId>
