@@ -148,8 +148,8 @@ public:
   /**
    *@brief Master volume in the range [0, 1]
    *
-   * MA_NOT_IMPLEMENTED is a documented no-op: backends without master volume
-   * control leave the value unchanged.
+   * Applied by miniaudio as a software attenuation factor to the mixed output
+   * after the data callback, rather than to the backend's hardware volume.
    */
   void
   set_master_volume(float volume) {
@@ -160,7 +160,7 @@ public:
   }
 
   /**
-   *@brief Current master volume, or 1.0f when unsupported by the backend
+   *@brief Current master volume, initially 1.0f
    */
   [[nodiscard]] float
   master_volume() {
