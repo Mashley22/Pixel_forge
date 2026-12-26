@@ -106,8 +106,10 @@ struct AudioThreadHarness {
   }
 
   void
-  play(std::uint32_t index) {
-    ctx.process_command(pool, make_command(CommandType::Play, ids[index]));
+  play(std::uint32_t index, std::uint64_t start_frame = 0U) {
+    Command command = make_command(CommandType::Play, ids[index]);
+    command.play.start_frame = start_frame;
+    ctx.process_command(pool, command);
   }
 
   void
@@ -121,12 +123,13 @@ activate_voice(AudioThreadHarness& h,
                std::uint32_t index,
                std::uint64_t frame_count,
                float gain = 1.0F,
-               bool looping = false) {
+               bool looping = false,
+               std::uint64_t start_frame = 0U) {
   VoiceSlot* const slot = active_slot(h.pool, index);
   slot->voice.frame_count = frame_count;
   slot->voice.gain = gain;
   slot->voice.looping = looping;
-  h.play(index);
+  h.play(index, start_frame);
 }
 
 void
@@ -712,6 +715,116 @@ PF_TEST_CASE("AudioThreadContext applies voice and global commands", "[audio][En
       h.pool, make_command(CommandType::Play, SoundId{.slot = 3U, .generation = 0U}));
   check_active_list(h.ctx, h.pool, {});
   CHECK(!slot->is_playing());
+}
+
+PF_TEST_CASE("AudioThreadContext Play starts at a non-zero frame and defaults to zero",
+             "[audio][Engine]") {
+  AudioThreadHarness h;
+  VoiceSlot* const slot = active_slot(h.pool, 0U);
+  const std::array<StereoF32, frames_per_slot> src{StereoF32{{{0.1F, -0.1F}}},
+                                                   StereoF32{{{0.2F, -0.2F}}},
+                                                   StereoF32{{{0.3F, -0.3F}}},
+                                                   StereoF32{{{0.4F, -0.4F}}},
+                                                   StereoF32{{{0.5F, -0.5F}}},
+                                                   StereoF32{{{0.6F, -0.6F}}},
+                                                   StereoF32{{{0.7F, -0.7F}}},
+                                                   StereoF32{{{0.8F, -0.8F}}}};
+  write_frames(slot, src);
+
+  const PcmFormat format{.type = PcmFormat::Type::F32, .channels = 2U};
+  activate_voice(h, 0U, src.size(), 1.0F, false, 3U);
+  CHECK(slot->voice.current_frame == 3U);
+  CHECK(slot->status(h.ids[0].generation) == SoundStatus::Playing);
+  check_active_list(h.ctx, h.pool, {0U});
+
+  std::array<std::byte, StereoF32::size_in_bytes * 3U> first_bytes{};
+  h.ctx.mix_all(h.pool, format, pf::Buffer::from(first_bytes));
+  const auto* const first = pf::pointer_cast<const StereoF32*>(first_bytes.data());
+  for (std::size_t i = 0; i < 3U; ++i)
+    CHECK(first[i] == src[3U + i]);
+  CHECK(slot->voice.current_frame == 6U);
+  CHECK(slot->is_playing());
+  check_active_list(h.ctx, h.pool, {0U});
+
+  h.play(0U, 0U);
+  CHECK(slot->voice.current_frame == 6U);
+
+  std::array<std::byte, StereoF32::size_in_bytes * 3U> tail_bytes{};
+  tail_bytes.fill(std::byte{0xFF});
+  h.ctx.mix_all(h.pool, format, pf::Buffer::from(tail_bytes));
+  const auto* const tail = pf::pointer_cast<const StereoF32*>(tail_bytes.data());
+  CHECK(tail[0] == src[6U]);
+  CHECK(tail[1] == src[7U]);
+  CHECK(tail[2] == StereoF32{});
+  CHECK(slot->voice.current_frame == 8U);
+  CHECK(slot->status(h.ids[0].generation) == SoundStatus::NotPlaying);
+  check_active_list(h.ctx, h.pool, {});
+
+  activate_voice(h, 0U, src.size());
+  CHECK(slot->voice.current_frame == 0U);
+  CHECK(slot->status(h.ids[0].generation) == SoundStatus::Playing);
+  check_active_list(h.ctx, h.pool, {0U});
+  std::array<std::byte, StereoF32::size_in_bytes> zero_bytes{};
+  zero_bytes.fill(std::byte{0xFF});
+  h.ctx.mix_all(h.pool, format, pf::Buffer::from(zero_bytes));
+  CHECK(pf::pointer_cast<const StereoF32*>(zero_bytes.data())[0] == src[0]);
+}
+
+PF_TEST_CASE("AudioThreadContext Play honors start_frame for looping voices",
+             "[audio][Engine]") {
+  const std::array<StereoF32, 4> src{StereoF32{{{0.25F, -0.25F}}},
+                                     StereoF32{{{0.5F, -0.5F}}},
+                                     StereoF32{{{0.75F, -0.75F}}},
+                                     StereoF32{{{1.0F, -1.0F}}}};
+  const PcmFormat format{.type = PcmFormat::Type::F32, .channels = 2U};
+
+  for (const std::uint64_t start_frame : {2U, 4U, 6U}) {
+    AudioThreadHarness h;
+    VoiceSlot* const slot = active_slot(h.pool, 0U);
+    write_frames(slot, src);
+    activate_voice(h, 0U, src.size(), 1.0F, true, start_frame);
+    CHECK(slot->is_playing());
+    check_active_list(h.ctx, h.pool, {0U});
+
+    std::array<std::byte, StereoF32::size_in_bytes * 5U> bytes{};
+    h.ctx.mix_all(h.pool, format, pf::Buffer::from(bytes));
+    const auto* const output = pf::pointer_cast<const StereoF32*>(bytes.data());
+    const std::size_t offset =
+        start_frame < src.size() ? static_cast<std::size_t>(start_frame) : 0U;
+    for (std::size_t i = 0; i < 5U; ++i)
+      CHECK(output[i] == src[(offset + i) % src.size()]);
+    CHECK(slot->voice.current_frame == (offset + 5U) % src.size());
+    CHECK(slot->is_playing());
+    check_active_list(h.ctx, h.pool, {0U});
+  }
+}
+
+PF_TEST_CASE("AudioThreadContext Play stops non-looping voices past frame_count",
+             "[audio][Engine]") {
+  const std::array<StereoF32, 4> src{StereoF32{{{0.25F, -0.25F}}},
+                                     StereoF32{{{0.5F, -0.5F}}},
+                                     StereoF32{{{0.75F, -0.75F}}},
+                                     StereoF32{{{1.0F, -1.0F}}}};
+  const PcmFormat format{.type = PcmFormat::Type::F32, .channels = 2U};
+
+  for (const std::uint64_t start_frame : {4U, 7U}) {
+    AudioThreadHarness h;
+    VoiceSlot* const slot = active_slot(h.pool, 0U);
+    write_frames(slot, src);
+    activate_voice(h, 0U, src.size(), 1.0F, false, start_frame);
+    CHECK(slot->is_playing());
+    check_active_list(h.ctx, h.pool, {0U});
+
+    std::array<std::byte, StereoF32::size_in_bytes * 2U> bytes{};
+    bytes.fill(std::byte{0xFF});
+    h.ctx.mix_all(h.pool, format, pf::Buffer::from(bytes));
+    const auto* const output = pf::pointer_cast<const StereoF32*>(bytes.data());
+    CHECK(output[0] == StereoF32{});
+    CHECK(output[1] == StereoF32{});
+    CHECK(slot->voice.current_frame == start_frame);
+    CHECK(slot->status(h.ids[0].generation) == SoundStatus::NotPlaying);
+    check_active_list(h.ctx, h.pool, {});
+  }
 }
 
 PF_TEST_CASE("AudioThreadContext Release stops an active voice and frees its slot",

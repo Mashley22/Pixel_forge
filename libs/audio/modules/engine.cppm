@@ -443,6 +443,7 @@ public:
     switch (command.type) {
     case CommandType::Play:
       if (!slot->start_playing()) return;
+      slot->voice.current_frame = command.play.start_frame;
       insert_head_(voice_pool, slot, command.id.slot);
       return;
     case CommandType::Stop:
