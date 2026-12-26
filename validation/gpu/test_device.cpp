@@ -11,38 +11,13 @@
 
 import PixelForge.gpu;
 import PixelForge.core;
+import PixelForge.gpu_test_helpers;
 
 using pf::RequireFail;
 using pf::gpu::QueueFlagBits;
 using pf::gpu::QueueFlags;
-
-namespace {
-
-bool
-loader_available() {
-  try {
-    pf::gpu::LoaderGuard guard;
-  } catch (const pf::gpu::VulkanError& e) {
-    if (e.result() == VK_ERROR_INITIALIZATION_FAILED) {
-      return false;
-    }
-    throw;
-  }
-  return true;
-}
-
-std::optional<pf::gpu::Instance>
-make_instance() {
-  try {
-    return pf::gpu::Instance{"PixelForge_tests"};
-  } catch (const pf::gpu::VulkanError& e) {
-    FAIL("unexpected VulkanError result from instance creation: "
-         << static_cast<int>(e.result()));
-  }
-  return std::nullopt;
-}
-
-} // namespace
+using pf::gpu_test_helpers::loader_available;
+using pf::gpu_test_helpers::make_instance;
 
 #ifdef PIXELFORGE_REQUIRE_THROWS_ON_FAILURE
 

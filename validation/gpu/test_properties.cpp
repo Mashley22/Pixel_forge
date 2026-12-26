@@ -14,6 +14,7 @@
 
 import PixelForge.gpu;
 import PixelForge.core;
+import PixelForge.gpu_test_helpers;
 
 using pf::RequireFail;
 using pf::gpu::DeviceExtension;
@@ -21,44 +22,11 @@ using pf::gpu::DeviceFeatures;
 using pf::gpu::DeviceLimits;
 using pf::gpu::DeviceProperties;
 using pf::gpu::PhysicalDeviceType;
+using pf::gpu_test_helpers::first_physical_device;
+using pf::gpu_test_helpers::loader_available;
+using pf::gpu_test_helpers::make_instance;
 
 namespace {
-
-bool
-loader_available() {
-  try {
-    pf::gpu::LoaderGuard guard;
-  } catch (const pf::gpu::VulkanError& e) {
-    if (e.result() == VK_ERROR_INITIALIZATION_FAILED) {
-      return false;
-    }
-    throw;
-  }
-  return true;
-}
-
-std::optional<pf::gpu::Instance>
-make_instance() {
-  try {
-    return pf::gpu::Instance{"PixelForge_tests"};
-  } catch (const pf::gpu::VulkanError& e) {
-    FAIL("unexpected VulkanError result from instance creation: "
-         << static_cast<int>(e.result()));
-  }
-  return std::nullopt;
-}
-
-std::optional<pf::gpu::PhysicalDevice>
-first_physical_device(const pf::gpu::Instance& instance) {
-  const std::uint32_t count = instance.count_physical_devices();
-  if (count == 0) {
-    return std::nullopt;
-  }
-  std::vector<pf::gpu::PhysicalDevice> devices(count);
-  const auto written = instance.physical_devices(devices);
-  REQUIRE(written >= 1u);
-  return devices[0];
-}
 
 VkPhysicalDeviceProperties
 synthetic_properties(std::string_view name) {

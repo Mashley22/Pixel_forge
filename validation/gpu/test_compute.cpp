@@ -14,6 +14,7 @@
 
 import PixelForge.gpu;
 import PixelForge.core;
+import PixelForge.gpu_test_helpers;
 
 using pf::RequireFail;
 using pf::gpu::Buffer;
@@ -28,67 +29,12 @@ using pf::gpu::Pipeline;
 using pf::gpu::Shader;
 using pf::gpu::TimelineSemaphore;
 using pf::gpu::upload;
+using pf::gpu_test_helpers::atom_align_up;
+using pf::gpu_test_helpers::loader_available;
+using pf::gpu_test_helpers::make_instance;
+using pf::gpu_test_helpers::make_logical_device;
 
 namespace {
-
-bool
-loader_available() {
-  try {
-    pf::gpu::LoaderGuard guard;
-  } catch (const pf::gpu::VulkanError& e) {
-    if (e.result() == VK_ERROR_INITIALIZATION_FAILED) {
-      return false;
-    }
-    throw;
-  }
-  return true;
-}
-
-std::optional<pf::gpu::Instance>
-make_instance() {
-  try {
-    return pf::gpu::Instance{"PixelForge_tests"};
-  } catch (const pf::gpu::VulkanError& e) {
-    FAIL("unexpected VulkanError result from instance creation: "
-         << static_cast<int>(e.result()));
-  }
-  return std::nullopt;
-}
-
-struct DeviceWithPhysical {
-  pf::gpu::PhysicalDevice physical;
-  std::uint32_t family{0};
-  pf::gpu::LogicalDevice device;
-};
-
-std::optional<DeviceWithPhysical>
-make_logical_device(const pf::gpu::Instance& instance) {
-  const std::uint32_t count = instance.count_physical_devices();
-  if (count == 0) {
-    return std::nullopt;
-  }
-  std::vector<pf::gpu::PhysicalDevice> devices(count);
-  if (instance.physical_devices(devices) < 1u) {
-    return std::nullopt;
-  }
-  const pf::gpu::PhysicalDevice physical = devices.front();
-
-  const std::uint32_t family_count = pf::gpu::count_queue_families(physical);
-  std::vector<pf::gpu::QueueFamilyProperties> families(family_count);
-  if (pf::gpu::queue_families(physical, families) < 1u) {
-    return std::nullopt;
-  }
-  const auto family = pf::gpu::compute_queue_family(families);
-  if (!family.has_value()) {
-    return std::nullopt;
-  }
-  return DeviceWithPhysical{physical, *family, pf::gpu::LogicalDevice{physical, *family}};
-}
-
-[[nodiscard]] constexpr std::uint64_t
-atom_align_up(std::uint64_t value, std::uint64_t atom) {
-  return ((value + atom - 1) / atom) * atom;
-}
 
 [[nodiscard]] std::vector<std::uint32_t>
 load_spirv(const char* path = PF_GPU_COMPUTE_SHADER_PATH) {

@@ -7,26 +7,15 @@
 
 import PixelForge.gpu;
 import PixelForge.core;
+import PixelForge.gpu_test_helpers;
 
 using pf::RequireFail;
+using pf::gpu_test_helpers::loader_available;
 
 static_assert(!std::is_copy_constructible_v<pf::gpu::LoaderGuard>);
 static_assert(!std::is_move_constructible_v<pf::gpu::LoaderGuard>);
 
 namespace {
-
-bool
-loader_available() {
-  try {
-    pf::gpu::LoaderGuard guard;
-  } catch (const pf::gpu::VulkanError& e) {
-    if (e.result() == VK_ERROR_INITIALIZATION_FAILED) {
-      return false;
-    }
-    throw;
-  }
-  return true;
-}
 
 bool
 initialize_loader() {
