@@ -899,3 +899,80 @@ PF_TEST_CASE("AudioThreadContext accumulates F32 voices unclipped until the last
   CHECK(output[0][0] == Catch::Approx(0.5F).margin(1e-6F));
   CHECK(output[0][1] == Catch::Approx(-0.5F).margin(1e-6F));
 }
+
+PF_TEST_CASE("AudioThreadContext mix_all plays every active voice from silence",
+             "[audio][Engine]") {
+  AudioThreadHarness h;
+  activate_voice(h, 1U, 1U);
+  activate_voice(h, 0U, 1U);
+  check_active_list(h.ctx, h.pool, {0U, 1U});
+
+  write_frames(active_slot(h.pool, 0U),
+               std::array<StereoF32, 1>{StereoF32{{{0.8F, -0.8F}}}});
+  write_frames(active_slot(h.pool, 1U),
+               std::array<StereoF32, 1>{StereoF32{{{-0.3F, 0.3F}}}});
+
+  std::array<std::byte, StereoF32::size_in_bytes * 2U> output_bytes;
+  output_bytes.fill(std::byte{0xFF});
+  const PcmFormat format{.type = PcmFormat::Type::F32, .channels = 2U};
+  h.ctx.mix_all(h.pool, format, pf::Buffer::from(output_bytes));
+
+  const auto* const frames = pf::pointer_cast<const StereoF32*>(output_bytes.data());
+  CHECK(frames[0][0] == Catch::Approx(0.5F).margin(1e-6F));
+  CHECK(frames[0][1] == Catch::Approx(-0.5F).margin(1e-6F));
+  CHECK(frames[1] == StereoF32{});
+  check_active_list(h.ctx, h.pool, {});
+}
+
+PF_TEST_CASE("AudioThreadContext mix_all initializes U8 silence and mixes S16 frames",
+             "[audio][Engine]") {
+  AudioThreadHarness h;
+  std::array<std::byte, 2U * sizeof(std::uint8_t) * 2U> u8_bytes{};
+  const PcmFormat u8{.type = PcmFormat::Type::U8, .channels = 2U};
+  h.ctx.mix_all(h.pool, u8, pf::Buffer::from(u8_bytes));
+  for (const std::byte byte : u8_bytes)
+    CHECK(byte == std::byte{128});
+
+  using StereoS16 = PcmFrame<PcmFormat::Type::S16, 2>;
+  activate_voice(h, 2U, 1U);
+  StereoS16* const data =
+      pf::pointer_cast<StereoS16*>(active_slot(h.pool, 2U)->voice.data);
+  data[0] = StereoS16{{{1000, -1000}}};
+
+  std::array<std::byte, StereoS16::size_in_bytes * 2U> s16_bytes;
+  s16_bytes.fill(std::byte{0xFF});
+  const PcmFormat s16{.type = PcmFormat::Type::S16, .channels = 2U};
+  h.ctx.mix_all(h.pool, s16, pf::Buffer::from(s16_bytes));
+
+  const auto* const frames = pf::pointer_cast<const StereoS16*>(s16_bytes.data());
+  CHECK(frames[0] == StereoS16{{{1000, -1000}}});
+  CHECK(frames[1] == StereoS16{});
+}
+
+PF_TEST_CASE("AudioThreadContext mix_all rejects invalid formats and output sizes",
+             "[audio][Engine]") {
+  AudioThreadHarness h;
+  std::array<std::byte, StereoF32::size_in_bytes> output_bytes{};
+  REQUIRE_PF_REQUIRE_FAIL(
+      h.ctx.mix_all(h.pool,
+                    PcmFormat{.type = PcmFormat::Type::Unknown, .channels = 2U},
+                    pf::Buffer::from(output_bytes)));
+  REQUIRE_PF_REQUIRE_FAIL(
+      h.ctx.mix_all(h.pool,
+                    PcmFormat{.type = PcmFormat::Type::F32, .channels = 2U},
+                    pf::Buffer::from(output_bytes.data(), output_bytes.size() - 1U)));
+
+  alignas(StereoF32) std::array<std::byte, StereoF32::size_in_bytes + 1U>
+      misaligned_bytes{};
+  REQUIRE_PF_REQUIRE_FAIL(h.ctx.mix_all(
+      h.pool,
+      PcmFormat{.type = PcmFormat::Type::F32, .channels = 2U},
+      pf::Buffer::from(misaligned_bytes.data() + 1U, StereoF32::size_in_bytes)));
+
+  activate_voice(h, 0U, 2U);
+  h.ctx.mix_all(h.pool,
+                PcmFormat{.type = PcmFormat::Type::F32, .channels = 2U},
+                pf::Buffer::null());
+  CHECK(active_slot(h.pool, 0U)->is_playing());
+  check_active_list(h.ctx, h.pool, {0U});
+}
