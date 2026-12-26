@@ -6,6 +6,7 @@ module;
 #include <cstdint>
 #include <span>
 #include <string_view>
+#include <vector>
 
 #include <volk.h>
 
@@ -337,8 +338,6 @@ finalize();
 /**
  *@brief Whether the Khronos validation layer is available to the loader
  *
- * Searches at most 64 instance layers.
- *
  *@pre the Vulkan loader is initialized (see LoaderGuard)
  */
 [[nodiscard]] bool
@@ -378,6 +377,30 @@ finalize() {
   g_loader_initialized = false;
 }
 
+namespace detail {
+
+template <typename T, std::size_t N>
+struct EnumerationBuffer {
+  std::array<T, N> inline_storage{};
+  std::vector<T> overflow;
+  std::uint32_t count{};
+
+  [[nodiscard]] T*
+  resize(std::uint32_t available) {
+    count = available;
+    if (count <= N) return inline_storage.data();
+    overflow.resize(count);
+    return overflow.data();
+  }
+
+  [[nodiscard]] T*
+  data() PF_NOEXCEPT {
+    return count <= N ? inline_storage.data() : overflow.data();
+  }
+};
+
+}
+
 [[nodiscard]] bool
 validation_layer_available() {
   std::uint32_t count = 0;
@@ -386,17 +409,16 @@ validation_layer_available() {
     return false;
   }
 
-  constexpr std::size_t max_layers = 64;
-  std::array<VkLayerProperties, max_layers> layers{};
-  std::uint32_t query_count =
-      static_cast<std::uint32_t>(std::min<std::size_t>(count, max_layers));
-  const auto result = vkEnumerateInstanceLayerProperties(&query_count, layers.data());
+  constexpr std::size_t inline_layer_capacity = 8;
+  detail::EnumerationBuffer<VkLayerProperties, inline_layer_capacity> layers;
+  VkLayerProperties* const layer_data = layers.resize(count);
+  const auto result = vkEnumerateInstanceLayerProperties(&layers.count, layer_data);
   if (result != VK_SUCCESS && result != VK_INCOMPLETE) {
     throw VulkanError(result, "failed to enumerate instance layers");
   }
 
-  for (std::uint32_t i = 0; i < query_count; ++i) {
-    if (std::string_view{layers[i].layerName} == validation_layer_name) {
+  for (std::uint32_t i = 0; i < layers.count; ++i) {
+    if (std::string_view{layers.data()[i].layerName} == validation_layer_name) {
       return true;
     }
   }
@@ -405,8 +427,6 @@ validation_layer_available() {
 
 /**
  *@brief Whether VK_EXT_debug_utils is available to the loader
- *
- * Searches at most 256 instance extensions.
  *
  *@pre the Vulkan loader is initialized (see LoaderGuard)
  */
@@ -606,18 +626,17 @@ debug_utils_extension_available() {
     return false;
   }
 
-  constexpr std::size_t max_extensions = 256;
-  std::array<VkExtensionProperties, max_extensions> extensions{};
-  std::uint32_t query_count =
-      static_cast<std::uint32_t>(std::min<std::size_t>(count, max_extensions));
+  constexpr std::size_t inline_extension_capacity = 32;
+  detail::EnumerationBuffer<VkExtensionProperties, inline_extension_capacity> extensions;
+  VkExtensionProperties* const extension_data = extensions.resize(count);
   const auto result =
-      vkEnumerateInstanceExtensionProperties(nullptr, &query_count, extensions.data());
+      vkEnumerateInstanceExtensionProperties(nullptr, &extensions.count, extension_data);
   if (result != VK_SUCCESS && result != VK_INCOMPLETE) {
     throw VulkanError(result, "failed to enumerate instance extensions");
   }
 
-  for (std::uint32_t i = 0; i < query_count; ++i) {
-    if (std::string_view{extensions[i].extensionName} ==
+  for (std::uint32_t i = 0; i < extensions.count; ++i) {
+    if (std::string_view{extensions.data()[i].extensionName} ==
         VK_EXT_DEBUG_UTILS_EXTENSION_NAME) {
       return true;
     }
