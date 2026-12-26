@@ -115,4 +115,30 @@ PF_TEST_CASE("aligned allocation pads and rejects insufficient storage",
   }
 }
 
+PF_TEST_CASE("allocations reserve bytes without writing to storage",
+             "[mem][linearArena]") {
+  constexpr std::size_t largeArenaSize = 4096;
+  constexpr std::size_t align16 = 16;
+  constexpr std::byte fill{0x5A};
+  alignas(std::max_align_t) std::array<std::byte, largeArenaSize> storage;
+  storage.fill(fill);
+  LinearArena arena{Buffer::from(storage).as_objects<std::byte>(storage.size())};
+
+  std::byte* const first = arena.alloc(3);
+  REQUIRE(first == storage.data());
+  REQUIRE(arena.is_known_to(Buffer::from(first, 3)));
+
+  std::byte* const aligned = arena.alloc(101, align16);
+  REQUIRE(aligned == storage.data() + align16);
+  REQUIRE(reinterpret_cast<std::uintptr_t>(aligned) % align16 == 0);
+  REQUIRE(arena.in_use() == 3 + (align16 - 3) + 101);
+  REQUIRE(arena.remaining() == largeArenaSize - arena.in_use());
+  REQUIRE(arena.is_known_to(Buffer::from(aligned, 101)));
+  REQUIRE_FALSE(arena.is_known_to(Buffer::from(storage.data() + largeArenaSize, 1)));
+
+  for (std::byte byte : storage) {
+    REQUIRE(byte == fill);
+  }
+}
+
 }

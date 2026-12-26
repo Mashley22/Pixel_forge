@@ -278,6 +278,17 @@ public:
     return emplace<ErrPolicyNothing<pointer, func_info>>(std::forward<VArgs>(args)...);
   }
 
+  // Requires count <= remaining(); leaves the bumped storage uninitialized.
+  constexpr pointer
+  bump_unchecked(size_type count) PF_NOEXCEPT
+    requires std::is_trivially_destructible_v<T> &&
+             std::is_trivially_default_constructible_v<T>
+  {
+    pointer ret_val = m_top;
+    m_top += count;
+    return ret_val;
+  }
+
   template <typename RangeT>
     requires CompatibleInputRange_c<Stack<T>, RangeT>
   constexpr void

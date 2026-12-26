@@ -1,7 +1,10 @@
+#include <array>
+#include <cstddef>
 #include <cstdint>
 #include <memory>
 #include <optional>
 #include <stdexcept>
+#include <type_traits>
 #include <vector>
 
 #include <PixelForgeValidationHelpers/helpers.hpp>
@@ -52,6 +55,15 @@ struct ThrowingMove {
 
   ~ThrowingMove() { --live_count; }
 };
+
+template <typename T>
+concept BumpableStack_c =
+    requires(Stack<T>& stack, std::size_t count) { stack.bump_unchecked(count); };
+
+static_assert(BumpableStack_c<std::byte>);
+static_assert(BumpableStack_c<std::uint32_t>);
+static_assert(!BumpableStack_c<pf_vh::LifeTimeTracker>);
+static_assert(!BumpableStack_c<std::unique_ptr<int>>);
 
 }
 
@@ -557,6 +569,39 @@ PF_TEST_CASE("copy assignment", "[containers][Stack]") {
     dest = source;
     REQUIRE(dest.empty());
   }
+}
+
+PF_TEST_CASE("bump_unchecked reserves storage without writing bytes",
+             "[containers][Stack]") {
+  constexpr std::byte fill{0xA5};
+  std::array<std::byte, BUF_SIZE> buf;
+  buf.fill(fill);
+  Stack<std::byte> stack(Buffer::from(buf).as_objects<std::byte>(buf.size()));
+
+  REQUIRE(stack.bump_unchecked(0) == buf.data());
+  REQUIRE(stack.empty());
+
+  REQUIRE(stack.bump_unchecked(5) == buf.data());
+  REQUIRE(stack.size() == 5);
+  REQUIRE(stack.remaining() == BUF_SIZE - 5);
+
+  REQUIRE(stack.bump_unchecked(3) == buf.data() + 5);
+  REQUIRE(stack.size() == 8);
+  REQUIRE(stack.remaining() == BUF_SIZE - 8);
+
+  REQUIRE(stack.bump_unchecked(stack.remaining()) == buf.data() + 8);
+  REQUIRE(stack.full());
+  REQUIRE(stack.size() == BUF_SIZE);
+  REQUIRE(stack.remaining() == 0);
+
+  for (std::byte ele : buf) {
+    REQUIRE(ele == fill);
+  }
+
+  stack.clear();
+  REQUIRE(stack.empty());
+  REQUIRE(stack.bump_unchecked(BUF_SIZE) == buf.data());
+  REQUIRE(stack.full());
 }
 
 }

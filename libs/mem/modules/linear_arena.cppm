@@ -69,11 +69,7 @@ public:
   [[nodiscard]] constexpr ErrPolicy::return_type
   alloc(size_type amount) PF_NOEXCEPT_COND(ErrPolicy::is_noexcept) {
     PF_CHECK_ERR_POLICY(ErrPolicy, remaining() < amount, amount, amount, remaining());
-    const auto ret_val = m_stack.data() + m_stack.size();
-    for (std::size_t i = 0; i < amount; i++) {
-      m_stack.emplace_unchecked();
-    }
-    return ErrPolicy::success(ret_val);
+    return ErrPolicy::success(m_stack.bump_unchecked(amount));
   }
 
   [[nodiscard]] constexpr storage_type*
@@ -108,8 +104,8 @@ public:
                         amount,
                         required,
                         remaining());
-    [[maybe_unused]] const auto _ = alloc_unchecked(padding);
-    return ErrPolicy::success(alloc_unchecked(amount));
+    m_stack.bump_unchecked(padding);
+    return ErrPolicy::success(m_stack.bump_unchecked(amount));
   }
 
   [[nodiscard]] constexpr storage_type*
