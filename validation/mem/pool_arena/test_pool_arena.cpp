@@ -559,7 +559,7 @@ PF_TEST_CASE("move assignment fills a null arena and rejects a live one",
 
 PF_TEST_CASE("concurrent alloc dealloc churn never double hands a block out",
              "[mem][poolArena]") {
-  constexpr std::size_t threadCount = 8;
+  constexpr std::size_t threadCount = 12;
   constexpr std::size_t iterations = 2000;
 
   PoolStorage<blockCount * block_size> storage;

@@ -513,3 +513,29 @@ PF_TEST_CASE("multiple producers and consumers with ranges",
 }
 
 } // namespace pf::adapters
+
+namespace pf::detail {
+
+PF_TEST_CASE("spin_until returns when ready and stays bounded when never ready",
+             "[containers][spinUntil]") {
+  std::size_t checks = 0;
+  spin_until([&] {
+    ++checks;
+    return true;
+  });
+  REQUIRE(checks == 1);
+
+  std::atomic<bool> ready{false};
+  std::thread notifier([&] {
+    std::this_thread::yield();
+    ready.store(true, std::memory_order_release);
+  });
+  spin_until([&] { return ready.load(std::memory_order_acquire); });
+  notifier.join();
+  REQUIRE(ready.load(std::memory_order_acquire));
+
+  std::atomic<bool> never{false};
+  spin_until([&] { return never.load(std::memory_order_acquire); });
+}
+
+} // namespace pf::detail

@@ -3,11 +3,9 @@ module;
 #include <atomic>
 #include <bit>
 #include <cstddef>
-#include <cstdint>
 #include <memory>
 #include <optional>
 #include <ranges>
-#include <thread>
 #include <type_traits>
 #include <utility>
 
@@ -19,33 +17,6 @@ export module PixelForge.containers:mpscRingQueue;
 import :utils.traits;
 
 import PixelForge.core;
-
-namespace pf::detail {
-
-/**
- *@brief re-checks a predicate a bounded number of times before a thread
- *  parks, a short spin is cheaper than a park and covers the case where a
- *  signal is already in flight
- */
-template <class Predicate>
-void
-mpsc_spin_until(Predicate&& predicate) PF_NOEXCEPT {
-  using spin_count = std::uint32_t;
-
-  constexpr spin_count spin_limit = 65536;
-
-  for (spin_count i = 0; i < spin_limit; ++i) {
-    if (predicate()) {
-      return;
-    }
-    constexpr spin_count yield_interval = 128;
-    if ((i & yield_interval) == yield_interval) {
-      std::this_thread::yield();
-    }
-  }
-}
-
-}
 
 export namespace pf::adapters {
 
@@ -205,7 +176,7 @@ public:
       const size_type consumed = m_read.load(std::memory_order_acquire);
       reserved = m_write.reserved.load(std::memory_order_relaxed);
       if ((reserved - consumed) >= capacity()) {
-        detail::mpsc_spin_until(
+        detail::spin_until(
             [&] { return m_read.load(std::memory_order_acquire) != consumed; });
         continue;
       }
@@ -223,7 +194,7 @@ public:
       if (cur == reserved) {
         break;
       }
-      detail::mpsc_spin_until(
+      detail::spin_until(
           [&]() { return m_write.committed.load(std::memory_order_acquire) != cur; });
     }
 
@@ -270,7 +241,7 @@ public:
       if (produced > consumed) {
         break;
       }
-      detail::mpsc_spin_until(
+      detail::spin_until(
           [&] { return m_write.committed.load(std::memory_order_acquire) != produced; });
     }
 
@@ -346,7 +317,7 @@ public:
           break;
         }
       } else {
-        detail::mpsc_spin_until(
+        detail::spin_until(
             [&] { return m_read.load(std::memory_order_acquire) != consumed; });
       }
     }
@@ -356,7 +327,7 @@ public:
       if (cur == reserved) {
         break;
       }
-      detail::mpsc_spin_until(
+      detail::spin_until(
           [&] { return m_write.committed.load(std::memory_order_acquire) != cur; });
     }
 
@@ -402,7 +373,7 @@ public:
       if (produced >= consumed && count <= produced - consumed) {
         break;
       }
-      detail::mpsc_spin_until(
+      detail::spin_until(
           [&] { return m_write.committed.load(std::memory_order_acquire) != produced; });
     }
 

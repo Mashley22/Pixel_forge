@@ -3,11 +3,9 @@ module;
 #include <atomic>
 #include <bit>
 #include <cstddef>
-#include <cstdint>
 #include <memory>
 #include <optional>
 #include <ranges>
-#include <thread>
 #include <type_traits>
 #include <utility>
 
@@ -19,33 +17,6 @@ export module PixelForge.containers:spmcRingQueue;
 import :utils.traits;
 
 import PixelForge.core;
-
-namespace pf::detail {
-
-/**
- *@brief re-checks a predicate a bounded number of times before a thread
- *  parks, a short spin is cheaper than a park and covers the case where a
- *  signal is already in flight
- */
-template <class Predicate>
-void
-spmc_spin_until(Predicate&& predicate) PF_NOEXCEPT {
-  using spin_count = std::uint32_t;
-
-  constexpr spin_count spin_limit = 65536;
-
-  for (spin_count i = 0; i < spin_limit; ++i) {
-    if (predicate()) {
-      return;
-    }
-    constexpr spin_count yield_interval = 128;
-    if ((i & yield_interval) == yield_interval) {
-      std::this_thread::yield();
-    }
-  }
-}
-
-}
 
 export namespace pf::adapters {
 
@@ -197,7 +168,7 @@ public:
         return true;
       }
 
-      detail::spmc_spin_until(
+      detail::spin_until(
           [&] { return m_read.committed.load(std::memory_order_acquire) != consumed; });
     }
   }
@@ -246,7 +217,7 @@ public:
       const size_type produced = m_write.load(std::memory_order_acquire);
       reserved = m_read.reserved.load(std::memory_order_relaxed);
       if (produced <= reserved) {
-        detail::spmc_spin_until(
+        detail::spin_until(
             [&] { return m_write.load(std::memory_order_acquire) != produced; });
         continue;
       }
@@ -264,7 +235,7 @@ public:
       if (cur == reserved) {
         break;
       }
-      detail::spmc_spin_until(
+      detail::spin_until(
           [&]() { return m_read.committed.load(std::memory_order_acquire) != cur; });
     }
 
@@ -326,7 +297,7 @@ public:
         push_batch_(reserved, std::forward<RangeT>(range), count);
         return true;
       }
-      detail::spmc_spin_until(
+      detail::spin_until(
           [&] { return m_read.committed.load(std::memory_order_acquire) != consumed; });
     }
   }
@@ -380,7 +351,7 @@ public:
           break;
         }
       } else {
-        detail::spmc_spin_until(
+        detail::spin_until(
             [&] { return m_write.load(std::memory_order_acquire) != produced; });
       }
     }
@@ -390,7 +361,7 @@ public:
       if (cur == reserved) {
         break;
       }
-      detail::spmc_spin_until(
+      detail::spin_until(
           [&] { return m_read.committed.load(std::memory_order_acquire) != cur; });
     }
 
