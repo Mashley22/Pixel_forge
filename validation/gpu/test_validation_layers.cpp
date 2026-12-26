@@ -16,32 +16,12 @@
 
 import PixelForge.gpu;
 import PixelForge.core;
+import PixelForge.gpu_test_helpers;
+
+using pf::gpu_test_helpers::loader_available;
+using pf::gpu_test_helpers::make_instance;
 
 namespace {
-
-bool
-loader_available() {
-  try {
-    pf::gpu::LoaderGuard guard;
-  } catch (const pf::gpu::VulkanError& e) {
-    if (e.result() == VK_ERROR_INITIALIZATION_FAILED) {
-      return false;
-    }
-    throw;
-  }
-  return true;
-}
-
-std::optional<pf::gpu::Instance>
-make_instance(bool validation_layers) {
-  try {
-    return pf::gpu::Instance{"PixelForge_tests", PF_GPU_API_VERSION, validation_layers};
-  } catch (const pf::gpu::VulkanError& e) {
-    FAIL("unexpected VulkanError result from instance creation: "
-         << static_cast<int>(e.result()));
-  }
-  return std::nullopt;
-}
 
 template <std::size_t N>
 struct MessageBuffer {

@@ -1,20 +1,59 @@
-add_library(PixelForge_gpu_lib)
+add_library(PixelForge_gpu_lib INTERFACE)
 
 target_link_libraries(PixelForge_gpu_lib
-  PUBLIC
+  INTERFACE
+    $<TARGET_OBJECTS:PixelForge_gpu>
+    $<TARGET_OBJECTS:PixelForge_core>
     PixelForge_gpu
     PixelForge_core
 )
 
-function(add_gpu_unit_test TEST_NAME)
-  target_sources(${TEST_NAME}
-    PRIVATE
-      ${CMAKE_CURRENT_LIST_DIR}/../helpers/vulkan_validation_listener.cpp
-  )
+add_library(PixelForge_gpu_test_helpers)
 
+target_cxx_modules_public(PixelForge_gpu_test_helpers
+  gpu_test_helpers.cppm
+)
+
+target_link_libraries(PixelForge_gpu_test_helpers
+  PUBLIC
+    PixelForge_gpu_lib
+    Catch2::Catch2WithMain
+)
+
+target_compile_options(PixelForge_gpu_test_helpers
+  PRIVATE
+    ${PEDANTIC_COMPILE_OPTIONS}
+    -Wno-double-promotion
+    -Wno-c2y-extensions
+)
+
+add_library(PixelForge_gpu_validation_listener STATIC
+  ../helpers/vulkan_validation_listener.cpp
+)
+
+target_link_libraries(PixelForge_gpu_validation_listener
+  PUBLIC
+    PixelForge_gpu_lib
+    Catch2::Catch2WithMain
+)
+
+target_compile_options(PixelForge_gpu_validation_listener
+  PRIVATE
+    ${PEDANTIC_COMPILE_OPTIONS}
+    -Wno-double-promotion
+    -Wno-c2y-extensions
+)
+
+set(PF_GPU_VALIDATION_LISTENER_LINK
+  "$<LINK_LIBRARY:WHOLE_ARCHIVE,PixelForge_gpu_validation_listener>"
+)
+
+function(add_gpu_unit_test TEST_NAME)
   target_link_libraries(${TEST_NAME}
     PUBLIC
       PixelForge_gpu_lib
+      PixelForge_gpu_test_helpers
+      ${PF_GPU_VALIDATION_LISTENER_LINK}
   )
 
   if(PIXELFORGE_SANITIZE_ADDRESS)
@@ -102,7 +141,6 @@ add_gpu_unit_test(test_compute)
 # Deliberately failing case: run via the JUnit checker below rather than catch_discover_tests.
 add_executable(test_validation_listener
   test_validation_listener.cpp
-  ../helpers/vulkan_validation_listener.cpp
 )
 
 target_link_libraries(test_validation_listener
@@ -110,6 +148,7 @@ target_link_libraries(test_validation_listener
     PixelForge_gpu_lib
     Catch2::Catch2WithMain
     PixelForge_validation_helpers
+    ${PF_GPU_VALIDATION_LISTENER_LINK}
 )
 
 target_compile_options(test_validation_listener
