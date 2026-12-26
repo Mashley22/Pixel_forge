@@ -16,6 +16,7 @@ endif()
 
 target_cxx_modules_public(PixelForge_audio
   modules/types.cppm
+  modules/dispatch.cppm
   modules/mix.cppm
   modules/commands.cppm
   modules/context.cppm
