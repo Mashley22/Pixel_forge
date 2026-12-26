@@ -57,13 +57,13 @@ public:
       }),
       m_min_level(detail::min_level_of(backend)) {}
 
+  // implicit, enables passing DiscardLogger directly to APIs taking LoggerRef
+  // NOLINTNEXTLINE(cppcoreguidelines-explicit-constructor,misc-explicit-constructor)
   LoggerRef([[maybe_unused]] const DiscardLogger& discard) PF_NOEXCEPT
     : m_object(nullptr),
-      m_log([](
-        [[maybe_unused]] void* object,
-        [[maybe_unused]] const Record& record,
-        [[maybe_unused]] Level min_level) {
-      }),
+      m_log([]([[maybe_unused]] void* object,
+               [[maybe_unused]] const Record& record,
+               [[maybe_unused]] Level min_level) {}),
       m_min_level(Level::Error) {}
 
   [[nodiscard]] Level
