@@ -196,29 +196,6 @@ private:
   T* m_resource{nullptr};
 };
 
-/**
- * @brief No sleeping locks, no syscall
- */
-template <typename T>
-struct is_fast_resource {
-  static constexpr bool value = false;
-};
-
-template <Resource_c T>
-struct is_fast_resource<T> {
-  static constexpr bool value = []() {
-    if constexpr (requires {
-                    { T::is_fast } -> std::convertible_to<bool>;
-                  }) {
-      return T::is_fast;
-    }
-    return false;
-  }();
-};
-
-template <typename T>
-inline constexpr bool is_fast_resource_v = is_fast_resource<T>::value;
-
 template <typename T>
 struct is_noexcept_resource {
   static constexpr bool value = false;

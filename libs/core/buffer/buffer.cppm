@@ -168,12 +168,6 @@ struct PF_GSL_POINTER BasicBuffer {
         object_size(obj_size) {}
   };
 
-  template <PointerLike_c PtrT>
-  [[nodiscard]] constexpr pointer
-  to_ptr_t(PtrT ptr) PF_NOEXCEPT {
-    return pointer_cast<pointer>(ptr);
-  }
-
   template <
       typename T,
       typename AlignmentErrPolicy = ErrPolicyThrows<ObjectStorage<T>, AlignmentError>,

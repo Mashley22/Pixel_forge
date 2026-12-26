@@ -369,11 +369,6 @@ public:
     return m_pool;
   }
 
-  [[nodiscard]] VkDevice
-  native_device() const PF_NOEXCEPT {
-    return m_device;
-  }
-
   /**
    *@brief Whether this handle owns no Vulkan command pool
    */

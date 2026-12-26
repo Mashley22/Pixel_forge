@@ -4,11 +4,11 @@ set -euo pipefail
 # Format (or check) all tracked C++ sources with clang-format.
 #
 # Usage:
-#   scripts/format.sh                 check all files (--dry-run --Werror)
-#   scripts/format.sh --fix           format in place
-#   scripts/format.sh --fix <file>... format only the given files
-#   scripts/format.sh --check <file>...  check only the given files
-#   scripts/format.sh --help
+#   tools/format.sh                 check all files (--dry-run --Werror)
+#   tools/format.sh --fix           format in place
+#   tools/format.sh --fix <file>... format only the given files
+#   tools/format.sh --check <file>...  check only the given files
+#   tools/format.sh --help
 
 root="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 cd "$root"

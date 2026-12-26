@@ -453,11 +453,6 @@ public:
     return m_sets[index];
   }
 
-  [[nodiscard]] constexpr std::size_t
-  count() const PF_NOEXCEPT {
-    return N;
-  }
-
   [[nodiscard]] constexpr bool
   is_null() const PF_NOEXCEPT {
     return m_pool == VK_NULL_HANDLE;

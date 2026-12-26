@@ -14,12 +14,8 @@ import PixelForge.logging.backends.fast;
 
 #include <PixelForge/core/macros.hpp>
 
-// Baseline (before-numbers) for the fast log backend hot path: auditor M5
-// notes Block::add_record walks the payload chain more than once per
-// record (max_remaining_payload_capacity -> last_payload, then again to
-// link the new payload), so filling a block costs O(records^2) chain steps
-// per block. These benches measure that cost as-is; no optimisation is
-// applied here. Re-run after the planned tail-cache change to compare.
+// Fast log backend hot path: Block::add_record caches the tail payload,
+// so filling a block is O(records).
 //
 // ConsoleBackend::log is deliberately NOT benched: it takes a mutex and
 // writes to stdout/stderr, so it would measure I/O (and spam output).
