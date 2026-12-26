@@ -65,7 +65,7 @@ struct LateErrorFixture {
           trigger_validation_error(*instance);
         }
       }
-    // NOLINTNEXTLINE(bugprone-empty-catch): destructor must not throw
+      // NOLINTNEXTLINE(bugprone-empty-catch): destructor must not throw
     } catch (...) {
     }
   }

@@ -300,7 +300,7 @@ public:
   [[nodiscard]] const VoiceSlot*
   slot(const SoundId& id) const PF_NOEXCEPT {
     PF_REQUIRE(id.slot < m_size);
-    VoiceSlot* slot = slot_at_(id.slot);
+    const VoiceSlot* const slot = slot_at_(id.slot);
     if (slot->generation() != id.generation) return nullptr;
 
     return slot;

@@ -13,7 +13,8 @@ import PixelForge.core;
 import :context;
 import :types;
 
-PF_TEST_EXPORT namespace pf::audio {
+PF_TEST_EXPORT
+namespace pf::audio {
 
 /**
  *@brief Device data callback; runs on miniaudio's audio thread and must not throw
@@ -24,7 +25,6 @@ using DataCallback = void (*)(DeviceHandle,
                               const void* input,
                               std::uint32_t frame_count,
                               void* user_data);
-
 
 /**
  *@brief Device settings mirroring miniaudio's native ma_device_config fields
