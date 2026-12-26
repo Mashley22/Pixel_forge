@@ -22,6 +22,8 @@ using pf::RequireFail;
 using pf::audio::AudioThreadContext;
 using pf::audio::Command;
 using pf::audio::CommandType;
+using pf::audio::DataCallback;
+using pf::audio::Engine;
 using pf::audio::PcmFormat;
 using pf::audio::PcmFrame;
 using pf::audio::SoundId;
@@ -30,6 +32,8 @@ using pf::audio::Ticket;
 using pf::audio::Voice;
 using pf::audio::VoicePool;
 using pf::audio::VoiceSlot;
+
+static_assert(std::is_convertible_v<decltype(&Engine::data_callback), DataCallback>);
 
 namespace {
 
