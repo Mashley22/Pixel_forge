@@ -325,12 +325,7 @@ public:
     using frame_type = PcmFrame<TFormat, TChannels>;
     PF_REQUIRE(sizeof(frame_type) <= m_frame_bytes);
     std::byte* const data = frame_data(id).data();
-#if defined(__cpp_lib_start_lifetime_as) && __cpp_lib_start_lifetime_as >= 202207L
-    return {std::start_lifetime_as_array<frame_type>(data, m_frames_per_slot),
-            m_frames_per_slot};
-#else
-    return {std::launder(pointer_cast<frame_type*>(data)), m_frames_per_slot};
-#endif
+    return {detail::frame_array<frame_type>(data, m_frames_per_slot), m_frames_per_slot};
   }
 
 private:
@@ -503,12 +498,7 @@ public:
           std::min<std::uint64_t>(output.size() - mixed, available));
       std::byte* const data =
           slot->voice.data + slot->voice.current_frame * frame_type::size_in_bytes;
-#if defined(__cpp_lib_start_lifetime_as) && __cpp_lib_start_lifetime_as >= 202207L
-      const frame_type* const frames =
-          std::start_lifetime_as_array<frame_type>(data, count);
-#else
-      const frame_type* const frames = std::launder(pointer_cast<frame_type*>(data));
-#endif
+      const frame_type* const frames = detail::frame_array<frame_type>(data, count);
       const auto dst = output.subspan(mixed, count);
       const std::span<const frame_type> src(frames, count);
       if constexpr (TFormat == PcmFormat::Type::F32) {
@@ -549,14 +539,8 @@ public:
                  (output.data != nullptr &&
                   pointer_cast<std::uintptr_t>(output.data) % alignof(frame_type) == 0));
       if (frame_count == 0) return;
-#if defined(__cpp_lib_start_lifetime_as) && __cpp_lib_start_lifetime_as >= 202207L
       const std::span<frame_type> frames{
-          std::start_lifetime_as_array<frame_type>(output.data, frame_count),
-          frame_count};
-#else
-      const std::span<frame_type> frames{
-          std::launder(pointer_cast<frame_type*>(output.data)), frame_count};
-#endif
+          detail::frame_array<frame_type>(output.data, frame_count), frame_count};
       if constexpr (TFormat == PcmFormat::Type::U8) {
         constexpr std::byte u8_silence{128};
         std::ranges::fill(std::span<std::byte>(output.data, output.size), u8_silence);
