@@ -933,16 +933,24 @@ public:
   /**
    *@brief Make mapped host writes available to the device
    *
-   * Unnecessary but legal for host-coherent memory.
+   * Necessary for memory without HostCoherent; unnecessary for host-coherent memory.
    *
    *@pre the buffer memory is mapped
    */
   void
   flush() {
     PF_REQUIRE(m_mapped != nullptr, "buffer memory is not mapped");
-    const VkMappedMemoryRange range{
-        VK_STRUCTURE_TYPE_MAPPED_MEMORY_RANGE, nullptr, m_memory, m_offset, m_size_bytes};
-    throw_on_failure(vkFlushMappedMemoryRanges(m_device, 1, &range));
+
+    if ((m_memory_class.flags() &
+         MemoryPropertyFlags(MemoryPropertyFlagBits::HostCoherent))
+            .val() == 0) {
+      const VkMappedMemoryRange range{VK_STRUCTURE_TYPE_MAPPED_MEMORY_RANGE,
+                                      nullptr,
+                                      m_memory,
+                                      m_offset,
+                                      m_size_bytes};
+      throw_on_failure(vkFlushMappedMemoryRanges(m_device, 1, &range));
+    }
   }
 
   /**
