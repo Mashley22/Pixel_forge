@@ -1,6 +1,3 @@
-import Benchpp;
-import PixelForge.core;
-
 #include <array>
 #include <atomic>
 #include <chrono>
@@ -15,6 +12,9 @@ import PixelForge.core;
 #include <PixelForge/core/macros.hpp>
 
 #include <catch2/catch_all.hpp>
+
+import Benchpp;
+import PixelForge.core;
 
 // Compares the two candidate worker designs for log dispatch:
 //   - templated worker holding a CombinedBackend<...> by value (static dispatch)

@@ -1,7 +1,3 @@
-import Benchpp;
-import PixelForge.core;
-import PixelForge.logging.backends.fast;
-
 #include <array>
 #include <chrono>
 #include <cstdint>
@@ -13,6 +9,10 @@ import PixelForge.logging.backends.fast;
 #include <catch2/catch_all.hpp>
 
 #include <PixelForge/core/macros.hpp>
+
+import Benchpp;
+import PixelForge.core;
+import PixelForge.logging.backends.fast;
 
 // Fast log backend hot path: Block::add_record caches the tail payload,
 // so filling a block is O(records).
