@@ -5,6 +5,7 @@
 #include <optional>
 #include <span>
 #include <string_view>
+#include <type_traits>
 #include <utility>
 #include <vector>
 
@@ -30,6 +31,7 @@ using pf::gpu::GroupSize;
 using pf::gpu::Pipeline;
 using pf::gpu::Shader;
 using pf::gpu::ShaderType;
+using pf::gpu::ShaderTypeBits;
 using pf::gpu::TimelineSemaphore;
 using pf::gpu::upload;
 using pf::gpu_test_helpers::atom_align_up;
@@ -100,7 +102,7 @@ PF_TEST_CASE("compute kernel doubles a storage buffer", "[gpu]") {
       result->device,
       ComputeShader::Desc{.spirv = spirv, .local_size = GroupSize{.x = 64}}};
   CHECK_FALSE(shader.is_null());
-  CHECK(shader.type() == ShaderType::Compute);
+  CHECK(shader.type() == ShaderTypeBits::Compute);
   CHECK(shader.local_size().x == 64u);
   CHECK(shader.local_size().y == 1u);
   CHECK(shader.local_size().z == 1u);
@@ -287,26 +289,27 @@ PF_TEST_CASE("3D compute dispatch doubles a storage buffer", "[gpu]") {
 }
 
 PF_TEST_CASE("shader type maps to Vulkan stage flags", "[gpu]") {
-  constexpr std::array types{ShaderType::Vertex,
-                             ShaderType::TessellationControl,
-                             ShaderType::TessellationEvaluation,
-                             ShaderType::Geometry,
-                             ShaderType::Fragment,
-                             ShaderType::Compute,
-                             ShaderType::Task,
-                             ShaderType::Mesh,
-                             ShaderType::Raygen,
-                             ShaderType::AnyHit,
-                             ShaderType::ClosestHit,
-                             ShaderType::Miss,
-                             ShaderType::Intersection,
-                             ShaderType::Callable};
-  for (const ShaderType type : types) {
+  static_assert(std::is_same_v<ShaderType, ShaderTypeBits>);
+  constexpr std::array types{ShaderTypeBits::Vertex,
+                             ShaderTypeBits::TessellationControl,
+                             ShaderTypeBits::TessellationEvaluation,
+                             ShaderTypeBits::Geometry,
+                             ShaderTypeBits::Fragment,
+                             ShaderTypeBits::Compute,
+                             ShaderTypeBits::Task,
+                             ShaderTypeBits::Mesh,
+                             ShaderTypeBits::Raygen,
+                             ShaderTypeBits::AnyHit,
+                             ShaderTypeBits::ClosestHit,
+                             ShaderTypeBits::Miss,
+                             ShaderTypeBits::Intersection,
+                             ShaderTypeBits::Callable};
+  for (const ShaderTypeBits type : types) {
     CHECK(pf::gpu::from_native(pf::gpu::to_native(type)) == type);
   }
-  CHECK(pf::gpu::to_native(ShaderType::Compute) == VK_SHADER_STAGE_COMPUTE_BIT);
+  CHECK(pf::gpu::to_native(ShaderTypeBits::Compute) == VK_SHADER_STAGE_COMPUTE_BIT);
   CHECK(pf::gpu::to_native(ShaderType::Fragment) == VK_SHADER_STAGE_FRAGMENT_BIT);
-  CHECK(pf::gpu::from_native(VK_SHADER_STAGE_MESH_BIT_EXT) == ShaderType::Mesh);
+  CHECK(pf::gpu::from_native(VK_SHADER_STAGE_MESH_BIT_EXT) == ShaderTypeBits::Mesh);
 }
 
 PF_TEST_CASE("basic shader carries stage without local size", "[gpu]") {
@@ -323,11 +326,12 @@ PF_TEST_CASE("basic shader carries stage without local size", "[gpu]") {
   }
 
   const auto spirv = load_spirv();
-  Shader shader{
-      result->device,
-      Shader::Desc{.spirv = spirv, .type = ShaderType::Fragment, .storage_bindings = 2}};
+  Shader shader{result->device,
+                Shader::Desc{.spirv = spirv,
+                             .type = ShaderTypeBits::Fragment,
+                             .storage_bindings = 2}};
   CHECK_FALSE(shader.is_null());
-  CHECK(shader.type() == ShaderType::Fragment);
+  CHECK(shader.type() == ShaderTypeBits::Fragment);
   CHECK(shader.storage_bindings() == 2u);
   CHECK(std::string_view{shader.entry_point()} == "main");
   CHECK(shader.native_module() != VK_NULL_HANDLE);
@@ -335,7 +339,7 @@ PF_TEST_CASE("basic shader carries stage without local size", "[gpu]") {
 
   Shader moved{std::move(shader)};
   CHECK(shader.is_null());
-  CHECK(moved.type() == ShaderType::Fragment);
+  CHECK(moved.type() == ShaderTypeBits::Fragment);
   CHECK(moved.storage_bindings() == 2u);
 
   DescriptorDispatcher<1> descriptors{result->device, moved};
@@ -358,6 +362,9 @@ PF_TEST_CASE("compute kernel and dispatch validate their arguments", "[gpu]") {
   }
 
   const auto spirv = load_spirv();
+  REQUIRE_PF_REQUIRE_FAIL((Shader{result->device, Shader::Desc{.spirv = spirv}}));
+  REQUIRE_PF_REQUIRE_FAIL((Shader{
+      result->device, Shader::Desc{.spirv = spirv, .type = ShaderTypeBits::Compute}}));
   REQUIRE_PF_REQUIRE_FAIL((Shader{result->device, Shader::Desc{.spirv = {}}}));
   REQUIRE_PF_REQUIRE_FAIL(
       (Shader{result->device, Shader::Desc{.spirv = spirv, .entry_point = ""}}));

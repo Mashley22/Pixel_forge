@@ -20,10 +20,10 @@ import :instance;
 export namespace pf::gpu {
 
 /**
- *@brief Shader stage, mirroring VkShaderStageFlagBits
+ *@brief Shader stage bit, mirroring VkShaderStageFlagBits
  */
 // NOLINTNEXTLINE(performance-enum-size) — mirrors the 32-bit VkShaderStageFlagBits
-enum class ShaderType : std::uint32_t {
+enum class ShaderTypeBits : std::uint32_t {
   Vertex = VK_SHADER_STAGE_VERTEX_BIT,
   TessellationControl = VK_SHADER_STAGE_TESSELLATION_CONTROL_BIT,
   TessellationEvaluation = VK_SHADER_STAGE_TESSELLATION_EVALUATION_BIT,
@@ -40,13 +40,15 @@ enum class ShaderType : std::uint32_t {
   Callable = VK_SHADER_STAGE_CALLABLE_BIT_KHR,
 };
 
-[[nodiscard]] constexpr ShaderType
+using ShaderType = ShaderTypeBits; // NOLINT(readability-identifier-naming)
+
+[[nodiscard]] constexpr ShaderTypeBits
 from_native(VkShaderStageFlagBits stage) PF_NOEXCEPT {
-  return static_cast<ShaderType>(stage);
+  return static_cast<ShaderTypeBits>(stage);
 }
 
 [[nodiscard]] constexpr VkShaderStageFlagBits
-to_native(ShaderType type) PF_NOEXCEPT {
+to_native(ShaderTypeBits type) PF_NOEXCEPT {
   return static_cast<VkShaderStageFlagBits>(type);
 }
 
@@ -76,7 +78,7 @@ public:
 
   struct Desc {
     std::span<const std::uint32_t> spirv;
-    ShaderType type{ShaderType::Compute};
+    ShaderTypeBits type{ShaderTypeBits::Compute};
     std::uint32_t storage_bindings{1};
     std::string_view entry_point{"main"};
   };
@@ -85,52 +87,16 @@ public:
    *@brief Create a shader module and its descriptor layout on @p device
    *
    * Storage-buffer bindings are indexed contiguously from 0 up to
-   * storage_bindings - 1 and are visible to desc.type.
+   * storage_bindings - 1 and are visible to desc.type. Compute shaders must
+   * be created through ComputeShader.
    *
-   *@pre @p device is not null, @p desc.spirv is non-empty,
-   * storage_bindings is positive and at most max_storage_bindings and matches
-   * the SPIR-V module's bindings, and @p desc.entry_point is non-empty and
-   * shorter than max_entry_point_size
+   *@pre @p device is not null, @p desc.spirv is non-empty, desc.type is not
+   * ShaderTypeBits::Compute, storage_bindings is positive and at most
+   * max_storage_bindings and matches the SPIR-V module's bindings, and
+   * @p desc.entry_point is non-empty and shorter than max_entry_point_size
    */
   explicit Shader(const LogicalDevice& device, const Desc& desc)
-    : m_device(device.native_handle()), m_type(desc.type),
-      m_storage_bindings(desc.storage_bindings) {
-    PF_REQUIRE(!device.is_null(), "logical device handle is null");
-    PF_REQUIRE(!desc.spirv.empty(), "shader SPIR-V is empty");
-    PF_REQUIRE(desc.storage_bindings > 0 && desc.storage_bindings <= max_storage_bindings,
-               "shader storage binding count is out of range");
-    PF_REQUIRE(!desc.entry_point.empty() &&
-                   desc.entry_point.size() < max_entry_point_size,
-               "shader entry point is empty or too long");
-
-    try {
-      std::copy(desc.entry_point.begin(), desc.entry_point.end(), m_entry_point.begin());
-      const VkShaderModuleCreateInfo create_info{
-          VK_STRUCTURE_TYPE_SHADER_MODULE_CREATE_INFO,
-          nullptr,
-          0,
-          desc.spirv.size_bytes(),
-          desc.spirv.data()};
-      throw_on_failure(vkCreateShaderModule(m_device, &create_info, nullptr, &m_shader));
-
-      const VkShaderStageFlagBits stage = to_native(desc.type);
-      std::array<VkDescriptorSetLayoutBinding, max_storage_bindings> bindings{};
-      for (std::uint32_t i = 0; i < desc.storage_bindings; ++i) {
-        bindings[i] = {i, VK_DESCRIPTOR_TYPE_STORAGE_BUFFER, 1, stage, nullptr};
-      }
-      const VkDescriptorSetLayoutCreateInfo layout_info{
-          VK_STRUCTURE_TYPE_DESCRIPTOR_SET_LAYOUT_CREATE_INFO,
-          nullptr,
-          0,
-          desc.storage_bindings,
-          bindings.data()};
-      throw_on_failure(
-          vkCreateDescriptorSetLayout(m_device, &layout_info, nullptr, &m_set_layout));
-    } catch (...) {
-      destroy_();
-      throw;
-    }
-  }
+    : Shader(device, require_non_compute_(desc), ComputeShaderTag{}) {}
 
   ~Shader() { destroy_(); }
 
@@ -177,7 +143,7 @@ public:
     return m_entry_point.data();
   }
 
-  [[nodiscard]] constexpr ShaderType
+  [[nodiscard]] constexpr ShaderTypeBits
   type() const PF_NOEXCEPT {
     return m_type;
   }
@@ -193,6 +159,57 @@ public:
   }
 
 private:
+  struct ComputeShaderTag {};
+
+  [[nodiscard]] static Desc
+  require_non_compute_(const Desc& desc) {
+    PF_REQUIRE(desc.type != ShaderTypeBits::Compute,
+               "compute shaders must be created via ComputeShader");
+    return desc;
+  }
+
+  Shader(const LogicalDevice& device, const Desc& desc, ComputeShaderTag)
+    : m_device(device.native_handle()), m_type(desc.type),
+      m_storage_bindings(desc.storage_bindings) {
+    PF_REQUIRE(!device.is_null(), "logical device handle is null");
+    PF_REQUIRE(!desc.spirv.empty(), "shader SPIR-V is empty");
+    PF_REQUIRE(desc.storage_bindings > 0 && desc.storage_bindings <= max_storage_bindings,
+               "shader storage binding count is out of range");
+    PF_REQUIRE(!desc.entry_point.empty() &&
+                   desc.entry_point.size() < max_entry_point_size,
+               "shader entry point is empty or too long");
+
+    try {
+      std::copy(desc.entry_point.begin(), desc.entry_point.end(), m_entry_point.begin());
+      const VkShaderModuleCreateInfo create_info{
+          VK_STRUCTURE_TYPE_SHADER_MODULE_CREATE_INFO,
+          nullptr,
+          0,
+          desc.spirv.size_bytes(),
+          desc.spirv.data()};
+      throw_on_failure(vkCreateShaderModule(m_device, &create_info, nullptr, &m_shader));
+
+      const VkShaderStageFlagBits stage = to_native(desc.type);
+      std::array<VkDescriptorSetLayoutBinding, max_storage_bindings> bindings{};
+      for (std::uint32_t i = 0; i < desc.storage_bindings; ++i) {
+        bindings[i] = {i, VK_DESCRIPTOR_TYPE_STORAGE_BUFFER, 1, stage, nullptr};
+      }
+      const VkDescriptorSetLayoutCreateInfo layout_info{
+          VK_STRUCTURE_TYPE_DESCRIPTOR_SET_LAYOUT_CREATE_INFO,
+          nullptr,
+          0,
+          desc.storage_bindings,
+          bindings.data()};
+      throw_on_failure(
+          vkCreateDescriptorSetLayout(m_device, &layout_info, nullptr, &m_set_layout));
+    } catch (...) {
+      destroy_();
+      throw;
+    }
+  }
+
+  friend class ComputeShader;
+
   void
   destroy_() PF_NOEXCEPT {
     if (m_set_layout != VK_NULL_HANDLE) {
@@ -210,7 +227,7 @@ private:
     m_shader = VK_NULL_HANDLE;
     m_set_layout = VK_NULL_HANDLE;
     m_entry_point = {};
-    m_type = ShaderType::Compute;
+    m_type = ShaderTypeBits::Compute;
     m_storage_bindings = 1;
   }
 
@@ -218,14 +235,14 @@ private:
   VkShaderModule m_shader{VK_NULL_HANDLE};
   VkDescriptorSetLayout m_set_layout{VK_NULL_HANDLE};
   std::array<char, max_entry_point_size> m_entry_point{};
-  ShaderType m_type{ShaderType::Compute};
+  ShaderTypeBits m_type{ShaderTypeBits::Compute};
   std::uint32_t m_storage_bindings{1};
 };
 
 /**
  *@brief Compute shader composed with its local workgroup dimensions
  *
- * Holds a Shader whose stage is ShaderType::Compute and the local size
+ * Holds a Shader whose stage is ShaderTypeBits::Compute and the local size
  * declared by the SPIR-V module. Moves with the underlying shader.
  */
 class ComputeShader {
@@ -240,16 +257,17 @@ public:
   /**
    *@brief Create a compute shader on @p device
    *
-   *@pre desc.local_size components are positive, and @p desc satisfies
-   * Shader::Desc preconditions
+   *@pre desc.local_size components are positive, and @p desc satisfies the
+   * remaining Shader::Desc preconditions
    */
   explicit ComputeShader(const LogicalDevice& device, const Desc& desc)
     : m_local_size(checked_local_size_(desc.local_size)),
       m_shader(device,
                Shader::Desc{.spirv = desc.spirv,
-                            .type = ShaderType::Compute,
+                            .type = ShaderTypeBits::Compute,
                             .storage_bindings = desc.storage_bindings,
-                            .entry_point = desc.entry_point}) {}
+                            .entry_point = desc.entry_point},
+               Shader::ComputeShaderTag{}) {}
 
   ~ComputeShader() = default;
 
@@ -292,7 +310,7 @@ public:
     return m_shader.entry_point();
   }
 
-  [[nodiscard]] constexpr ShaderType
+  [[nodiscard]] constexpr ShaderTypeBits
   type() const PF_NOEXCEPT {
     return m_shader.type();
   }
