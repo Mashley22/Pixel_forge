@@ -35,6 +35,7 @@ include(cmake/utils.cmake)
 # These declare the options guarding the target creation below.
 include(options/gpu.cmake)
 include(options/audio.cmake)
+include(options/examples.cmake)
 
 add_library(PixelForge_core OBJECT)
 add_library(PixelForge_containers OBJECT)
@@ -99,4 +100,8 @@ if(PIXELFORGE_PERF_VAL)
   add_subdirectory(extern/benchpp)
 
   add_subdirectory(perf_val)
+endif()
+
+if(PIXELFORGE_EXAMPLES AND PIXELFORGE_AUDIO_TEST)
+  add_subdirectory(examples)
 endif()

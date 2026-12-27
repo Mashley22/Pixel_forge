@@ -671,6 +671,11 @@ public:
     return m_command_queue.try_push(command);
   }
 
+  [[nodiscard]] std::size_t
+  frames_per_voice() const PF_NOEXCEPT {
+    return m_voice_pool.frames_per_slot();
+  }
+
   [[nodiscard]] SoundId
   acquire() PF_NOEXCEPT {
     return m_voice_pool.acquire();
