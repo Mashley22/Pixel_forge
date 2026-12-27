@@ -13,6 +13,25 @@ import PixelForge.gpu;
 
 export namespace pf::gpu_test_helpers {
 
+struct DeviceWithPhysical {
+  pf::gpu::PhysicalDevice physical;
+  std::uint32_t family{0};
+  pf::gpu::LogicalDevice device;
+};
+
+bool
+loader_available();
+std::optional<pf::gpu::Instance>
+make_instance();
+std::optional<pf::gpu::Instance>
+make_instance(bool validation_layers);
+std::optional<pf::gpu::PhysicalDevice>
+first_physical_device(const pf::gpu::Instance& instance);
+std::optional<DeviceWithPhysical>
+make_logical_device(const pf::gpu::Instance& instance);
+[[nodiscard]] constexpr std::uint64_t
+atom_align_up(std::uint64_t value, std::uint64_t atom);
+
 bool
 loader_available() {
   try {
@@ -59,12 +78,6 @@ first_physical_device(const pf::gpu::Instance& instance) {
   REQUIRE(written >= 1u);
   return devices[0];
 }
-
-struct DeviceWithPhysical {
-  pf::gpu::PhysicalDevice physical;
-  std::uint32_t family{0};
-  pf::gpu::LogicalDevice device;
-};
 
 std::optional<DeviceWithPhysical>
 make_logical_device(const pf::gpu::Instance& instance) {
