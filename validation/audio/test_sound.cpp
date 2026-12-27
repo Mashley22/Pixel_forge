@@ -25,6 +25,11 @@ concept PlayCommandSubmitter = requires(T& sound, std::uint64_t frame) {
 };
 
 template <typename T>
+concept SoundLoader = requires(T& sound, pf::audio::Decoder& decoder) {
+  { sound.load(decoder) } -> std::same_as<std::uint64_t>;
+};
+
+template <typename T>
 concept ControlCommandSubmitter =
     requires(T& sound, float gain, std::uint64_t frame, bool looping) {
       { sound.submit_stop_command() } -> std::same_as<bool>;
@@ -62,5 +67,6 @@ PF_TEST_CASE("Sound exposes an owning movable handle API", "[audio][Sound]") {
   STATIC_REQUIRE(
       std::same_as<decltype(std::declval<const Sound&>().voice()), const Voice*>);
   STATIC_REQUIRE(PlayCommandSubmitter<Sound>);
+  STATIC_REQUIRE(SoundLoader<Sound>);
   STATIC_REQUIRE(ControlCommandSubmitter<Sound>);
 }

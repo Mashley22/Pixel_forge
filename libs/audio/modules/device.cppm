@@ -13,8 +13,7 @@ import PixelForge.core;
 import :context;
 import :types;
 
-PF_TEST_EXPORT
-namespace pf::audio {
+export namespace pf::audio {
 
 /**
  *@brief Device data callback; runs on miniaudio's audio thread and must not throw

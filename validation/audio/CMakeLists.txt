@@ -87,3 +87,13 @@ add_executable(test_audio_sound
 
 add_audio_unit_test(test_audio_sound)
 
+add_executable(test_audio_playback
+  test_playback.cpp
+)
+
+target_compile_definitions(test_audio_playback PRIVATE
+  PF_AUDIO_TEST_SOUND_PATH="${CMAKE_CURRENT_SOURCE_DIR}/test_sound.wav"
+)
+
+add_audio_unit_test(test_audio_playback)
+
