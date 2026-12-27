@@ -9,10 +9,3 @@ target_sources(PixelForge_core
   PRIVATE
     require.cpp
 )
-  
-if(PIXELFORGE_TEST)
-  target_compile_definitions(PixelForge_core
-    PUBLIC
-      PIXELFORGE_REQUIRE_THROWS_ON_FAILURE
-  )
-endif()

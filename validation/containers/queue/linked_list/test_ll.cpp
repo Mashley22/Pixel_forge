@@ -676,10 +676,8 @@ PF_TEST_CASE("allocation failure is reported", "[containers][LLQueue]") {
     AllocStats stats;
     FailQueue queue{ExhaustedResource(stats)};
 
-#ifdef PIXELFORGE_REQUIRE_THROWS_ON_FAILURE
     REQUIRE_THROWS_AS(queue.push(1), FailQueue::AllocError);
     REQUIRE_THROWS_AS(queue.emplace(2), FailQueue::AllocError);
-#endif
 
     REQUIRE(queue.empty());
     REQUIRE(stats.allocations == 2);

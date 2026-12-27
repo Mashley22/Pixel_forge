@@ -146,7 +146,9 @@ PF_TEST_CASE("Sound::load throws on format mismatch, playing sound, or moved-fro
       PF_AUDIO_TEST_SOUND_PATH,
       {.type = PcmFormat::Type::S16, .channels = 1U, .sample_rate = 8000U});
 
+#ifdef PIXELFORGE_REQUIRE_THROWS_ON_FAILURE
   REQUIRE_THROWS_AS(sound.load(mismatched), pf::RequireFail);
+#endif
   CHECK(sound.load(decoder) > 0U);
   REQUIRE(sound.submit_play_command());
   alignas(PF_CACHE_LINE_SIZE) std::array<StereoF32, 64U> output{};
@@ -155,10 +157,14 @@ PF_TEST_CASE("Sound::load throws on format mismatch, playing sound, or moved-fro
   REQUIRE(sound.status() == SoundStatus::Playing);
 
   Decoder while_playing(PF_AUDIO_TEST_SOUND_PATH, engine.format());
+#ifdef PIXELFORGE_REQUIRE_THROWS_ON_FAILURE
   REQUIRE_THROWS_AS(sound.load(while_playing), pf::RequireFail);
+#endif
 
   Sound moved(std::move(sound));
+#ifdef PIXELFORGE_REQUIRE_THROWS_ON_FAILURE
   REQUIRE_THROWS_AS(sound.load(while_playing), pf::RequireFail);
+#endif
   CHECK(moved.status() == SoundStatus::Playing);
   REQUIRE(moved.submit_stop_command());
   Engine::audio_callback_for_test()(

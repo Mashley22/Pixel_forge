@@ -158,9 +158,9 @@ private:
  *@param msg optional diagnostic forwarded to the handler
  *@param location call site, captured automatically via source_location
  *
- *@note when compiled with PIXELFORGE_REQUIRE_THROWS_ON_FAILURE (validation
- * builds) the policy is bypassed and RequireFailThrow::fail() throws a
- * pf::RequireFail on every failure
+ *@note when compiled with PIXELFORGE_REQUIRE_THROWS_ON_FAILURE the policy is
+ * bypassed and RequireFailThrow::fail() throws a pf::RequireFail on every
+ * failure
  */
 template <RequireFailHandler_c RequireFailPolicy = RequireFailTerminate>
 constexpr void

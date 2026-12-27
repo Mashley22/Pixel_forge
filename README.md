@@ -23,6 +23,7 @@ ctest --test-dir build/debug_validation
 CMake options (`options/*.cmake`):
 
 - `PIXELFORGE_TEST` — build the unit tests (`validation/`)
+- `PIXELFORGE_REQUIRE_THROWS_ON_FAILURE` — make `pf::require` throw on failure; defaults to `PIXELFORGE_TEST` in non-Release builds and `OFF` in Release builds, unless explicitly overridden with `-DPIXELFORGE_REQUIRE_THROWS_ON_FAILURE=ON/OFF`
 - `PIXELFORGE_GPU_TEST` — build the GPU (Vulkan) layer and its validation tests; **on by default** and requires the Vulkan SDK headers at configure time (pass `-DPIXELFORGE_GPU_TEST=OFF` to skip); the GPU tests `SKIP()` when no Vulkan loader or device is present
 - `PIXELFORGE_GPU_VALIDATION_LAYERS` — `VK_LAYER_KHRONOS_validation`: `ON` requires the layer, `OFF` disables it, unset enables it optionally in Debug builds
 - `PIXELFORGE_AUDIO_TEST` — build the audio (miniaudio) layer and its validation tests; **on by default**; the audio tests run without an output device

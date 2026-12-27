@@ -4,8 +4,21 @@ option(PIXELFORGE_TEST "Test build" OFF)
 option(PIXELFORGE_SANITIZE_ADDRESS "Build with AddressSanitizer" OFF)
 option(PIXELFORGE_SANITIZE_THREAD "Build with ThreadSanitizer" OFF)
 
+if(CMAKE_BUILD_TYPE MATCHES "^Rel")
+  set(PIXELFORGE_REQUIRE_THROWS_ON_FAILURE_DEFAULT OFF)
+else()
+  set(PIXELFORGE_REQUIRE_THROWS_ON_FAILURE_DEFAULT ${PIXELFORGE_TEST})
+endif()
+option(PIXELFORGE_REQUIRE_THROWS_ON_FAILURE
+  "Throw on pf::require failure instead of using the configured fail policy"
+  ${PIXELFORGE_REQUIRE_THROWS_ON_FAILURE_DEFAULT})
+
 if(PIXELFORGE_TEST)
   add_compile_definitions(PIXELFORGE_TEST)
+endif()
+
+if(PIXELFORGE_REQUIRE_THROWS_ON_FAILURE)
+  add_compile_definitions(PIXELFORGE_REQUIRE_THROWS_ON_FAILURE)
 endif()
 
 if(PIXELFORGE_PERF_VAL)

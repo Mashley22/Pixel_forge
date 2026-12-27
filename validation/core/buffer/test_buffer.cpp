@@ -257,6 +257,7 @@ PF_TEST_CASE("memcpy_host", "[core][Buffer]") {
     REQUIRE(std::memcmp(dst_storage.data(), src_storage.data(), 16) == 0);
   }
 
+#ifdef PIXELFORGE_REQUIRE_THROWS_ON_FAILURE
   SECTION("null destination throws") {
     Buffer src{.data = src_storage.data(), .size = src_storage.size()};
     Buffer dst{.data = nullptr, .size = dst_storage.size()};
@@ -277,6 +278,7 @@ PF_TEST_CASE("memcpy_host", "[core][Buffer]") {
 
     REQUIRE_THROWS_AS(memcpy_host(dst, src), RequireFail);
   }
+#endif
 }
 
 }

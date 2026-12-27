@@ -391,6 +391,7 @@ PF_TEST_CASE("move only elements", "[containers][SPSCQueue]") {
 
 PF_TEST_CASE("construction validation", "[containers][SPSCQueue]") {
 
+#ifdef PIXELFORGE_REQUIRE_THROWS_ON_FAILURE
   SECTION("null buffer rejected") {
     ObjectStorage<std::uint32_t> storage{.data = nullptr, .size = BUF_SIZE};
     REQUIRE_THROWS((SPSCRingQueue<std::uint32_t>(storage)));
@@ -401,13 +402,16 @@ PF_TEST_CASE("construction validation", "[containers][SPSCQueue]") {
     ObjectStorage<std::uint32_t> storage{.data = buf.data(), .size = 0};
     REQUIRE_THROWS((SPSCRingQueue<std::uint32_t>(storage)));
   }
+#endif
 
   SECTION("power of two enforced only when requested") {
     alignas(std::uint32_t) std::array<std::byte, BUF_SIZE * sizeof(std::uint32_t)> buf{};
     auto storage = Buffer::from(buf).as_objects<std::uint32_t>(BUF_SIZE);
     REQUIRE_NOTHROW((SPSCRingQueue<std::uint32_t>(storage)));
+#ifdef PIXELFORGE_REQUIRE_THROWS_ON_FAILURE
     REQUIRE_THROWS((SPSCRingQueue<std::uint32_t>(
         Buffer::from(buf).as_objects<std::uint32_t>(BUF_SIZE - 1))));
+#endif
   }
 }
 

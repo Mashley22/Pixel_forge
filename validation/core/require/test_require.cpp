@@ -20,6 +20,7 @@ namespace pf {
 
 namespace {
 
+#ifdef PIXELFORGE_REQUIRE_THROWS_ON_FAILURE
 void
 M_testRequireInfos() {
   std::string_view msg = "funny message here";
@@ -31,28 +32,33 @@ M_testRequireInfos() {
     // a lil bit of magic
     REQUIRE_THAT(e.loc.file_name(),
                  Catch::Matchers::ContainsSubstring("test_require.cpp"));
-    REQUIRE(e.loc.line() == 27);
+    REQUIRE(e.loc.line() == 28);
     REQUIRE_THAT(e.loc.function_name(),
                  Catch::Matchers::Equals("void pf::" ANONYMOUS_NAMESPACE
                                          "::M_testRequireInfos()"));
     // column check issues
   }
 }
+#endif
 
 }
 
 PF_TEST_CASE("basic", "[core][assert]") {
   REQUIRE_NOTHROW(require(true));
 
+#ifdef PIXELFORGE_REQUIRE_THROWS_ON_FAILURE
   try {
     require(false);
     REQUIRE_FALSE(true);
   } catch (RequireFail& e) {
     (void) e;
   }
+#endif
 }
 
+#ifdef PIXELFORGE_REQUIRE_THROWS_ON_FAILURE
 PF_TEST_CASE("correct infos", "[core][assert]") { M_testRequireInfos(); }
+#endif
 
 PF_TEST_CASE("logContinue records a fail", "[core][assert]") {
   std::string msg = "log and continue";
