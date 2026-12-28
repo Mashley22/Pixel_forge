@@ -29,6 +29,7 @@ struct PcmChunkDescriptor {
   std::uint64_t source_frame{0};
   std::uint32_t frame_count{0};
   bool end_of_stream{false};
+  std::uint64_t epoch{0};
 
   bool
   operator==(const PcmChunkDescriptor&) const = default;
@@ -40,9 +41,9 @@ static_assert(std::is_trivially_copyable_v<PcmChunkDescriptor>);
  *@brief Bounded SPSC ring of PCM frame chunks over caller-provided storage
  *
  * Both the descriptor and PCM frames live in each ring slot. The producer
- * captures epoch() before decoding into its own buffer and publishes that
- * buffer with try_push(); clear() bumps the epoch so in-flight writes from
- * before invalidation are discarded by the consumer.
+ * stamps descriptor.epoch with epoch() before decoding into its own buffer
+ * and publishes that buffer with try_push(); clear() bumps the epoch so
+ * in-flight writes from before invalidation are discarded by the consumer.
  *
  * Templated so atomic operations are instantiated in the consuming translation
  * unit, where TSAN can instrument them.
@@ -55,14 +56,11 @@ public:
 private:
   struct ChunkSlot {
     PcmChunkDescriptor descriptor;
-    std::uint64_t epoch{0};
     alignas(PF_CACHE_LINE_SIZE) std::array<std::byte, max_chunk_bytes> data{};
 
     ChunkSlot(const PcmChunkDescriptor& desc,
-              std::uint64_t slot_epoch,
               const std::byte* frames,
-              std::size_t bytes) PF_NOEXCEPT : descriptor(desc),
-                                               epoch(slot_epoch) {
+              std::size_t bytes) PF_NOEXCEPT : descriptor(desc) {
       if (bytes > 0) std::memcpy(data.data(), frames, bytes);
     }
   };
@@ -139,14 +137,13 @@ public:
   }
 
   /**
-   *@brief Producer-side publish of decoded frames with @p epoch captured before decoding
+   *@brief Producer-side publish of decoded frames stamped with descriptor.epoch
    *
    * A slot from an epoch invalidated by clear() is discarded on consumption.
    */
   template <PcmFormat::Type TFormat, std::uint32_t TChannels>
   [[nodiscard]] bool
   try_push(const PcmChunkDescriptor& descriptor,
-           std::uint64_t epoch,
            std::span<const PcmFrame<TFormat, TChannels>> frames) PF_NOEXCEPT {
     using frame_type = PcmFrame<TFormat, TChannels>;
     check_frame_type_<frame_type>();
@@ -156,8 +153,7 @@ public:
     const std::size_t bytes =
         static_cast<std::size_t>(descriptor.frame_count) * frame_type::size_in_bytes;
     return m_chunks
-        .try_emplace(
-            descriptor, epoch, pointer_cast<const std::byte*>(frames.data()), bytes)
+        .try_emplace(descriptor, pointer_cast<const std::byte*>(frames.data()), bytes)
         .has_value();
   }
 
@@ -174,7 +170,7 @@ public:
     for (;;) {
       if (m_chunks.empty()) return false;
       const ChunkSlot& slot = m_chunks.front();
-      if (slot.epoch != current) {
+      if (slot.descriptor.epoch != current) {
         m_chunks.pop();
         continue;
       }

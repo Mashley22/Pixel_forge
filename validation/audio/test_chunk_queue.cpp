@@ -117,8 +117,8 @@ PF_TEST_CASE("SPSCPcmChunkQueue transfers descriptors and frames in FIFO order",
       }
       REQUIRE(queue.try_push({.source_frame = pushed * frames_per_chunk,
                               .frame_count = static_cast<std::uint32_t>(frames_per_chunk),
-                              .end_of_stream = pushed + 1 == total},
-                             queue.epoch(),
+                              .end_of_stream = pushed + 1 == total,
+                              .epoch = queue.epoch()},
                              std::span<const StereoF32>{staging}));
       ++pushed;
     }
@@ -128,6 +128,7 @@ PF_TEST_CASE("SPSCPcmChunkQueue transfers descriptors and frames in FIFO order",
       CHECK(descriptor.source_frame == popped * frames_per_chunk);
       CHECK(descriptor.frame_count == frames_per_chunk);
       CHECK(descriptor.end_of_stream == (popped + 1 == total));
+      CHECK(descriptor.epoch == 0);
 
       const auto frames = queue.front_frames<PcmFormat::Type::F32, 2>();
       REQUIRE(frames.size() == frames_per_chunk);
@@ -144,12 +145,13 @@ PF_TEST_CASE("SPSCPcmChunkQueue transfers descriptors and frames in FIFO order",
   CHECK_FALSE(queue.try_front(ignored));
 
   for (std::size_t i = 0; i < capacity; ++i) {
-    REQUIRE(queue.try_push({.frame_count = static_cast<std::uint32_t>(frames_per_chunk)},
-                           queue.epoch(),
+    REQUIRE(queue.try_push({.frame_count = static_cast<std::uint32_t>(frames_per_chunk),
+                            .epoch = queue.epoch()},
                            std::span<const StereoF32>{staging}));
   }
   CHECK(queue.full());
-  CHECK_FALSE(queue.try_push({}, queue.epoch(), std::span<const StereoF32>{staging}));
+  CHECK_FALSE(
+      queue.try_push({.epoch = queue.epoch()}, std::span<const StereoF32>{staging}));
   CHECK(queue.remaining() == 0);
   queue.clear();
   CHECK(queue.empty());
@@ -161,22 +163,20 @@ PF_TEST_CASE("SPSCPcmChunkQueue rejects invalid pushes and empty pops",
   auto queue = storage.make_queue();
   std::array<StereoF32, frames_per_chunk> staging{};
 
-  CHECK(queue.try_push({}, queue.epoch(), std::span<const StereoF32>{staging}));
+  CHECK(queue.try_push({.epoch = queue.epoch()}, std::span<const StereoF32>{staging}));
   queue.clear();
   CHECK(queue.empty());
   CHECK_THROWS_AS((void) queue.try_push(
-                      {.frame_count = static_cast<std::uint32_t>(frames_per_chunk + 1)},
-                      queue.epoch(),
+                      {.frame_count = static_cast<std::uint32_t>(frames_per_chunk + 1),
+                       .epoch = queue.epoch()},
                       std::span<const StereoF32>{staging}),
                   RequireFail);
-  CHECK_THROWS_AS((void) queue.try_push({.frame_count = 2},
-                                        queue.epoch(),
+  CHECK_THROWS_AS((void) queue.try_push({.frame_count = 2, .epoch = queue.epoch()},
                                         std::span<const StereoF32>{staging}.first(1)),
                   RequireFail);
   std::array<PcmFrame<PcmFormat::Type::F32, 1>, 1> mono{};
   CHECK_THROWS_AS(
-      (void) queue.try_push({.frame_count = 1},
-                            queue.epoch(),
+      (void) queue.try_push({.frame_count = 1, .epoch = queue.epoch()},
                             std::span<const PcmFrame<PcmFormat::Type::F32, 1>>{mono}),
       RequireFail);
   CHECK(queue.empty());
@@ -199,8 +199,7 @@ PF_TEST_CASE("SPSCPcmChunkQueue signals refill and invalidates ready chunks",
 
   for (std::uint32_t i = 0; i < 3; ++i) {
     staging[0] = {static_cast<float>(i), 0.0F};
-    REQUIRE(queue.try_push({.source_frame = i, .frame_count = 1},
-                           queue.epoch(),
+    REQUIRE(queue.try_push({.source_frame = i, .frame_count = 1, .epoch = queue.epoch()},
                            std::span<const StereoF32>{staging}));
   }
   CHECK_FALSE(queue.needs_refill(2));
@@ -215,12 +214,12 @@ PF_TEST_CASE("SPSCPcmChunkQueue signals refill and invalidates ready chunks",
   CHECK(queue.refill_generation() == initial + 4);
 
   staging[0] = {42.0F, 0.0F};
-  REQUIRE(queue.try_push({.source_frame = 99, .frame_count = 1},
-                         queue.epoch(),
+  REQUIRE(queue.try_push({.source_frame = 99, .frame_count = 1, .epoch = queue.epoch()},
                          std::span<const StereoF32>{staging}));
   PcmChunkDescriptor descriptor{};
   REQUIRE(queue.try_front(descriptor));
   CHECK(descriptor.source_frame == 99);
+  CHECK(descriptor.epoch == epoch + 1);
   CHECK(queue.front_frames<PcmFormat::Type::F32, 2>()[0][0] == 42.0F);
   PcmChunkDescriptor double_peek{};
   CHECK_THROWS_AS((void) queue.try_front(double_peek), RequireFail);
@@ -239,8 +238,7 @@ PF_TEST_CASE("SPSCPcmChunkQueue clear releases the front chunk and ready chunks"
 
   for (std::uint32_t i = 0; i < 2; ++i) {
     staging[0] = {static_cast<float>(i), 0.0F};
-    REQUIRE(queue.try_push({.source_frame = i, .frame_count = 1},
-                           queue.epoch(),
+    REQUIRE(queue.try_push({.source_frame = i, .frame_count = 1, .epoch = queue.epoch()},
                            std::span<const StereoF32>{staging}));
   }
   PcmChunkDescriptor descriptor{};
@@ -268,12 +266,13 @@ PF_TEST_CASE("SPSCPcmChunkQueue works with minimum capacity two",
 
   for (std::uint32_t i = 0; i < 2; ++i) {
     staging[0] = {3.0F + static_cast<float>(i), 0.0F};
-    REQUIRE(queue.try_push({.source_frame = 7 + i, .frame_count = 1},
-                           queue.epoch(),
-                           std::span<const StereoF32>{staging}));
+    REQUIRE(
+        queue.try_push({.source_frame = 7 + i, .frame_count = 1, .epoch = queue.epoch()},
+                       std::span<const StereoF32>{staging}));
   }
   CHECK(queue.full());
-  CHECK_FALSE(queue.try_push({}, queue.epoch(), std::span<const StereoF32>{staging}));
+  CHECK_FALSE(
+      queue.try_push({.epoch = queue.epoch()}, std::span<const StereoF32>{staging}));
 
   for (std::uint32_t i = 0; i < 2; ++i) {
     PcmChunkDescriptor descriptor{};
@@ -309,8 +308,8 @@ PF_TEST_CASE("SPSCPcmChunkQueue streams chunks concurrently without races",
       }
       if (queue.try_push({.source_frame = chunk * frames_per_chunk,
                           .frame_count = static_cast<std::uint32_t>(frames_per_chunk),
-                          .end_of_stream = chunk + 1 == total_chunks},
-                         epoch,
+                          .end_of_stream = chunk + 1 == total_chunks,
+                          .epoch = epoch},
                          std::span<const StereoF32>{staging})) {
         ++chunk;
       }
@@ -328,6 +327,7 @@ PF_TEST_CASE("SPSCPcmChunkQueue streams chunks concurrently without races",
     CHECK(descriptor.source_frame == consumed * frames_per_chunk);
     CHECK(descriptor.frame_count == frames_per_chunk);
     CHECK(descriptor.end_of_stream == (consumed + 1 == total_chunks));
+    CHECK(descriptor.epoch == 0);
     const auto frames = queue.front_frames<PcmFormat::Type::F32, 2>();
     for (std::size_t i = 0; i < frames_per_chunk; ++i) {
       const float expected = static_cast<float>(consumed * frames_per_chunk + i);
@@ -363,8 +363,8 @@ PF_TEST_CASE("SPSCPcmChunkQueue clear discards a producer's in-flight chunk",
       std::this_thread::yield();
     push_result.store(
         queue.try_push({.source_frame = 1,
-                        .frame_count = static_cast<std::uint32_t>(frames_per_chunk)},
-                       initial_epoch,
+                        .frame_count = static_cast<std::uint32_t>(frames_per_chunk),
+                        .epoch = initial_epoch},
                        std::span<const StereoF32>{staging}),
         std::memory_order::release);
   });
@@ -383,8 +383,7 @@ PF_TEST_CASE("SPSCPcmChunkQueue clear discards a producer's in-flight chunk",
 
   std::array<StereoF32, frames_per_chunk> staging{};
   staging[0] = {7.0F, 0.0F};
-  REQUIRE(queue.try_push({.source_frame = 99, .frame_count = 1},
-                         queue.epoch(),
+  REQUIRE(queue.try_push({.source_frame = 99, .frame_count = 1, .epoch = queue.epoch()},
                          std::span<const StereoF32>{staging}));
   REQUIRE(queue.try_front(descriptor));
   CHECK(descriptor.source_frame == 99);
