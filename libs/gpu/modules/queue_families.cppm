@@ -17,7 +17,6 @@ export namespace pf::gpu {
 /**
  *@brief Queue capabilities used for family selection
  */
-// NOLINTNEXTLINE(performance-enum-size) — mirrors the 32-bit VkQueueFlags
 enum class QueueFlagBits : std::uint32_t {
   None = 0,
   Graphics = VK_QUEUE_GRAPHICS_BIT,

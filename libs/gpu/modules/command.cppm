@@ -24,7 +24,6 @@ export namespace pf::gpu {
 /**
  *@brief How a command buffer will be submitted, mirroring VkCommandBufferUsageFlagBits
  */
-// NOLINTNEXTLINE(performance-enum-size) — mirrors the 32-bit VkCommandBufferUsageFlags
 enum class CommandBufferUsageFlagBits : std::uint32_t {
   None = 0,
   OneTimeSubmit = VK_COMMAND_BUFFER_USAGE_ONE_TIME_SUBMIT_BIT,

@@ -19,6 +19,7 @@ Checks: >
   -bugprone-unchecked-optional-access,
   -bugprone-use-after-move,
   -bugprone-std-exception-baseclass,
+  -performance-enum-size,
   -performance-noexcept-move-constructor,
   -performance-no-int-to-ptr,
   -performance-move-const-arg

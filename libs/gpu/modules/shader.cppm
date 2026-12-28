@@ -21,7 +21,6 @@ export namespace pf::gpu {
 /**
  *@brief Shader stage bit, mirroring VkShaderStageFlagBits
  */
-// NOLINTNEXTLINE(performance-enum-size) — mirrors the 32-bit VkShaderStageFlagBits
 enum class ShaderTypeBits : std::uint32_t {
   Vertex = VK_SHADER_STAGE_VERTEX_BIT,
   TessellationControl = VK_SHADER_STAGE_TESSELLATION_CONTROL_BIT,
