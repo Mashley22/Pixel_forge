@@ -2,6 +2,7 @@
 #include <atomic>
 #include <cstddef>
 #include <cstdint>
+#include <limits>
 #include <thread>
 
 #include <catch2/catch_test_macros.hpp>
@@ -26,10 +27,8 @@ constexpr std::size_t capacity = 4;
 constexpr std::size_t frames_per_chunk = 64;
 
 struct QueueStorage {
-  alignas(PF_CACHE_LINE_SIZE) std::array<
-      std::byte,
-      SPSCPcmChunkQueue::buffer_spec(capacity, frames_per_chunk, StereoF32::size_in_bytes)
-          .size> bytes{};
+  alignas(SPSCPcmChunkQueue::alignment)
+      std::array<std::byte, SPSCPcmChunkQueue::buffer_spec(capacity).size> bytes{};
 
   [[nodiscard]] SPSCPcmChunkQueue
   make_queue() {
@@ -41,41 +40,29 @@ struct QueueStorage {
 } // namespace
 
 PF_TEST_CASE("SPSCPcmChunkQueue sizes caller-provided storage", "[audio][chunk_queue]") {
-  const std::size_t stride =
-      SPSCPcmChunkQueue::chunk_stride(frames_per_chunk, StereoF32::size_in_bytes);
-  const auto spec = SPSCPcmChunkQueue::buffer_spec(
-      capacity, frames_per_chunk, StereoF32::size_in_bytes);
-
-  CHECK(stride % PF_CACHE_LINE_SIZE == 0);
-  CHECK(stride >= frames_per_chunk * StereoF32::size_in_bytes);
-  CHECK(spec.alignment == PF_CACHE_LINE_SIZE);
-  CHECK(spec.size > capacity * stride);
+  const auto spec = SPSCPcmChunkQueue::buffer_spec(capacity);
+  CHECK(spec.alignment == SPSCPcmChunkQueue::alignment);
+  CHECK(spec.alignment % PF_CACHE_LINE_SIZE == 0);
+  CHECK(spec.size >= capacity * frames_per_chunk * StereoF32::size_in_bytes);
 
   QueueStorage storage;
   auto queue = storage.make_queue();
   CHECK(queue.capacity() == capacity);
   CHECK(queue.frames_per_chunk() == frames_per_chunk);
   CHECK(queue.frame_bytes() == StereoF32::size_in_bytes);
-  CHECK(queue.chunk_stride() == stride);
   CHECK(queue.epoch() == 0);
   CHECK(queue.empty());
   CHECK(queue.size() == 0);
   CHECK(queue.remaining() == capacity);
-  CHECK(queue.free_count() == capacity);
   CHECK_FALSE(queue.full());
 }
 
 PF_TEST_CASE("SPSCPcmChunkQueue validates capacity and storage", "[audio][chunk_queue]") {
-  CHECK_THROWS_AS(
-      SPSCPcmChunkQueue::buffer_spec(3, frames_per_chunk, StereoF32::size_in_bytes),
-      RequireFail);
-  CHECK_THROWS_AS(SPSCPcmChunkQueue::buffer_spec(std::uint64_t{1} << 32U,
-                                                 frames_per_chunk,
-                                                 StereoF32::size_in_bytes),
+  CHECK_THROWS_AS(SPSCPcmChunkQueue::buffer_spec(1), RequireFail);
+  CHECK_THROWS_AS(SPSCPcmChunkQueue::buffer_spec(3), RequireFail);
+  CHECK_THROWS_AS(SPSCPcmChunkQueue::buffer_spec(std::numeric_limits<std::size_t>::max()),
                   RequireFail);
-  CHECK_THROWS_AS(SPSCPcmChunkQueue::chunk_stride(0, StereoF32::size_in_bytes),
-                  RequireFail);
-  CHECK_THROWS_AS(SPSCPcmChunkQueue::chunk_stride(frames_per_chunk, 0), RequireFail);
+  CHECK_THROWS_AS(SPSCPcmChunkQueue::buffer_spec(std::uint64_t{1} << 63U), RequireFail);
 
   QueueStorage storage;
   CHECK_THROWS_AS(SPSCPcmChunkQueue(pf::Buffer::from(storage.bytes.data() + 1,
@@ -89,10 +76,27 @@ PF_TEST_CASE("SPSCPcmChunkQueue validates capacity and storage", "[audio][chunk_
                                     frames_per_chunk,
                                     StereoF32::size_in_bytes),
                   RequireFail);
+  CHECK_THROWS_AS(
+      SPSCPcmChunkQueue(pf::Buffer::from(storage.bytes), capacity, frames_per_chunk, 0),
+      RequireFail);
   CHECK_THROWS_AS(SPSCPcmChunkQueue(pf::Buffer::from(storage.bytes),
                                     capacity,
-                                    frames_per_chunk,
-                                    StereoF32::size_in_bytes + 1),
+                                    SPSCPcmChunkQueue::max_chunk_bytes,
+                                    2),
+                  RequireFail);
+  CHECK_THROWS_AS(
+      SPSCPcmChunkQueue(
+          pf::Buffer::from(storage.bytes), capacity, 0, StereoF32::size_in_bytes),
+      RequireFail);
+
+  constexpr std::size_t exact_frames =
+      SPSCPcmChunkQueue::max_chunk_bytes / StereoF32::size_in_bytes;
+  CHECK_NOTHROW(SPSCPcmChunkQueue(
+      pf::Buffer::from(storage.bytes), capacity, exact_frames, StereoF32::size_in_bytes));
+  CHECK_THROWS_AS(SPSCPcmChunkQueue(pf::Buffer::from(storage.bytes),
+                                    capacity,
+                                    exact_frames + 1,
+                                    StereoF32::size_in_bytes),
                   RequireFail);
 }
 
@@ -140,7 +144,6 @@ PF_TEST_CASE("SPSCPcmChunkQueue transfers descriptors and frames in FIFO order",
   PcmChunkDescriptor ignored{};
   CHECK(queue.empty());
   CHECK_FALSE(queue.try_front(ignored));
-  CHECK(queue.free_count() == capacity);
 
   for (std::size_t i = 0; i < capacity; ++i) {
     REQUIRE(queue.try_writable_chunk<PcmFormat::Type::F32, 2>().has_value());
@@ -152,14 +155,13 @@ PF_TEST_CASE("SPSCPcmChunkQueue transfers descriptors and frames in FIFO order",
   CHECK(queue.remaining() == 0);
   queue.clear();
   CHECK(queue.empty());
-  CHECK(queue.free_count() == capacity);
 }
 
 PF_TEST_CASE("SPSCPcmChunkQueue rejects invalid pushes and empty pops",
              "[audio][chunk_queue]") {
   QueueStorage storage;
   auto queue = storage.make_queue();
-  CHECK_FALSE(queue.try_push({}));
+  CHECK_THROWS_AS((void) queue.try_push({}), RequireFail);
   auto writable = queue.try_writable_chunk<PcmFormat::Type::F32, 2>();
   REQUIRE(writable.has_value());
   CHECK_THROWS_AS((void) (queue.try_writable_chunk<PcmFormat::Type::F32, 2>()),
@@ -168,7 +170,7 @@ PF_TEST_CASE("SPSCPcmChunkQueue rejects invalid pushes and empty pops",
                       {.frame_count = static_cast<std::uint32_t>(frames_per_chunk + 1)}),
                   RequireFail);
   CHECK(queue.try_push({}));
-  CHECK_FALSE(queue.try_push({}));
+  CHECK_THROWS_AS((void) queue.try_push({}), RequireFail);
   CHECK_THROWS_AS(queue.pop(), RequireFail);
   CHECK_THROWS_AS((void) (queue.front_frames<PcmFormat::Type::F32, 2>()), RequireFail);
   CHECK_THROWS_AS((void) (queue.try_writable_chunk<PcmFormat::Type::F32, 1>()),
@@ -203,7 +205,6 @@ PF_TEST_CASE("SPSCPcmChunkQueue signals refill and invalidates ready chunks",
   CHECK(queue.empty());
   CHECK(queue.epoch() == epoch + 1);
   CHECK(queue.refill_generation() == initial + 4);
-  CHECK(queue.free_count() == capacity);
 
   auto writable = queue.try_writable_chunk<PcmFormat::Type::F32, 2>();
   REQUIRE(writable.has_value());
@@ -221,7 +222,6 @@ PF_TEST_CASE("SPSCPcmChunkQueue signals refill and invalidates ready chunks",
   const std::uint64_t second_epoch = queue.epoch();
   queue.clear();
   CHECK(queue.epoch() == second_epoch + 1);
-  CHECK(queue.free_count() == capacity);
 }
 
 PF_TEST_CASE("SPSCPcmChunkQueue clear releases the front chunk and ready chunks",
@@ -238,31 +238,26 @@ PF_TEST_CASE("SPSCPcmChunkQueue clear releases the front chunk and ready chunks"
   PcmChunkDescriptor descriptor{};
   REQUIRE(queue.try_front(descriptor));
   CHECK(descriptor.source_frame == 0);
-  CHECK(queue.size() == 1);
-  CHECK(queue.free_count() == capacity - 2);
+  CHECK(queue.size() == 2);
+  CHECK(queue.remaining() == capacity - 2);
 
   queue.clear();
   CHECK(queue.empty());
-  CHECK(queue.free_count() == capacity);
+  CHECK(queue.remaining() == capacity);
   PcmChunkDescriptor ignored{};
   CHECK_FALSE(queue.try_front(ignored));
 }
 
 PF_TEST_CASE("SPSCPcmChunkQueue works with minimum capacity two",
              "[audio][chunk_queue]") {
-  constexpr std::size_t min_capacity = 2;
-  alignas(PF_CACHE_LINE_SIZE)
-      std::array<std::byte,
-                 SPSCPcmChunkQueue::buffer_spec(
-                     min_capacity, frames_per_chunk, StereoF32::size_in_bytes)
-                     .size>
+  alignas(SPSCPcmChunkQueue::alignment)
+      std::array<std::byte, SPSCPcmChunkQueue::buffer_spec(2).size>
           bytes{};
   SPSCPcmChunkQueue queue{
-      pf::Buffer::from(bytes), min_capacity, frames_per_chunk, StereoF32::size_in_bytes};
-  CHECK(queue.capacity() == min_capacity);
-  CHECK(queue.free_count() == min_capacity);
+      pf::Buffer::from(bytes), 2, frames_per_chunk, StereoF32::size_in_bytes};
+  CHECK(queue.capacity() == 2);
 
-  for (std::uint32_t i = 0; i < min_capacity; ++i) {
+  for (std::uint32_t i = 0; i < 2; ++i) {
     auto writable = queue.try_writable_chunk<PcmFormat::Type::F32, 2>();
     REQUIRE(writable.has_value());
     writable->frames[0] = {3.0F + static_cast<float>(i), 0.0F};
@@ -271,7 +266,7 @@ PF_TEST_CASE("SPSCPcmChunkQueue works with minimum capacity two",
   CHECK(queue.full());
   CHECK_FALSE(queue.try_writable_chunk<PcmFormat::Type::F32, 2>().has_value());
 
-  for (std::uint32_t i = 0; i < min_capacity; ++i) {
+  for (std::uint32_t i = 0; i < 2; ++i) {
     PcmChunkDescriptor descriptor{};
     REQUIRE(queue.try_front(descriptor));
     CHECK(descriptor.source_frame == 7 + i);
@@ -280,7 +275,7 @@ PF_TEST_CASE("SPSCPcmChunkQueue works with minimum capacity two",
     queue.pop();
   }
   CHECK(queue.empty());
-  CHECK(queue.free_count() == min_capacity);
+  CHECK(queue.remaining() == 2);
 }
 
 PF_TEST_CASE("SPSCPcmChunkQueue streams chunks concurrently without races",
@@ -334,7 +329,6 @@ PF_TEST_CASE("SPSCPcmChunkQueue streams chunks concurrently without races",
   producer.join();
   CHECK(mismatches == 0);
   CHECK(queue.empty());
-  CHECK(queue.free_count() == capacity);
 }
 
 PF_TEST_CASE("SPSCPcmChunkQueue clear discards a producer's in-flight chunk",
@@ -379,7 +373,7 @@ PF_TEST_CASE("SPSCPcmChunkQueue clear discards a producer's in-flight chunk",
   CHECK(queue.epoch() == initial_epoch + 1);
   PcmChunkDescriptor descriptor{};
   CHECK_FALSE(queue.try_front(descriptor));
-  CHECK(queue.free_count() == capacity);
+  CHECK(queue.empty());
 
   auto writable = queue.try_writable_chunk<PcmFormat::Type::F32, 2>();
   REQUIRE(writable.has_value());
