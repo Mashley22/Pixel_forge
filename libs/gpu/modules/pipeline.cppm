@@ -1,7 +1,10 @@
 module;
 
-#include <PixelForge/core/macros.hpp>
+#include <cstdint>
+
 #include <volk.h>
+
+#include <PixelForge/core/macros.hpp>
 
 export module PixelForge.gpu:pipeline;
 
@@ -9,6 +12,15 @@ import PixelForge.core;
 import :device;
 
 export namespace pf::gpu {
+
+enum class UsageFlagBits : std::uint32_t {
+  None = 0,
+  Transfer = 1u << 0,
+  Compute = 1u << 1,
+};
+
+// NOLINTNEXTLINE
+using UsageFlags = Flag<UsageFlagBits>;
 
 /**
  *@brief Owning handle to a Vulkan pipeline and its pipeline layout
