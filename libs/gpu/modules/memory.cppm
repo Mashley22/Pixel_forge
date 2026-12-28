@@ -66,7 +66,7 @@ to_native(MemoryPropertyFlagBits bit) PF_NOEXCEPT {
  */
 [[nodiscard]] constexpr VkMemoryPropertyFlags
 to_native(MemoryPropertyFlags flags) PF_NOEXCEPT {
-  return to_native(static_cast<MemoryPropertyFlagBits>(flags.val()));
+  return to_native(static_cast<MemoryPropertyFlagBits>(flags.val));
 }
 
 /**
@@ -107,7 +107,7 @@ to_native(MemoryHeapFlagBits bit) PF_NOEXCEPT {
  */
 [[nodiscard]] constexpr VkMemoryHeapFlags
 to_native(MemoryHeapFlags flags) PF_NOEXCEPT {
-  return to_native(static_cast<MemoryHeapFlagBits>(flags.val()));
+  return to_native(static_cast<MemoryHeapFlagBits>(flags.val));
 }
 
 /**
@@ -176,7 +176,7 @@ to_native(BufferUsageFlagBits bit) PF_NOEXCEPT {
  */
 [[nodiscard]] constexpr VkBufferUsageFlags
 to_native(BufferUsageFlags flags) PF_NOEXCEPT {
-  return to_native(static_cast<BufferUsageFlagBits>(flags.val()));
+  return to_native(static_cast<BufferUsageFlagBits>(flags.val));
 }
 
 /**
@@ -486,7 +486,7 @@ public:
     m_class = *found;
     PF_REQUIRE(
         (m_class.flags() & MemoryPropertyFlags(MemoryPropertyFlagBits::HostVisible))
-                    .val() == 0 ||
+                    .val == 0 ||
             desc.size_bytes % m_non_coherent_atom_size == 0,
         "host-visible reservation size is not a multiple of "
         "nonCoherentAtomSize");
@@ -515,7 +515,7 @@ public:
     PF_REQUIRE(size_bytes > 0, "reservation size is zero");
     PF_REQUIRE(
         (memory_class.flags() & MemoryPropertyFlags(MemoryPropertyFlagBits::HostVisible))
-                    .val() == 0 ||
+                    .val == 0 ||
             size_bytes % m_non_coherent_atom_size == 0,
         "host-visible reservation size is not a multiple of "
         "nonCoherentAtomSize");
@@ -648,7 +648,7 @@ private:
     m_allocation_size = size_bytes;
 
     if ((m_class.flags() & MemoryPropertyFlags(MemoryPropertyFlagBits::HostVisible))
-            .val() != 0) {
+            .val != 0) {
       void* address = nullptr;
       const VkResult result =
           vkMapMemory(m_device, m_memory, 0, VK_WHOLE_SIZE, 0, &address);
@@ -717,7 +717,7 @@ public:
     : m_device(device.native_handle()), m_size_bytes(desc.size_bytes), m_use(desc.use) {
     PF_REQUIRE(!device.is_null(), "logical device handle is null");
     PF_REQUIRE(desc.size_bytes > 0, "buffer size is zero");
-    PF_REQUIRE(desc.use.val() != 0, "buffer usage is empty");
+    PF_REQUIRE(desc.use.val != 0, "buffer usage is empty");
 
     VkBufferCreateInfo buffer_info{};
     buffer_info.sType = VK_STRUCTURE_TYPE_BUFFER_CREATE_INFO;
@@ -839,7 +839,7 @@ public:
     PF_REQUIRE(m_requirements.class_index_bits[memory_class.index()],
                "reservation memory class is not permitted for this buffer");
     if ((memory_class.flags() & MemoryPropertyFlags(MemoryPropertyFlagBits::HostVisible))
-            .val() != 0) {
+            .val != 0) {
       const auto atom = reservation.non_coherent_atom_size();
       PF_REQUIRE(offset_bytes % atom == 0,
                  "host-visible buffer offset is not a multiple of "
@@ -885,7 +885,7 @@ public:
     PF_REQUIRE(is_bound(), "buffer is not bound to memory");
     PF_REQUIRE((m_memory_class.flags() &
                 MemoryPropertyFlags(MemoryPropertyFlagBits::HostVisible))
-                       .val() != 0,
+                       .val != 0,
                "bound memory is not host visible");
     PF_REQUIRE(m_mapped == nullptr, "buffer memory is already mapped");
 
@@ -940,7 +940,7 @@ public:
 
     if ((m_memory_class.flags() &
          MemoryPropertyFlags(MemoryPropertyFlagBits::HostCoherent))
-            .val() == 0) {
+            .val == 0) {
       const VkMappedMemoryRange range{VK_STRUCTURE_TYPE_MAPPED_MEMORY_RANGE,
                                       nullptr,
                                       m_memory,
@@ -964,7 +964,7 @@ public:
 
     if ((m_memory_class.flags() &
          MemoryPropertyFlags(MemoryPropertyFlagBits::HostCoherent))
-            .val() == 0) {
+            .val == 0) {
       const VkMappedMemoryRange range{VK_STRUCTURE_TYPE_MAPPED_MEMORY_RANGE,
                                       nullptr,
                                       m_memory,
@@ -1166,7 +1166,7 @@ find_class_excluding(const DeviceMemoryProperties& properties,
       continue;
     }
     const auto flags = properties.memory_class(i).flags();
-    if ((flags & required) == required && (flags & excluded).val() == 0u) {
+    if ((flags & required) == required && (flags & excluded).val == 0u) {
       return properties.memory_class(i);
     }
   }
@@ -1223,9 +1223,9 @@ copy_buffer(CommandDispatcher<1>& dispatcher,
             const Buffer& source,
             const Buffer& destination,
             std::uint64_t size_bytes) {
-  PF_REQUIRE((destination.usage() & BufferUsageFlagBits::TransferDst).val() != 0);
+  PF_REQUIRE((destination.usage() & BufferUsageFlagBits::TransferDst).val != 0);
 
-  PF_REQUIRE((source.usage() & BufferUsageFlagBits::TransferSrc).val() != 0);
+  PF_REQUIRE((source.usage() & BufferUsageFlagBits::TransferSrc).val != 0);
 
   dispatcher.reset();
   dispatcher.record([&](CommandDispatcher<1>& self) {
@@ -1254,11 +1254,11 @@ upload(CommandDispatcher<1>& dispatcher,
   PF_REQUIRE(bytes.size != 0, "upload payload is empty");
   PF_REQUIRE(static_cast<std::uint64_t>(bytes.size) <= destination.size_bytes(),
              "upload payload is larger than the destination buffer");
-  PF_REQUIRE((destination.usage() & BufferUsageFlagBits::TransferDst).val() != 0,
+  PF_REQUIRE((destination.usage() & BufferUsageFlagBits::TransferDst).val != 0,
              "destination buffer is not created with transfer destination usage");
   PF_REQUIRE(!staging.is_null(), "staging buffer handle is null");
   PF_REQUIRE(staging.is_host_mapped(), "staging buffer is not host mapped");
-  PF_REQUIRE((staging.usage() & BufferUsageFlagBits::TransferSrc).val() != 0,
+  PF_REQUIRE((staging.usage() & BufferUsageFlagBits::TransferSrc).val != 0,
              "staging buffer is not created with transfer source usage");
   PF_REQUIRE(static_cast<std::uint64_t>(bytes.size) <= staging.size_bytes(),
              "upload payload is larger than the staging buffer");
@@ -1287,14 +1287,14 @@ download(CommandDispatcher<1>& dispatcher,
   PF_REQUIRE(out.size != 0, "download storage is empty");
   PF_REQUIRE(static_cast<std::uint64_t>(out.size) <= source.size_bytes(),
              "download storage is larger than the source buffer");
-  PF_REQUIRE(
-      (source.usage() & BufferUsageFlags(BufferUsageFlagBits::TransferSrc)).val() != 0,
-      "source buffer is not created with transfer source usage");
+  PF_REQUIRE((source.usage() & BufferUsageFlags(BufferUsageFlagBits::TransferSrc)).val !=
+                 0,
+             "source buffer is not created with transfer source usage");
   PF_REQUIRE(!staging.is_null(), "staging buffer handle is null");
   PF_REQUIRE(staging.is_host_mapped(), "staging buffer is not host mapped");
-  PF_REQUIRE(
-      (staging.usage() & BufferUsageFlags(BufferUsageFlagBits::TransferDst)).val() != 0,
-      "staging buffer is not created with transfer destination usage");
+  PF_REQUIRE((staging.usage() & BufferUsageFlags(BufferUsageFlagBits::TransferDst)).val !=
+                 0,
+             "staging buffer is not created with transfer destination usage");
   PF_REQUIRE(static_cast<std::uint64_t>(out.size) <= staging.size_bytes(),
              "download storage is larger than the staging buffer");
 

@@ -95,8 +95,8 @@ PF_TEST_CASE("queue family properties", "[gpu]") {
   const auto flags =
       QueueFlags(QueueFlagBits::Compute) | QueueFlags(QueueFlagBits::Graphics);
   const pf::gpu::QueueFamilyProperties properties{flags, 3};
-  CHECK((properties.queue_flags() & QueueFlags(QueueFlagBits::Compute)).val() != 0);
-  CHECK((properties.queue_flags() & QueueFlags(QueueFlagBits::Graphics)).val() != 0);
+  CHECK((properties.queue_flags() & QueueFlags(QueueFlagBits::Compute)).val != 0);
+  CHECK((properties.queue_flags() & QueueFlags(QueueFlagBits::Graphics)).val != 0);
   CHECK(properties.queue_count() == 3);
 
   const pf::gpu::DeviceQueue empty;

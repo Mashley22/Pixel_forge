@@ -31,10 +31,9 @@ PF_TEST_CASE("Flag bitwise operators", "[core][meta]") {
   }
 
   SECTION("Flag | Flag is union") {
-    STATIC_REQUIRE(a_or_b.val() == (bit_a.val() | bit_b.val()));
+    STATIC_REQUIRE(a_or_b.val == (bit_a.val | bit_b.val));
     STATIC_REQUIRE((bit_a | bit_a) == bit_a);
-    STATIC_REQUIRE((bit_a | bit_b | bit_c).val() ==
-                   (bit_a.val() | bit_b.val() | bit_c.val()));
+    STATIC_REQUIRE((bit_a | bit_b | bit_c).val == (bit_a.val | bit_b.val | bit_c.val));
   }
 
   SECTION("compound assignment mutates and returns the left operand") {

@@ -222,12 +222,12 @@ public:
       fragment.msg = std::string_view{pos, chunk};
 
       unsigned bits = static_cast<unsigned>(
-          pf::Flag<Header::Status>(Header::Status::LastInBlock).val());
+          pf::Flag<Header::Status>(Header::Status::LastInBlock).val);
       if (first_fragment) {
-        bits |= pf::Flag<Header::Status>(Header::Status::FirstFragment).val();
+        bits |= pf::Flag<Header::Status>(Header::Status::FirstFragment).val;
       }
       if (left == chunk) {
-        bits |= pf::Flag<Header::Status>(Header::Status::LastFragment).val();
+        bits |= pf::Flag<Header::Status>(Header::Status::LastFragment).val;
       }
 
       const size_type written =

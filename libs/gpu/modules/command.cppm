@@ -59,7 +59,7 @@ to_native(CommandBufferUsageFlagBits bit) PF_NOEXCEPT {
  */
 [[nodiscard]] constexpr VkCommandBufferUsageFlags
 to_native(CommandBufferUsageFlags flags) PF_NOEXCEPT {
-  return to_native(static_cast<CommandBufferUsageFlagBits>(flags.val()));
+  return to_native(static_cast<CommandBufferUsageFlagBits>(flags.val));
 }
 
 /**
@@ -280,10 +280,10 @@ public:
     PF_REQUIRE(buffer_index < N);
     const auto buffer = m_buffers[buffer_index];
     PF_REQUIRE(buffer != VK_NULL_HANDLE, "command buffer handle is null");
-    PF_REQUIRE((usage & CommandBufferUsageFlagBits::RenderPassContinue).val() == 0,
+    PF_REQUIRE((usage & CommandBufferUsageFlagBits::RenderPassContinue).val == 0,
                "render-pass-continue requires a secondary command buffer");
-    PF_REQUIRE((usage & CommandBufferUsageFlagBits::OneTimeSubmit).val() == 0 ||
-                   (usage & CommandBufferUsageFlagBits::SimultaneousUse).val() == 0,
+    PF_REQUIRE((usage & CommandBufferUsageFlagBits::OneTimeSubmit).val == 0 ||
+                   (usage & CommandBufferUsageFlagBits::SimultaneousUse).val == 0,
                "one-time-submit and simultaneous-use are mutually exclusive");
 
     VkCommandBufferBeginInfo begin_info{};

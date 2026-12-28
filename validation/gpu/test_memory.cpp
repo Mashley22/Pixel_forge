@@ -69,7 +69,7 @@ find_non_coherent_class(const DeviceMemoryProperties& properties,
       continue;
     }
     const auto flags = properties.memory_class(i).flags();
-    if ((flags & flag_visible).val() != 0 && (flags & flag_coherent).val() == 0) {
+    if ((flags & flag_visible).val != 0 && (flags & flag_coherent).val == 0) {
       return properties.memory_class(i);
     }
   }
@@ -580,7 +580,7 @@ PF_TEST_CASE("memory reservation creation and move", "[gpu]") {
   CHECK_FALSE(reservation.is_null());
   CHECK((reservation.memory_class().flags() &
          MemoryPropertyFlags(MemoryPropertyFlagBits::DeviceLocal))
-            .val() != 0);
+            .val != 0);
 
   const DeviceMemoryProperties properties{result->physical};
   CHECK(reservation.memory_class().index() < properties.class_count());
@@ -873,7 +873,7 @@ PF_TEST_CASE("host-visible buffer binding and mapping round trip", "[gpu]") {
   Reservation memory{result->device, memory_desc};
   CHECK((memory.memory_class().flags() &
          MemoryPropertyFlags(MemoryPropertyFlagBits::HostVisible))
-            .val() != 0);
+            .val != 0);
   CHECK_FALSE(buffer.is_bound());
   buffer.bind(memory);
   CHECK(buffer.is_bound());
@@ -1015,7 +1015,7 @@ PF_TEST_CASE("buffers and reservations require valid construction and binding", 
   bound_buffer.bind(device_local);
   const auto device_local_flags = device_local.memory_class().flags();
   if ((device_local_flags & MemoryPropertyFlags(MemoryPropertyFlagBits::HostVisible))
-          .val() == 0) {
+          .val == 0) {
     REQUIRE_PF_REQUIRE_FAIL(bound_buffer.map());
   } else {
     (void) bound_buffer.map();
@@ -1325,9 +1325,9 @@ PF_TEST_CASE("buffer flush on non-coherent memory", "[gpu]") {
   for (std::uint32_t i = 0; i < properties.class_count(); ++i) {
     const auto flags = properties.memory_class(i).flags();
     const auto visible =
-        (flags & MemoryPropertyFlags(MemoryPropertyFlagBits::HostVisible)).val() != 0;
+        (flags & MemoryPropertyFlags(MemoryPropertyFlagBits::HostVisible)).val != 0;
     const auto coherent =
-        (flags & MemoryPropertyFlags(MemoryPropertyFlagBits::HostCoherent)).val() != 0;
+        (flags & MemoryPropertyFlags(MemoryPropertyFlagBits::HostCoherent)).val != 0;
     if (visible && !coherent) {
       has_non_coherent = true;
       break;

@@ -61,7 +61,7 @@ from_native(VkQueueFlags flags) PF_NOEXCEPT {
  */
 [[nodiscard]] constexpr VkQueueFlags
 to_native(QueueFlags flags) PF_NOEXCEPT {
-  return to_native(static_cast<QueueFlagBits>(flags.val()));
+  return to_native(static_cast<QueueFlagBits>(flags.val));
 }
 /**
  *@brief Queue family properties, mirroring VkQueueFamilyProperties
@@ -170,7 +170,7 @@ queue_families(PhysicalDevice physical,
 compute_queue_family(std::span<const QueueFamilyProperties> families) PF_NOEXCEPT {
   for (std::uint32_t i = 0; i < families.size(); ++i) {
     const auto flags = families[i].queue_flags() & QueueFlags(QueueFlagBits::Compute);
-    if (flags.val() != 0) {
+    if (flags.val != 0) {
       return i;
     }
   }
