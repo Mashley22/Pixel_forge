@@ -5,7 +5,6 @@ module;
 #include <bit>
 #include <cstddef>
 #include <cstdint>
-#include <cstring>
 #include <limits>
 #include <optional>
 #include <span>
@@ -41,9 +40,9 @@ static_assert(std::is_trivially_copyable_v<PcmChunkDescriptor>);
  *@brief Bounded SPSC ring of PCM frame chunks over caller-provided storage
  *
  * Both the descriptor and PCM frames live in each ring slot. The producer
- * stamps descriptor.epoch with epoch() before decoding into its own buffer
- * and publishes that buffer with try_push(); clear() bumps the epoch so
- * in-flight writes from before invalidation are discarded by the consumer.
+ * obtains a stamped slot via make_slot(), decodes into frame_span(), and
+ * publishes it with try_push(); clear() bumps the epoch so in-flight writes
+ * from before invalidation are discarded by try_pop().
  *
  * Templated so atomic operations are instantiated in the consuming translation
  * unit, where TSAN can instrument them.
@@ -53,21 +52,54 @@ class SPSCPcmChunkQueueImpl {
 public:
   static constexpr std::size_t max_chunk_bytes = 8192;
 
-private:
   struct ChunkSlot {
     PcmChunkDescriptor descriptor;
+    std::uint32_t frame_bytes{0};
     alignas(PF_CACHE_LINE_SIZE) std::array<std::byte, max_chunk_bytes> data{};
 
-    ChunkSlot(const PcmChunkDescriptor& desc,
-              const std::byte* frames,
-              std::size_t bytes) PF_NOEXCEPT : descriptor(desc) {
-      if (bytes > 0) std::memcpy(data.data(), frames, bytes);
+    template <PcmFormat::Type TFormat, std::uint32_t TChannels>
+    [[nodiscard]] std::span<PcmFrame<TFormat, TChannels>>
+    frame_span(std::size_t frame_count) PF_NOEXCEPT {
+      using frame_type = PcmFrame<TFormat, TChannels>;
+      check_frame_type_<frame_type>();
+      check_bounds_<frame_type>(frame_count);
+      std::byte* const bytes = data.data();
+      PF_REQUIRE(is_aligned<frame_type>(bytes),
+                 "PCM chunk data must be aligned for frames");
+      return {detail::frame_array<frame_type>(bytes, frame_count), frame_count};
+    }
+
+    template <PcmFormat::Type TFormat, std::uint32_t TChannels>
+    [[nodiscard]] std::span<const PcmFrame<TFormat, TChannels>>
+    frame_span(std::size_t frame_count) const PF_NOEXCEPT {
+      using frame_type = PcmFrame<TFormat, TChannels>;
+      check_frame_type_<frame_type>();
+      check_bounds_<frame_type>(frame_count);
+      const std::byte* const bytes = data.data();
+      PF_REQUIRE(pointer_cast<std::uintptr_t>(bytes) % alignof(frame_type) == 0,
+                 "PCM chunk data must be aligned for frames");
+      return {detail::frame_array<frame_type>(bytes, frame_count), frame_count};
+    }
+
+  private:
+    template <typename TFrame>
+    void
+    check_frame_type_() const PF_NOEXCEPT {
+      PF_REQUIRE(frame_bytes == 0 || TFrame::size_in_bytes == frame_bytes,
+                 "PCM frame size must match chunk frame bytes");
+    }
+
+    template <typename TFrame>
+    void
+    check_bounds_(std::size_t frame_count) const PF_NOEXCEPT {
+      PF_REQUIRE(frame_count <= descriptor.frame_count,
+                 "frame count exceeds descriptor frame count");
+      PF_REQUIRE(frame_count <= max_chunk_bytes / TFrame::size_in_bytes,
+                 "frame count exceeds chunk capacity");
     }
   };
 
   static_assert(std::is_trivially_copyable_v<ChunkSlot>);
-
-public:
   static constexpr std::size_t alignment = alignof(ChunkSlot);
 
   [[nodiscard]] static constexpr BufferSpec
@@ -137,74 +169,54 @@ public:
   }
 
   /**
-   *@brief Producer-side publish of decoded frames stamped with descriptor.epoch
-   *
-   * A slot from an epoch invalidated by clear() is discarded on consumption.
+   *@brief Producer-side slot stamped with the current epoch and frame size
    */
-  template <PcmFormat::Type TFormat, std::uint32_t TChannels>
+  [[nodiscard]] ChunkSlot
+  make_slot() const PF_NOEXCEPT {
+    ChunkSlot slot{};
+    slot.frame_bytes = static_cast<std::uint32_t>(m_frame_bytes);
+    slot.descriptor.epoch = m_epoch.load(std::memory_order::acquire);
+    return slot;
+  }
+
+  /**
+   *@brief Producer-side publish of a filled chunk slot
+   *
+   * A slot stamped with an epoch invalidated by clear() is discarded by
+   * try_pop().
+   */
   [[nodiscard]] bool
-  try_push(const PcmChunkDescriptor& descriptor,
-           std::span<const PcmFrame<TFormat, TChannels>> frames) PF_NOEXCEPT {
-    using frame_type = PcmFrame<TFormat, TChannels>;
-    check_frame_type_<frame_type>();
-    PF_REQUIRE(descriptor.frame_count <= m_frames_per_chunk,
+  try_push(const ChunkSlot& slot) PF_NOEXCEPT {
+    PF_REQUIRE(slot.frame_bytes == m_frame_bytes, "chunk frame bytes mismatch");
+    PF_REQUIRE(slot.descriptor.frame_count <= m_frames_per_chunk,
                "chunk descriptor exceeds frames_per_chunk");
-    PF_REQUIRE(descriptor.frame_count <= frames.size(), "not enough frames to publish");
-    const std::size_t bytes =
-        static_cast<std::size_t>(descriptor.frame_count) * frame_type::size_in_bytes;
-    return m_chunks
-        .try_emplace(descriptor, pointer_cast<const std::byte*>(frames.data()), bytes)
-        .has_value();
+    return m_chunks.try_push(slot);
   }
 
   /**
-   *@brief Consumer-side peek at the next valid ready descriptor
+   *@brief Consumer-side take of the next valid chunk slot
    *
-   * Drops slots from invalidated epochs. Returns false when no valid chunk is
-   * ready; the slot remains consumer-owned until pop().
+   * Discards slots from invalidated epochs; returns std::nullopt when no valid
+   * chunk is ready.
    */
-  [[nodiscard]] bool
-  try_front(PcmChunkDescriptor& descriptor) PF_NOEXCEPT {
-    PF_REQUIRE(!m_front_claimed, "front chunk must be popped before peeking again");
+  [[nodiscard]] std::optional<ChunkSlot>
+  try_pop() PF_NOEXCEPT {
     const std::uint64_t current = m_epoch.load(std::memory_order::acquire);
-    for (;;) {
-      if (m_chunks.empty()) return false;
-      const ChunkSlot& slot = m_chunks.front();
-      if (slot.descriptor.epoch != current) {
-        m_chunks.pop();
-        continue;
+    while (!m_chunks.empty()) {
+      if (m_chunks.front().descriptor.epoch == current) {
+        return std::optional<ChunkSlot>{m_chunks.pop()};
       }
-      descriptor = slot.descriptor;
-      m_front_claimed = true;
-      return true;
+      (void) m_chunks.pop();
     }
-  }
-
-  template <PcmFormat::Type TFormat, std::uint32_t TChannels>
-  [[nodiscard]] std::span<const PcmFrame<TFormat, TChannels>>
-  front_frames() const PF_NOEXCEPT {
-    using frame_type = PcmFrame<TFormat, TChannels>;
-    check_frame_type_<frame_type>();
-    PF_REQUIRE(m_front_claimed, "PCM chunk queue has no front chunk");
-    return frames_of_<frame_type>(m_chunks.front());
-  }
-
-  /**
-   *@brief Consumer-side release of the front chunk
-   */
-  void
-  pop() PF_NOEXCEPT {
-    PF_REQUIRE(m_front_claimed, "PCM chunk queue is empty");
-    m_chunks.pop();
-    m_front_claimed = false;
+    return std::nullopt;
   }
 
   /**
    *@brief Consumer-side refill check; increments the generation when at or below @p
    * low_watermark
    *
-   * Call after pop() or clear() so a producer waiting on refill_generation()
-   * observes the freed space.
+   * Call after try_pop() or clear() so a producer waiting on
+   * refill_generation() observes the freed space.
    */
   [[nodiscard]] bool
   needs_refill(std::size_t low_watermark) PF_NOEXCEPT {
@@ -226,7 +238,6 @@ public:
   clear() PF_NOEXCEPT {
     m_epoch.fetch_add(1, std::memory_order::acq_rel);
     m_chunks.clear();
-    m_front_claimed = false;
     m_refill_generation.fetch_add(1, std::memory_order::release);
   }
 
@@ -239,27 +250,11 @@ private:
     return capacity;
   }
 
-  template <typename TFrame>
-  void
-  check_frame_type_() const PF_NOEXCEPT {
-    PF_REQUIRE(TFrame::size_in_bytes == m_frame_bytes,
-               "PCM frame size must match chunk frame bytes");
-  }
-
-  template <typename TFrame>
-  [[nodiscard]] std::span<const TFrame>
-  frames_of_(const ChunkSlot& slot) const PF_NOEXCEPT {
-    std::byte* const data = const_cast<std::byte*>(slot.data.data());
-    PF_REQUIRE(is_aligned<TFrame>(data), "PCM chunk data must be aligned for frames");
-    return {detail::frame_array<TFrame>(data, m_frames_per_chunk), m_frames_per_chunk};
-  }
-
   PF_CACHE_LINE_ALIGN_VAR adapters::SPSCRingQueue<ChunkSlot> m_chunks;
   PF_CACHE_LINE_ALIGN_VAR std::atomic<std::uint64_t> m_epoch{0};
   PF_CACHE_LINE_ALIGN_VAR std::atomic<std::uint64_t> m_refill_generation{0};
   std::size_t m_frames_per_chunk;
   std::size_t m_frame_bytes;
-  PF_CACHE_LINE_ALIGN_VAR bool m_front_claimed{false};
 };
 
 // NOLINTNEXTLINE(readability-identifier-naming)
