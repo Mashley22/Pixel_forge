@@ -156,28 +156,7 @@ public:
    *@pre @p device is not null, @p shader is not null
    */
   explicit ComputePipeline(const LogicalDevice& device, const ComputeShader& shader)
-    : m_local_size(shader.local_size()), m_pipeline(device, checked_layout_(shader)) {
-    VkPipeline pipeline = VK_NULL_HANDLE;
-    const VkPipelineShaderStageCreateInfo stage_info{
-        VK_STRUCTURE_TYPE_PIPELINE_SHADER_STAGE_CREATE_INFO,
-        nullptr,
-        0,
-        to_native(shader.type()),
-        shader.native_module(),
-        shader.entry_point(),
-        nullptr};
-    const VkComputePipelineCreateInfo pipeline_info{
-        VK_STRUCTURE_TYPE_COMPUTE_PIPELINE_CREATE_INFO,
-        nullptr,
-        0,
-        stage_info,
-        m_pipeline.native_pipeline_layout(),
-        VK_NULL_HANDLE,
-        0};
-    throw_on_failure(vkCreateComputePipelines(
-        device.native_handle(), VK_NULL_HANDLE, 1, &pipeline_info, nullptr, &pipeline));
-    m_pipeline.install_pipeline(pipeline);
-  }
+    : m_local_size(shader.local_size()), m_pipeline(make_pipeline_(device, shader)) {}
 
   ~ComputePipeline() = default;
 
@@ -227,10 +206,52 @@ public:
   }
 
 private:
-  [[nodiscard]] static VkDescriptorSetLayout
-  checked_layout_(const ComputeShader& shader) {
+  [[nodiscard]] static Pipeline
+  make_pipeline_(const LogicalDevice& device, const ComputeShader& shader) {
+    PF_REQUIRE(!device.is_null(), "logical device handle is null");
     PF_REQUIRE(!shader.is_null(), "shader handle is null");
-    return shader.native_descriptor_layout();
+
+    VkDescriptorSetLayout descriptor_layout = shader.native_descriptor_layout();
+    const VkPipelineLayoutCreateInfo layout_info{
+        VK_STRUCTURE_TYPE_PIPELINE_LAYOUT_CREATE_INFO,
+        nullptr,
+        0,
+        1,
+        &descriptor_layout,
+        0,
+        nullptr};
+    VkPipelineLayout pipeline_layout = VK_NULL_HANDLE;
+    throw_on_failure(vkCreatePipelineLayout(
+        device.native_handle(), &layout_info, nullptr, &pipeline_layout));
+
+    VkPipeline pipeline = VK_NULL_HANDLE;
+    try {
+      const VkPipelineShaderStageCreateInfo stage_info{
+          VK_STRUCTURE_TYPE_PIPELINE_SHADER_STAGE_CREATE_INFO,
+          nullptr,
+          0,
+          to_native(shader.type()),
+          shader.native_module(),
+          shader.entry_point(),
+          nullptr};
+      const VkComputePipelineCreateInfo pipeline_info{
+          VK_STRUCTURE_TYPE_COMPUTE_PIPELINE_CREATE_INFO,
+          nullptr,
+          0,
+          stage_info,
+          pipeline_layout,
+          VK_NULL_HANDLE,
+          0};
+      throw_on_failure(vkCreateComputePipelines(
+          device.native_handle(), VK_NULL_HANDLE, 1, &pipeline_info, nullptr, &pipeline));
+      return Pipeline{device, pipeline_layout, pipeline};
+    } catch (...) {
+      if (pipeline != VK_NULL_HANDLE) {
+        vkDestroyPipeline(device.native_handle(), pipeline, nullptr);
+      }
+      vkDestroyPipelineLayout(device.native_handle(), pipeline_layout, nullptr);
+      throw;
+    }
   }
 
   GroupSize m_local_size{};

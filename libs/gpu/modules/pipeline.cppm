@@ -7,47 +7,32 @@ export module PixelForge.gpu:pipeline;
 
 import PixelForge.core;
 import :device;
-import :instance;
 
 export namespace pf::gpu {
 
 /**
  *@brief Owning handle to a Vulkan pipeline and its pipeline layout
  *
- * Creates the VkPipelineLayout from a descriptor set layout; its owner
- * installs the created VkPipeline with install_pipeline(). The
- * owner is singular and the handle may be moved; destruction releases both
- * Vulkan objects and must not overlap device execution using them. The
+ * The owner is singular and the handle may be moved; destruction releases
+ * both Vulkan objects and must not overlap device execution using them. The
  * pipeline must not outlive its logical device.
  */
 class Pipeline {
 public:
   /**
-   *@brief Create a pipeline layout on @p device from @p descriptor_layout
+   *@brief Take ownership of @p pipeline and @p pipeline_layout on @p device
    *
-   *@pre @p device is not null and @p descriptor_layout is not null
+   *@pre @p device is not null, @p pipeline_layout is not null, @p pipeline is
+   * not null
    */
-  explicit Pipeline(const LogicalDevice& device, VkDescriptorSetLayout descriptor_layout)
-    : m_device(device.native_handle()) {
+  explicit Pipeline(const LogicalDevice& device,
+                    VkPipelineLayout pipeline_layout,
+                    VkPipeline pipeline)
+    : m_device(device.native_handle()), m_pipeline_layout(pipeline_layout),
+      m_pipeline(pipeline) {
     PF_REQUIRE(!device.is_null(), "logical device handle is null");
-    PF_REQUIRE(descriptor_layout != VK_NULL_HANDLE,
-               "descriptor set layout handle is null");
-
-    try {
-      const VkPipelineLayoutCreateInfo layout_info{
-          VK_STRUCTURE_TYPE_PIPELINE_LAYOUT_CREATE_INFO,
-          nullptr,
-          0,
-          1,
-          &descriptor_layout,
-          0,
-          nullptr};
-      throw_on_failure(
-          vkCreatePipelineLayout(m_device, &layout_info, nullptr, &m_pipeline_layout));
-    } catch (...) {
-      destroy_();
-      throw;
-    }
+    PF_REQUIRE(pipeline_layout != VK_NULL_HANDLE, "pipeline layout handle is null");
+    PF_REQUIRE(pipeline != VK_NULL_HANDLE, "pipeline handle is null");
   }
 
   ~Pipeline() { destroy_(); }
@@ -82,11 +67,6 @@ public:
   [[nodiscard]] constexpr VkPipeline
   native_pipeline() const PF_NOEXCEPT {
     return m_pipeline;
-  }
-
-  void
-  install_pipeline(VkPipeline pipeline) PF_NOEXCEPT {
-    m_pipeline = pipeline;
   }
 
   [[nodiscard]] constexpr bool
