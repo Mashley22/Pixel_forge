@@ -99,7 +99,7 @@ PF_TEST_CASE("compute kernel doubles a storage buffer", "[gpu]") {
   const auto spirv = load_spirv();
   const ComputeShader shader{
       result->device,
-      ComputeShader::Desc{.spirv = spirv, .local_size = GroupSize{.x = 64}}};
+      ComputeShader<>::Desc{.spirv = spirv, .local_size = GroupSize{.x = 64}}};
   CHECK_FALSE(shader.is_null());
   CHECK(shader.local_size().x == 64u);
   CHECK(shader.local_size().y == 1u);
@@ -214,8 +214,8 @@ PF_TEST_CASE("3D compute dispatch doubles a storage buffer", "[gpu]") {
   const auto spirv = load_spirv(PF_GPU_COMPUTE_SHADER_3D_PATH);
   const ComputeShader shader{
       result->device,
-      ComputeShader::Desc{.spirv = spirv,
-                          .local_size = GroupSize{.x = 4, .y = 2, .z = 2}}};
+      ComputeShader<>::Desc{.spirv = spirv,
+                            .local_size = GroupSize{.x = 4, .y = 2, .z = 2}}};
   CHECK(shader.local_size().x == 4u);
   CHECK(shader.local_size().y == 2u);
   CHECK(shader.local_size().z == 2u);
@@ -302,14 +302,16 @@ PF_TEST_CASE("basic shader carries storage bindings without local size", "[gpu]"
   }
 
   const auto spirv = load_spirv();
-  Shader shader{result->device, Shader::Desc{.spirv = spirv, .storage_bindings = 2}};
+  Shader<2> shader{result->device, Shader<2>::Desc{.spirv = spirv}};
+  static_assert(Shader<2>::storage_bindings() == 2u);
+  static_assert(ComputeShader<2>::storage_bindings() == 2u);
   CHECK_FALSE(shader.is_null());
   CHECK(shader.storage_bindings() == 2u);
   CHECK(std::string_view{shader.entry_point()} == "main");
   CHECK(shader.native_module() != VK_NULL_HANDLE);
   CHECK(shader.native_descriptor_layout() != VK_NULL_HANDLE);
 
-  Shader moved{std::move(shader)};
+  Shader<2> moved{std::move(shader)};
   CHECK(shader.is_null());
   CHECK(moved.storage_bindings() == 2u);
 
@@ -333,8 +335,8 @@ PF_TEST_CASE("compute pipeline carries local size and moves", "[gpu]") {
   const auto spirv = load_spirv();
   const ComputeShader shader{
       result->device,
-      ComputeShader::Desc{.spirv = spirv,
-                          .local_size = GroupSize{.x = 4, .y = 2, .z = 3}}};
+      ComputeShader<>::Desc{.spirv = spirv,
+                            .local_size = GroupSize{.x = 4, .y = 2, .z = 3}}};
   ComputePipeline pipeline{result->device, shader};
   CHECK_FALSE(pipeline.is_null());
   CHECK(pipeline.native_pipeline() != VK_NULL_HANDLE);
@@ -386,29 +388,27 @@ PF_TEST_CASE("compute kernel and dispatch validate their arguments", "[gpu]") {
   }
 
   const auto spirv = load_spirv();
-  REQUIRE_PF_REQUIRE_FAIL((Shader{result->device, Shader::Desc{.spirv = {}}}));
+  REQUIRE_PF_REQUIRE_FAIL((Shader{result->device, Shader<>::Desc{.spirv = {}}}));
   REQUIRE_PF_REQUIRE_FAIL(
-      (Shader{result->device, Shader::Desc{.spirv = spirv, .entry_point = ""}}));
-  REQUIRE_PF_REQUIRE_FAIL(
-      (Shader{result->device, Shader::Desc{.spirv = spirv, .storage_bindings = 0}}));
-  REQUIRE_PF_REQUIRE_FAIL((
-      ComputeShader{result->device,
-                    ComputeShader::Desc{.spirv = {}, .local_size = GroupSize{.x = 64}}}));
+      (Shader{result->device, Shader<>::Desc{.spirv = spirv, .entry_point = ""}}));
   REQUIRE_PF_REQUIRE_FAIL((ComputeShader{
       result->device,
-      ComputeShader::Desc{.spirv = spirv, .local_size = GroupSize{.x = 0}}}));
+      ComputeShader<>::Desc{.spirv = {}, .local_size = GroupSize{.x = 64}}}));
   REQUIRE_PF_REQUIRE_FAIL((ComputeShader{
       result->device,
-      ComputeShader::Desc{.spirv = spirv, .local_size = GroupSize{.y = 0}}}));
+      ComputeShader<>::Desc{.spirv = spirv, .local_size = GroupSize{.x = 0}}}));
   REQUIRE_PF_REQUIRE_FAIL((ComputeShader{
       result->device,
-      ComputeShader::Desc{.spirv = spirv, .local_size = GroupSize{.z = 0}}}));
+      ComputeShader<>::Desc{.spirv = spirv, .local_size = GroupSize{.y = 0}}}));
   REQUIRE_PF_REQUIRE_FAIL((ComputeShader{
-      result->device, ComputeShader::Desc{.spirv = spirv, .entry_point = ""}}));
+      result->device,
+      ComputeShader<>::Desc{.spirv = spirv, .local_size = GroupSize{.z = 0}}}));
+  REQUIRE_PF_REQUIRE_FAIL((ComputeShader{
+      result->device, ComputeShader<>::Desc{.spirv = spirv, .entry_point = ""}}));
 
   ComputeShader shader{
       result->device,
-      ComputeShader::Desc{.spirv = spirv, .local_size = GroupSize{.x = 64}}};
+      ComputeShader<>::Desc{.spirv = spirv, .local_size = GroupSize{.x = 64}}};
   const ComputePipeline pipeline{result->device, shader};
   ComputeShader moved_shader{std::move(shader)};
   CHECK(moved_shader.local_size().x == 64u);

@@ -28,14 +28,16 @@ export namespace pf::gpu {
  * overlap device execution using them. The shader must not outlive its
  * logical device.
  */
+template <std::uint32_t StorageBindings = 1>
 class Shader {
 public:
   static constexpr std::size_t max_entry_point_size = 64;
   static constexpr std::uint32_t max_storage_bindings = 8;
+  static_assert(StorageBindings > 0 && StorageBindings <= max_storage_bindings,
+                "storage binding count must be in [1, max_storage_bindings]");
 
   struct Desc {
     std::span<const std::uint32_t> spirv;
-    std::uint32_t storage_bindings{1};
     std::string_view entry_point{"main"};
   };
 
@@ -43,19 +45,16 @@ public:
    *@brief Create a shader module and its descriptor layout on @p device
    *
    * Storage-buffer bindings are indexed contiguously from 0 up to
-   * storage_bindings - 1 and are visible to the compute stage.
+   * StorageBindings - 1 and are visible to the compute stage.
    *
-   *@pre @p device is not null, @p desc.spirv is non-empty, storage_bindings
-   * is positive and at most max_storage_bindings and matches the SPIR-V
-   * module's bindings, and @p desc.entry_point is non-empty and shorter than
-   * max_entry_point_size
+   *@pre @p device is not null, @p desc.spirv is non-empty, StorageBindings
+   * matches the SPIR-V module's bindings, and @p desc.entry_point is non-empty
+   * and shorter than max_entry_point_size
    */
   explicit Shader(const LogicalDevice& device, const Desc& desc)
-    : m_device(device.native_handle()), m_storage_bindings(desc.storage_bindings) {
+    : m_device(device.native_handle()) {
     PF_REQUIRE(!device.is_null(), "logical device handle is null");
     PF_REQUIRE(!desc.spirv.empty(), "shader SPIR-V is empty");
-    PF_REQUIRE(desc.storage_bindings > 0 && desc.storage_bindings <= max_storage_bindings,
-               "shader storage binding count is out of range");
     PF_REQUIRE(!desc.entry_point.empty() &&
                    desc.entry_point.size() < max_entry_point_size,
                "shader entry point is empty or too long");
@@ -70,8 +69,8 @@ public:
           desc.spirv.data()};
       throw_on_failure(vkCreateShaderModule(m_device, &create_info, nullptr, &m_shader));
 
-      std::array<VkDescriptorSetLayoutBinding, max_storage_bindings> bindings{};
-      for (std::uint32_t i = 0; i < desc.storage_bindings; ++i) {
+      std::array<VkDescriptorSetLayoutBinding, StorageBindings> bindings{};
+      for (std::uint32_t i = 0; i < StorageBindings; ++i) {
         bindings[i] = {i,
                        VK_DESCRIPTOR_TYPE_STORAGE_BUFFER,
                        1,
@@ -82,7 +81,7 @@ public:
           VK_STRUCTURE_TYPE_DESCRIPTOR_SET_LAYOUT_CREATE_INFO,
           nullptr,
           0,
-          desc.storage_bindings,
+          StorageBindings,
           bindings.data()};
       throw_on_failure(
           vkCreateDescriptorSetLayout(m_device, &layout_info, nullptr, &m_set_layout));
@@ -101,8 +100,7 @@ public:
   Shader(Shader&& other) PF_NOEXCEPT : m_device(other.m_device),
                                        m_shader(other.m_shader),
                                        m_set_layout(other.m_set_layout),
-                                       m_entry_point(other.m_entry_point),
-                                       m_storage_bindings(other.m_storage_bindings) {
+                                       m_entry_point(other.m_entry_point) {
     other.reset_();
   }
 
@@ -114,7 +112,6 @@ public:
       m_shader = other.m_shader;
       m_set_layout = other.m_set_layout;
       m_entry_point = other.m_entry_point;
-      m_storage_bindings = other.m_storage_bindings;
       other.reset_();
     }
     return *this;
@@ -135,9 +132,9 @@ public:
     return m_entry_point.data();
   }
 
-  [[nodiscard]] constexpr std::uint32_t
-  storage_bindings() const PF_NOEXCEPT {
-    return m_storage_bindings;
+  [[nodiscard]] static constexpr std::uint32_t
+  storage_bindings() PF_NOEXCEPT {
+    return StorageBindings;
   }
 
   [[nodiscard]] constexpr bool
@@ -163,14 +160,12 @@ private:
     m_shader = VK_NULL_HANDLE;
     m_set_layout = VK_NULL_HANDLE;
     m_entry_point = {};
-    m_storage_bindings = 1;
   }
 
   VkDevice m_device{VK_NULL_HANDLE};
   VkShaderModule m_shader{VK_NULL_HANDLE};
   VkDescriptorSetLayout m_set_layout{VK_NULL_HANDLE};
   std::array<char, max_entry_point_size> m_entry_point{};
-  std::uint32_t m_storage_bindings{1};
 };
 
 } // namespace pf::gpu
