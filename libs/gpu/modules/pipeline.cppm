@@ -1,5 +1,6 @@
 module;
 
+#include <array>
 #include <cstdint>
 
 #include <volk.h>
@@ -9,7 +10,9 @@ module;
 export module PixelForge.gpu:pipeline;
 
 import PixelForge.core;
+import :bindings;
 import :device;
+import :shader;
 
 export namespace pf::gpu {
 
@@ -29,8 +32,44 @@ using UsageFlags = Flag<UsageFlagBits>;
  * both Vulkan objects and must not overlap device execution using them. The
  * pipeline must not outlive its logical device.
  */
+template <ShaderBindings_c auto Bindings = default_storage_bindings>
 class Pipeline {
 public:
+  [[nodiscard]] static constexpr std::array<StorageBufferBinding, Bindings.size()>
+  bindings() PF_NOEXCEPT {
+    return Shader<Bindings>::bindings();
+  }
+
+  [[nodiscard]] static constexpr std::uint32_t
+  storage_bindings() PF_NOEXCEPT {
+    return Shader<Bindings>::storage_bindings();
+  }
+
+  /**
+   *@brief Create a pipeline layout for @p shader's descriptor set
+   *
+   *@pre @p device is not null, @p shader is not null
+   */
+  [[nodiscard]] static VkPipelineLayout
+  make_layout(const LogicalDevice& device, const Shader<Bindings>& shader) {
+    PF_REQUIRE(!device.is_null(), "logical device handle is null");
+    PF_REQUIRE(!shader.is_null(), "shader handle is null");
+
+    VkDescriptorSetLayout descriptor_layout = shader.native_descriptor_layout();
+    const VkPipelineLayoutCreateInfo layout_info{
+        VK_STRUCTURE_TYPE_PIPELINE_LAYOUT_CREATE_INFO,
+        nullptr,
+        0,
+        1,
+        &descriptor_layout,
+        0,
+        nullptr};
+    VkPipelineLayout pipeline_layout = VK_NULL_HANDLE;
+    throw_on_failure(vkCreatePipelineLayout(
+        device.native_handle(), &layout_info, nullptr, &pipeline_layout));
+    return pipeline_layout;
+  }
+
   /**
    *@brief Take ownership of @p pipeline and @p pipeline_layout on @p device
    *
