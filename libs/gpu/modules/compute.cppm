@@ -4,6 +4,8 @@ module;
 #include <cstdint>
 #include <limits>
 #include <span>
+#include <string_view>
+#include <utility>
 
 #include <PixelForge/core/macros.hpp>
 #include <volk.h>
@@ -15,10 +17,20 @@ import :command;
 import :device;
 import :instance;
 import :memory;
+import :pipeline;
 import :shader;
 import :sync;
 
 export namespace pf::gpu {
+
+/**
+ *@brief Local workgroup dimensions of a compute shader
+ */
+struct GroupSize {
+  std::uint32_t x{1};
+  std::uint32_t y{1};
+  std::uint32_t z{1};
+};
 
 /**
  *@brief Number of workgroups dispatched along each axis
@@ -30,7 +42,108 @@ struct GroupCount {
 };
 
 /**
- *@brief Owning handle to a compute pipeline built from a shader
+ *@brief Compute shader composed with its local workgroup dimensions
+ *
+ * Holds a Shader whose stage is ShaderTypeBits::Compute and the local size
+ * declared by the SPIR-V module. Moves with the underlying shader.
+ */
+class ComputeShader {
+public:
+  struct Desc {
+    std::span<const std::uint32_t> spirv;
+    GroupSize local_size{};
+    std::uint32_t storage_bindings{1};
+    std::string_view entry_point{"main"};
+  };
+
+  /**
+   *@brief Create a compute shader on @p device
+   *
+   *@pre desc.local_size components are positive, and @p desc satisfies the
+   * remaining Shader::Desc preconditions
+   */
+  explicit ComputeShader(const LogicalDevice& device, const Desc& desc)
+    : m_local_size(checked_local_size_(desc.local_size)),
+      m_shader(device,
+               Shader::Desc{.spirv = desc.spirv,
+                            .type = ShaderTypeBits::Compute,
+                            .storage_bindings = desc.storage_bindings,
+                            .entry_point = desc.entry_point}) {}
+
+  ~ComputeShader() = default;
+
+  ComputeShader(const ComputeShader&) PF_NOEXCEPT = delete;
+  ComputeShader&
+  operator=(const ComputeShader&) PF_NOEXCEPT = delete;
+
+  ComputeShader(ComputeShader&& other) PF_NOEXCEPT : m_local_size(other.m_local_size),
+                                                     m_shader(std::move(other.m_shader)) {
+    other.m_local_size = {};
+  }
+
+  ComputeShader&
+  operator=(ComputeShader&& other) PF_NOEXCEPT {
+    if (this != &other) {
+      m_local_size = other.m_local_size;
+      m_shader = std::move(other.m_shader);
+      other.m_local_size = {};
+    }
+    return *this;
+  }
+
+  [[nodiscard]] constexpr const Shader&
+  shader() const PF_NOEXCEPT {
+    return m_shader;
+  }
+
+  [[nodiscard]] constexpr VkShaderModule
+  native_module() const PF_NOEXCEPT {
+    return m_shader.native_module();
+  }
+
+  [[nodiscard]] constexpr VkDescriptorSetLayout
+  native_descriptor_layout() const PF_NOEXCEPT {
+    return m_shader.native_descriptor_layout();
+  }
+
+  [[nodiscard]] constexpr const char*
+  entry_point() const PF_NOEXCEPT {
+    return m_shader.entry_point();
+  }
+
+  [[nodiscard]] constexpr ShaderTypeBits
+  type() const PF_NOEXCEPT {
+    return m_shader.type();
+  }
+
+  [[nodiscard]] constexpr GroupSize
+  local_size() const PF_NOEXCEPT {
+    return m_local_size;
+  }
+
+  [[nodiscard]] constexpr std::uint32_t
+  storage_bindings() const PF_NOEXCEPT {
+    return m_shader.storage_bindings();
+  }
+
+  [[nodiscard]] constexpr bool
+  is_null() const PF_NOEXCEPT {
+    return m_shader.is_null();
+  }
+
+private:
+  [[nodiscard]] static GroupSize
+  checked_local_size_(GroupSize size) {
+    PF_REQUIRE(size.x > 0 && size.y > 0 && size.z > 0, "shader local size is zero");
+    return size;
+  }
+
+  GroupSize m_local_size{};
+  Shader m_shader;
+};
+
+/**
+ *@brief Compute pipeline created from a ComputeShader
  *
  * Uses the shader's descriptor set layout and creates a VkPipelineLayout and
  * VkComputePipeline. The owner is singular and the handle may be moved;
@@ -38,26 +151,17 @@ struct GroupCount {
  * execution using them. The pipeline must not outlive @p shader or its
  * logical device.
  */
-class Pipeline {
+class ComputePipeline : public Pipeline {
 public:
-  explicit Pipeline(const LogicalDevice& device, const ComputeShader& shader)
-    : m_device(device.native_handle()), m_local_size(shader.local_size()) {
-    PF_REQUIRE(!device.is_null(), "logical device handle is null");
-    PF_REQUIRE(!shader.is_null(), "shader handle is null");
-
+  /**
+   *@brief Create a compute pipeline on @p device from @p shader
+   *
+   *@pre @p device is not null, @p shader is not null
+   */
+  explicit ComputePipeline(const LogicalDevice& device, const ComputeShader& shader)
+    : Pipeline(device, checked_layout_(shader)), m_local_size(shader.local_size()) {
+    VkPipeline pipeline = VK_NULL_HANDLE;
     try {
-      VkDescriptorSetLayout layout = shader.native_descriptor_layout();
-      const VkPipelineLayoutCreateInfo layout_info{
-          VK_STRUCTURE_TYPE_PIPELINE_LAYOUT_CREATE_INFO,
-          nullptr,
-          0,
-          1,
-          &layout,
-          0,
-          nullptr};
-      throw_on_failure(
-          vkCreatePipelineLayout(m_device, &layout_info, nullptr, &m_pipeline_layout));
-
       const VkPipelineShaderStageCreateInfo stage_info{
           VK_STRUCTURE_TYPE_PIPELINE_SHADER_STAGE_CREATE_INFO,
           nullptr,
@@ -71,51 +175,38 @@ public:
           nullptr,
           0,
           stage_info,
-          m_pipeline_layout,
+          native_pipeline_layout(),
           VK_NULL_HANDLE,
           0};
       throw_on_failure(vkCreateComputePipelines(
-          m_device, VK_NULL_HANDLE, 1, &pipeline_info, nullptr, &m_pipeline));
+          device.native_handle(), VK_NULL_HANDLE, 1, &pipeline_info, nullptr, &pipeline));
     } catch (...) {
-      destroy_();
+      destroy();
       throw;
     }
+    install_pipeline(pipeline);
   }
 
-  ~Pipeline() { destroy_(); }
+  ~ComputePipeline() = default;
 
-  Pipeline(const Pipeline&) PF_NOEXCEPT = delete;
-  Pipeline&
-  operator=(const Pipeline&) PF_NOEXCEPT = delete;
+  ComputePipeline(const ComputePipeline&) PF_NOEXCEPT = delete;
+  ComputePipeline&
+  operator=(const ComputePipeline&) PF_NOEXCEPT = delete;
 
-  Pipeline(Pipeline&& other) PF_NOEXCEPT : m_device(other.m_device),
-                                           m_pipeline_layout(other.m_pipeline_layout),
-                                           m_pipeline(other.m_pipeline),
-                                           m_local_size(other.m_local_size) {
-    other.reset_();
+  ComputePipeline(ComputePipeline&& other) PF_NOEXCEPT
+    : Pipeline(std::move(other)),
+      m_local_size(other.m_local_size) {
+    other.m_local_size = {};
   }
 
-  Pipeline&
-  operator=(Pipeline&& other) PF_NOEXCEPT {
+  ComputePipeline&
+  operator=(ComputePipeline&& other) PF_NOEXCEPT {
     if (this != &other) {
-      destroy_();
-      m_device = other.m_device;
-      m_pipeline_layout = other.m_pipeline_layout;
-      m_pipeline = other.m_pipeline;
+      Pipeline::operator=(std::move(other));
       m_local_size = other.m_local_size;
-      other.reset_();
+      other.m_local_size = {};
     }
     return *this;
-  }
-
-  [[nodiscard]] constexpr VkPipelineLayout
-  native_pipeline_layout() const PF_NOEXCEPT {
-    return m_pipeline_layout;
-  }
-
-  [[nodiscard]] constexpr VkPipeline
-  native_pipeline() const PF_NOEXCEPT {
-    return m_pipeline;
   }
 
   [[nodiscard]] constexpr GroupSize
@@ -123,34 +214,13 @@ public:
     return m_local_size;
   }
 
-  [[nodiscard]] constexpr bool
-  is_null() const PF_NOEXCEPT {
-    return m_pipeline == VK_NULL_HANDLE;
-  }
-
 private:
-  void
-  destroy_() PF_NOEXCEPT {
-    if (m_pipeline != VK_NULL_HANDLE) {
-      vkDestroyPipeline(m_device, m_pipeline, nullptr);
-    }
-    if (m_pipeline_layout != VK_NULL_HANDLE) {
-      vkDestroyPipelineLayout(m_device, m_pipeline_layout, nullptr);
-    }
-    reset_();
+  [[nodiscard]] static VkDescriptorSetLayout
+  checked_layout_(const ComputeShader& shader) {
+    PF_REQUIRE(!shader.is_null(), "shader handle is null");
+    return shader.native_descriptor_layout();
   }
 
-  void
-  reset_() PF_NOEXCEPT {
-    m_device = VK_NULL_HANDLE;
-    m_pipeline_layout = VK_NULL_HANDLE;
-    m_pipeline = VK_NULL_HANDLE;
-    m_local_size = {};
-  }
-
-  VkDevice m_device{VK_NULL_HANDLE};
-  VkPipelineLayout m_pipeline_layout{VK_NULL_HANDLE};
-  VkPipeline m_pipeline{VK_NULL_HANDLE};
   GroupSize m_local_size{};
 };
 
@@ -344,7 +414,7 @@ private:
 [[nodiscard]] TimelineSemaphore::ticket_t
 dispatch_compute(CommandDispatcher<1>& dispatcher,
                  const TimelineSemaphore& signal,
-                 const Pipeline& pipeline,
+                 const ComputePipeline& pipeline,
                  const DescriptorDispatcher<1>& descriptors,
                  const Buffer& buffer,
                  GroupCount group_count);
@@ -356,7 +426,7 @@ namespace pf::gpu {
 [[nodiscard]] TimelineSemaphore::ticket_t
 dispatch_compute(CommandDispatcher<1>& dispatcher,
                  const TimelineSemaphore& signal,
-                 const Pipeline& pipeline,
+                 const ComputePipeline& pipeline,
                  const DescriptorDispatcher<1>& descriptors,
                  const Buffer& buffer,
                  GroupCount group_count) {
