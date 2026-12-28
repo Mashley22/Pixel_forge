@@ -53,6 +53,43 @@ to_native(ShaderTypeBits type) PF_NOEXCEPT {
 }
 
 /**
+ *@brief Descriptor binding type, mirroring VkDescriptorType
+ */
+// NOLINTNEXTLINE(performance-enum-size) — mirrors the 32-bit VkDescriptorType
+enum class Binding : std::uint32_t {
+  Sampler = VK_DESCRIPTOR_TYPE_SAMPLER,
+  CombinedImageSampler = VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER,
+  SampledImage = VK_DESCRIPTOR_TYPE_SAMPLED_IMAGE,
+  StorageImage = VK_DESCRIPTOR_TYPE_STORAGE_IMAGE,
+  UniformTexelBuffer = VK_DESCRIPTOR_TYPE_UNIFORM_TEXEL_BUFFER,
+  StorageTexelBuffer = VK_DESCRIPTOR_TYPE_STORAGE_TEXEL_BUFFER,
+  UniformBuffer = VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER,
+  StorageBuffer = VK_DESCRIPTOR_TYPE_STORAGE_BUFFER,
+  UniformBufferDynamic = VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER_DYNAMIC,
+  StorageBufferDynamic = VK_DESCRIPTOR_TYPE_STORAGE_BUFFER_DYNAMIC,
+  InputAttachment = VK_DESCRIPTOR_TYPE_INPUT_ATTACHMENT,
+  InlineUniformBlock = VK_DESCRIPTOR_TYPE_INLINE_UNIFORM_BLOCK,
+  AccelerationStructureKhr = VK_DESCRIPTOR_TYPE_ACCELERATION_STRUCTURE_KHR,
+  AccelerationStructureNv = VK_DESCRIPTOR_TYPE_ACCELERATION_STRUCTURE_NV,
+  SampleWeightImageQcom = VK_DESCRIPTOR_TYPE_SAMPLE_WEIGHT_IMAGE_QCOM,
+  BlockMatchImageQcom = VK_DESCRIPTOR_TYPE_BLOCK_MATCH_IMAGE_QCOM,
+  TensorArm = VK_DESCRIPTOR_TYPE_TENSOR_ARM,
+  MutableExt = VK_DESCRIPTOR_TYPE_MUTABLE_EXT,
+  PartitionedAccelerationStructureNv =
+      VK_DESCRIPTOR_TYPE_PARTITIONED_ACCELERATION_STRUCTURE_NV,
+};
+
+[[nodiscard]] constexpr Binding
+from_native(VkDescriptorType type) PF_NOEXCEPT {
+  return static_cast<Binding>(type);
+}
+
+[[nodiscard]] constexpr VkDescriptorType
+to_native(Binding binding) PF_NOEXCEPT {
+  return static_cast<VkDescriptorType>(binding);
+}
+
+/**
  *@brief Local workgroup dimensions of a compute shader
  */
 struct GroupSize {

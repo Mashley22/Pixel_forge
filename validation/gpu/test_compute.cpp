@@ -19,6 +19,7 @@ import PixelForge.core;
 import PixelForge.gpu_test_helpers;
 
 using pf::RequireFail;
+using pf::gpu::Binding;
 using pf::gpu::Buffer;
 using pf::gpu::BufferUsageFlagBits;
 using pf::gpu::BufferUsageFlags;
@@ -310,6 +311,35 @@ PF_TEST_CASE("shader type maps to Vulkan stage flags", "[gpu]") {
   CHECK(pf::gpu::to_native(ShaderTypeBits::Compute) == VK_SHADER_STAGE_COMPUTE_BIT);
   CHECK(pf::gpu::to_native(ShaderType::Fragment) == VK_SHADER_STAGE_FRAGMENT_BIT);
   CHECK(pf::gpu::from_native(VK_SHADER_STAGE_MESH_BIT_EXT) == ShaderTypeBits::Mesh);
+}
+
+PF_TEST_CASE("binding type maps to Vulkan descriptor type", "[gpu]") {
+  constexpr std::array bindings{Binding::Sampler,
+                                Binding::CombinedImageSampler,
+                                Binding::SampledImage,
+                                Binding::StorageImage,
+                                Binding::UniformTexelBuffer,
+                                Binding::StorageTexelBuffer,
+                                Binding::UniformBuffer,
+                                Binding::StorageBuffer,
+                                Binding::UniformBufferDynamic,
+                                Binding::StorageBufferDynamic,
+                                Binding::InputAttachment,
+                                Binding::InlineUniformBlock,
+                                Binding::AccelerationStructureKhr,
+                                Binding::AccelerationStructureNv,
+                                Binding::SampleWeightImageQcom,
+                                Binding::BlockMatchImageQcom,
+                                Binding::TensorArm,
+                                Binding::MutableExt,
+                                Binding::PartitionedAccelerationStructureNv};
+  for (const Binding binding : bindings) {
+    CHECK(pf::gpu::from_native(pf::gpu::to_native(binding)) == binding);
+  }
+  CHECK(pf::gpu::to_native(Binding::StorageBuffer) == VK_DESCRIPTOR_TYPE_STORAGE_BUFFER);
+  CHECK(pf::gpu::to_native(Binding::InlineUniformBlock) ==
+        VK_DESCRIPTOR_TYPE_INLINE_UNIFORM_BLOCK);
+  CHECK(pf::gpu::from_native(VK_DESCRIPTOR_TYPE_MUTABLE_EXT) == Binding::MutableExt);
 }
 
 PF_TEST_CASE("basic shader carries stage without local size", "[gpu]") {

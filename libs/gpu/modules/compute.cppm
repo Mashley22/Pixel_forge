@@ -179,7 +179,7 @@ public:
     PF_REQUIRE(!shader.is_null(), "shader handle is null");
 
     try {
-      const VkDescriptorPoolSize pool_size{VK_DESCRIPTOR_TYPE_STORAGE_BUFFER,
+      const VkDescriptorPoolSize pool_size{to_native(Binding::StorageBuffer),
                                            static_cast<std::uint32_t>(N) *
                                                m_storage_bindings};
       const VkDescriptorPoolCreateInfo pool_info{
@@ -266,7 +266,7 @@ public:
                                      binding,
                                      0,
                                      1,
-                                     VK_DESCRIPTOR_TYPE_STORAGE_BUFFER,
+                                     to_native(Binding::StorageBuffer),
                                      nullptr,
                                      &buffer_info,
                                      nullptr};
