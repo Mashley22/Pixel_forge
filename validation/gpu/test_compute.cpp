@@ -346,6 +346,29 @@ PF_TEST_CASE("basic shader carries stage without local size", "[gpu]") {
   CHECK_FALSE(descriptors.is_null());
 }
 
+PF_TEST_CASE("shader accepts compute stage", "[gpu]") {
+  if (!loader_available()) {
+    SKIP("no vulkan loader present");
+  }
+  pf::gpu::LoaderGuard guard;
+
+  auto instance = make_instance();
+  REQUIRE(instance.has_value());
+  const auto result = make_logical_device(*instance);
+  if (!result.has_value()) {
+    SKIP("no compute-capable vulkan device present");
+  }
+
+  const auto spirv = load_spirv();
+  Shader shader{result->device,
+                Shader::Desc{.spirv = spirv, .type = ShaderTypeBits::Compute}};
+  CHECK_FALSE(shader.is_null());
+  CHECK(shader.type() == ShaderTypeBits::Compute);
+  CHECK(shader.storage_bindings() == 1u);
+  CHECK(shader.native_module() != VK_NULL_HANDLE);
+  CHECK(shader.native_descriptor_layout() != VK_NULL_HANDLE);
+}
+
 #ifdef PIXELFORGE_REQUIRE_THROWS_ON_FAILURE
 
 PF_TEST_CASE("compute kernel and dispatch validate their arguments", "[gpu]") {
@@ -362,9 +385,6 @@ PF_TEST_CASE("compute kernel and dispatch validate their arguments", "[gpu]") {
   }
 
   const auto spirv = load_spirv();
-  REQUIRE_PF_REQUIRE_FAIL((Shader{result->device, Shader::Desc{.spirv = spirv}}));
-  REQUIRE_PF_REQUIRE_FAIL((Shader{
-      result->device, Shader::Desc{.spirv = spirv, .type = ShaderTypeBits::Compute}}));
   REQUIRE_PF_REQUIRE_FAIL((Shader{result->device, Shader::Desc{.spirv = {}}}));
   REQUIRE_PF_REQUIRE_FAIL(
       (Shader{result->device, Shader::Desc{.spirv = spirv, .entry_point = ""}}));
