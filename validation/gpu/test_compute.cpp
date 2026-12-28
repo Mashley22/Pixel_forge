@@ -5,7 +5,6 @@
 #include <optional>
 #include <span>
 #include <string_view>
-#include <type_traits>
 #include <utility>
 #include <vector>
 
@@ -31,8 +30,6 @@ using pf::gpu::GroupCount;
 using pf::gpu::GroupSize;
 using pf::gpu::Pipeline;
 using pf::gpu::Shader;
-using pf::gpu::ShaderType;
-using pf::gpu::ShaderTypeBits;
 using pf::gpu::TimelineSemaphore;
 using pf::gpu::upload;
 using pf::gpu_test_helpers::atom_align_up;
@@ -103,7 +100,6 @@ PF_TEST_CASE("compute kernel doubles a storage buffer", "[gpu]") {
       result->device,
       ComputeShader::Desc{.spirv = spirv, .local_size = GroupSize{.x = 64}}};
   CHECK_FALSE(shader.is_null());
-  CHECK(shader.type() == ShaderTypeBits::Compute);
   CHECK(shader.local_size().x == 64u);
   CHECK(shader.local_size().y == 1u);
   CHECK(shader.local_size().z == 1u);
@@ -291,31 +287,7 @@ PF_TEST_CASE("3D compute dispatch doubles a storage buffer", "[gpu]") {
   }
 }
 
-PF_TEST_CASE("shader type maps to Vulkan stage flags", "[gpu]") {
-  static_assert(std::is_same_v<ShaderType, ShaderTypeBits>);
-  constexpr std::array types{ShaderTypeBits::Vertex,
-                             ShaderTypeBits::TessellationControl,
-                             ShaderTypeBits::TessellationEvaluation,
-                             ShaderTypeBits::Geometry,
-                             ShaderTypeBits::Fragment,
-                             ShaderTypeBits::Compute,
-                             ShaderTypeBits::Task,
-                             ShaderTypeBits::Mesh,
-                             ShaderTypeBits::Raygen,
-                             ShaderTypeBits::AnyHit,
-                             ShaderTypeBits::ClosestHit,
-                             ShaderTypeBits::Miss,
-                             ShaderTypeBits::Intersection,
-                             ShaderTypeBits::Callable};
-  for (const ShaderTypeBits type : types) {
-    CHECK(pf::gpu::from_native(pf::gpu::to_native(type)) == type);
-  }
-  CHECK(pf::gpu::to_native(ShaderTypeBits::Compute) == VK_SHADER_STAGE_COMPUTE_BIT);
-  CHECK(pf::gpu::to_native(ShaderType::Fragment) == VK_SHADER_STAGE_FRAGMENT_BIT);
-  CHECK(pf::gpu::from_native(VK_SHADER_STAGE_MESH_BIT_EXT) == ShaderTypeBits::Mesh);
-}
-
-PF_TEST_CASE("basic shader carries stage without local size", "[gpu]") {
+PF_TEST_CASE("basic shader carries storage bindings without local size", "[gpu]") {
   if (!loader_available()) {
     SKIP("no vulkan loader present");
   }
@@ -329,12 +301,8 @@ PF_TEST_CASE("basic shader carries stage without local size", "[gpu]") {
   }
 
   const auto spirv = load_spirv();
-  Shader shader{result->device,
-                Shader::Desc{.spirv = spirv,
-                             .type = ShaderTypeBits::Fragment,
-                             .storage_bindings = 2}};
+  Shader shader{result->device, Shader::Desc{.spirv = spirv, .storage_bindings = 2}};
   CHECK_FALSE(shader.is_null());
-  CHECK(shader.type() == ShaderTypeBits::Fragment);
   CHECK(shader.storage_bindings() == 2u);
   CHECK(std::string_view{shader.entry_point()} == "main");
   CHECK(shader.native_module() != VK_NULL_HANDLE);
@@ -342,34 +310,10 @@ PF_TEST_CASE("basic shader carries stage without local size", "[gpu]") {
 
   Shader moved{std::move(shader)};
   CHECK(shader.is_null());
-  CHECK(moved.type() == ShaderTypeBits::Fragment);
   CHECK(moved.storage_bindings() == 2u);
 
   Binder<1> binder{result->device, moved};
   CHECK_FALSE(binder.is_null());
-}
-
-PF_TEST_CASE("shader accepts compute stage", "[gpu]") {
-  if (!loader_available()) {
-    SKIP("no vulkan loader present");
-  }
-  pf::gpu::LoaderGuard guard;
-
-  auto instance = make_instance();
-  REQUIRE(instance.has_value());
-  const auto result = make_logical_device(*instance);
-  if (!result.has_value()) {
-    SKIP("no compute-capable vulkan device present");
-  }
-
-  const auto spirv = load_spirv();
-  Shader shader{result->device,
-                Shader::Desc{.spirv = spirv, .type = ShaderTypeBits::Compute}};
-  CHECK_FALSE(shader.is_null());
-  CHECK(shader.type() == ShaderTypeBits::Compute);
-  CHECK(shader.storage_bindings() == 1u);
-  CHECK(shader.native_module() != VK_NULL_HANDLE);
-  CHECK(shader.native_descriptor_layout() != VK_NULL_HANDLE);
 }
 
 PF_TEST_CASE("compute pipeline carries local size and moves", "[gpu]") {
