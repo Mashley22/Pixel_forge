@@ -322,7 +322,11 @@ PF_TEST_CASE("basic shader carries storage bindings without local size", "[gpu]"
   Shader<two_bindings> shader{result->device, Shader<two_bindings>::Desc{.spirv = spirv}};
   static_assert(Shader<two_bindings>::storage_bindings() == 2u);
   static_assert(ComputeShader<two_bindings>::storage_bindings() == 2u);
+  static_assert(Pipeline<two_bindings>::storage_bindings() == 2u);
+  static_assert(ComputePipeline<two_bindings>::storage_bindings() == 2u);
   static_assert(Shader<two_bindings>::bindings() == two_bindings);
+  static_assert(Pipeline<two_bindings>::bindings() == two_bindings);
+  static_assert(ComputePipeline<two_bindings>::bindings() == two_bindings);
   CHECK_FALSE(shader.is_null());
   CHECK(shader.storage_bindings() == 2u);
   CHECK(std::string_view{shader.entry_point()} == "main");
@@ -391,7 +395,7 @@ PF_TEST_CASE("compute pipeline carries local size and moves", "[gpu]") {
   CHECK(pipeline.local_size().y == 2u);
   CHECK(pipeline.local_size().z == 3u);
 
-  const Pipeline& base = pipeline.pipeline();
+  const Pipeline<>& base = pipeline.pipeline();
   CHECK_FALSE(base.is_null());
   CHECK(base.native_pipeline() == pipeline.native_pipeline());
   CHECK(base.native_pipeline_layout() == pipeline.native_pipeline_layout());

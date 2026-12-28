@@ -1,5 +1,6 @@
 module;
 
+#include <array>
 #include <cstdint>
 #include <span>
 #include <string_view>
@@ -142,6 +143,7 @@ private:
  * Holds a Pipeline created from a ComputeShader and the local size declared
  * by the SPIR-V module. Moves with the underlying pipeline.
  */
+template <ShaderBindings_c auto Bindings = default_storage_bindings>
 class ComputePipeline {
 public:
   /**
@@ -149,7 +151,6 @@ public:
    *
    *@pre @p device is not null, @p shader is not null
    */
-  template <ShaderBindings_c auto Bindings>
   explicit ComputePipeline(const LogicalDevice& device,
                            const ComputeShader<Bindings>& shader)
     : m_local_size(shader.local_size()), m_pipeline(make_pipeline_(device, shader)) {}
@@ -176,9 +177,19 @@ public:
     return *this;
   }
 
-  [[nodiscard]] constexpr const Pipeline&
+  [[nodiscard]] constexpr const Pipeline<Bindings>&
   pipeline() const PF_NOEXCEPT {
     return m_pipeline;
+  }
+
+  [[nodiscard]] static constexpr std::array<StorageBufferBinding, Bindings.size()>
+  bindings() PF_NOEXCEPT {
+    return Pipeline<Bindings>::bindings();
+  }
+
+  [[nodiscard]] static constexpr std::uint32_t
+  storage_bindings() PF_NOEXCEPT {
+    return Pipeline<Bindings>::storage_bindings();
   }
 
   [[nodiscard]] constexpr VkPipelineLayout
@@ -202,24 +213,13 @@ public:
   }
 
 private:
-  template <ShaderBindings_c auto Bindings>
-  [[nodiscard]] static Pipeline
+  [[nodiscard]] static Pipeline<Bindings>
   make_pipeline_(const LogicalDevice& device, const ComputeShader<Bindings>& shader) {
     PF_REQUIRE(!device.is_null(), "logical device handle is null");
     PF_REQUIRE(!shader.is_null(), "shader handle is null");
 
-    VkDescriptorSetLayout descriptor_layout = shader.native_descriptor_layout();
-    const VkPipelineLayoutCreateInfo layout_info{
-        VK_STRUCTURE_TYPE_PIPELINE_LAYOUT_CREATE_INFO,
-        nullptr,
-        0,
-        1,
-        &descriptor_layout,
-        0,
-        nullptr};
-    VkPipelineLayout pipeline_layout = VK_NULL_HANDLE;
-    throw_on_failure(vkCreatePipelineLayout(
-        device.native_handle(), &layout_info, nullptr, &pipeline_layout));
+    VkPipelineLayout pipeline_layout =
+        Pipeline<Bindings>::make_layout(device, shader.shader());
 
     VkPipeline pipeline = VK_NULL_HANDLE;
     try {
@@ -241,7 +241,7 @@ private:
           0};
       throw_on_failure(vkCreateComputePipelines(
           device.native_handle(), VK_NULL_HANDLE, 1, &pipeline_info, nullptr, &pipeline));
-      return Pipeline{device, pipeline_layout, pipeline};
+      return Pipeline<Bindings>{device, pipeline_layout, pipeline};
     } catch (...) {
       if (pipeline != VK_NULL_HANDLE) {
         vkDestroyPipeline(device.native_handle(), pipeline, nullptr);
@@ -252,7 +252,7 @@ private:
   }
 
   GroupSize m_local_size{};
-  Pipeline m_pipeline;
+  Pipeline<Bindings> m_pipeline;
 };
 
 /**
@@ -270,10 +270,11 @@ private:
  * created from the same shader as @p pipeline and its set was bound to
  * @p buffer, and group_count components are positive
  */
+template <ShaderBindings_c auto Bindings = default_storage_bindings>
 [[nodiscard]] TimelineSemaphore::ticket_t
 dispatch_compute(CommandDispatcher<1>& dispatcher,
                  const TimelineSemaphore& signal,
-                 const ComputePipeline& pipeline,
+                 const ComputePipeline<Bindings>& pipeline,
                  const Binder<1>& binder,
                  const Buffer& buffer,
                  GroupCount group_count);
@@ -282,10 +283,11 @@ dispatch_compute(CommandDispatcher<1>& dispatcher,
 
 namespace pf::gpu {
 
+template <ShaderBindings_c auto Bindings>
 [[nodiscard]] TimelineSemaphore::ticket_t
 dispatch_compute(CommandDispatcher<1>& dispatcher,
                  const TimelineSemaphore& signal,
-                 const ComputePipeline& pipeline,
+                 const ComputePipeline<Bindings>& pipeline,
                  const Binder<1>& binder,
                  const Buffer& buffer,
                  GroupCount group_count) {
