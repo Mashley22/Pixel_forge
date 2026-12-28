@@ -87,6 +87,12 @@ add_executable(test_audio_sound
 
 add_audio_unit_test(test_audio_sound)
 
+add_executable(test_audio_chunk_queue
+  test_chunk_queue.cpp
+)
+
+add_audio_unit_test(test_audio_chunk_queue)
+
 add_executable(test_audio_playback
   test_playback.cpp
 )

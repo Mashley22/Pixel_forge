@@ -29,6 +29,16 @@ frame_array(std::byte* bytes, [[maybe_unused]] std::size_t count) PF_NOEXCEPT {
 #endif
 }
 
+template <typename TFrame>
+[[nodiscard]] const TFrame*
+frame_array(const std::byte* bytes, [[maybe_unused]] std::size_t count) PF_NOEXCEPT {
+#if defined(__cpp_lib_start_lifetime_as) && __cpp_lib_start_lifetime_as >= 202207L
+  return std::start_lifetime_as_array<TFrame>(bytes, count);
+#else
+  return std::launder(pointer_cast<const TFrame*>(bytes));
+#endif
+}
+
 }
 
 export namespace pf::audio {
