@@ -644,11 +644,14 @@ export struct StreamContext {
       refill_user_data(config.stream_refill_user_data) {}
 };
 
-export class Engine {
+// Templated so atomic operations are instantiated in the consuming translation
+// unit, where TSAN can instrument them.
+export template <typename = void>
+class EngineImpl {
 public:
   static constexpr std::size_t max_commands_per_drain = 64;
 
-  Engine(const EngineConfig& config, PF_LIFETIMEBOUND Buffer storage)
+  EngineImpl(const EngineConfig& config, PF_LIFETIMEBOUND Buffer storage)
     : m_command_queue(command_storage_(config, storage)),
       m_stream(
           stream_storage_(config, storage),
@@ -662,7 +665,7 @@ public:
       m_device(make_device_config_(config.device, this), config.context) {}
 
   // NOLINTNEXTLINE(bugprone-exception-escape) - member destructors use PF_REQUIRE
-  ~Engine() PF_NOEXCEPT {
+  ~EngineImpl() PF_NOEXCEPT {
     try {
       m_device.stop();
       // NOLINTNEXTLINE(bugprone-empty-catch) - teardown must not throw
@@ -674,8 +677,8 @@ public:
     m_audio_trd_ctx.stop_all(m_voice_pool);
   }
 
-  PF_DELETE_COPY_CONSTRUCTOR(Engine);
-  PF_DELETE_MOVE_CONSTRUCTOR(Engine);
+  PF_DELETE_COPY_CONSTRUCTOR(EngineImpl);
+  PF_DELETE_MOVE_CONSTRUCTOR(EngineImpl);
 
   /**
    *@brief Storage size and alignment required by the Engine constructor
@@ -708,7 +711,7 @@ public:
 #ifdef PIXELFORGE_TEST
   [[nodiscard]] static DataCallback
   audio_callback_for_test() PF_NOEXCEPT {
-    return &Engine::audio_callback_;
+    return &EngineImpl::audio_callback_;
   }
 #endif
 
@@ -819,7 +822,7 @@ private:
                   const void*,
                   std::uint32_t frame_count,
                   void* user_data) PF_NOEXCEPT {
-    auto* const self = static_cast<Engine*>(user_data);
+    auto* const self = static_cast<EngineImpl*>(user_data);
     const PcmFormat format = self->format();
     const std::size_t frame_bytes = frame_size_in_bytes(format.type, format.channels);
     self->play_all_(Buffer::from(pointer_cast<std::byte*>(output),
@@ -864,11 +867,11 @@ private:
   }
 
   [[nodiscard]] static DeviceConfig
-  make_device_config_(const DeviceConfig& config, Engine* self) {
+  make_device_config_(const DeviceConfig& config, EngineImpl* self) {
     PF_REQUIRE(config.data_callback == nullptr, "Engine owns the device data callback");
     PF_REQUIRE(config.user_data == nullptr, "Engine owns the device callback user data");
     DeviceConfig result = config;
-    result.data_callback = &Engine::audio_callback_;
+    result.data_callback = &EngineImpl::audio_callback_;
     result.user_data = self;
     return result;
   }
@@ -952,5 +955,8 @@ private:
   VoicePool m_voice_pool;
   Device m_device;
 };
+
+// NOLINTNEXTLINE(readability-identifier-naming)
+export using Engine = EngineImpl<>;
 
 }
