@@ -108,7 +108,7 @@ PF_TEST_CASE("binder binds a storage buffer view", "[gpu]") {
   }
 
   const auto spirv = load_spirv();
-  const Shader shader{result->device, Shader::Desc{.spirv = spirv}};
+  const Shader shader{result->device, Shader<>::Desc{.spirv = spirv}};
   Binder<1> binder{result->device, shader};
 
   Buffer buffer{result->device,
