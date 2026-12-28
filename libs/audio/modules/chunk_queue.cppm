@@ -209,33 +209,12 @@ public:
   }
 
   /**
-   *@brief Consumer-side refill check; increments the generation when at or below @p
-   * low_watermark
-   *
-   * Call after try_pop() or clear() so a producer waiting on
-   * refill_generation() observes the freed space.
-   */
-  [[nodiscard]] bool
-  needs_refill(std::size_t low_watermark) PF_NOEXCEPT {
-    PF_REQUIRE(low_watermark < capacity());
-    if (m_chunks.size() > low_watermark) return false;
-    m_refill_generation.fetch_add(1, std::memory_order::release);
-    return true;
-  }
-
-  [[nodiscard]] std::uint64_t
-  refill_generation() const PF_NOEXCEPT {
-    return m_refill_generation.load(std::memory_order::acquire);
-  }
-
-  /**
    *@brief Consumer-side invalidation of all ready chunks and in-flight writes
    */
   void
   clear() PF_NOEXCEPT {
     m_epoch.fetch_add(1, std::memory_order::acq_rel);
     m_chunks.clear();
-    m_refill_generation.fetch_add(1, std::memory_order::release);
   }
 
 private:
@@ -249,7 +228,6 @@ private:
 
   PF_CACHE_LINE_ALIGN_VAR adapters::SPSCRingQueue<ChunkSlot> m_chunks;
   PF_CACHE_LINE_ALIGN_VAR std::atomic<std::uint64_t> m_epoch{0};
-  PF_CACHE_LINE_ALIGN_VAR std::atomic<std::uint64_t> m_refill_generation{0};
   std::size_t m_frames_per_chunk;
   std::size_t m_frame_bytes;
 };

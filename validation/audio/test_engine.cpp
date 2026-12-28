@@ -31,6 +31,7 @@ using pf::audio::EngineConfig;
 using pf::audio::PcmFormat;
 using pf::audio::PcmFrame;
 using pf::audio::SoundId;
+using Slot = pf::audio::SPSCPcmChunkQueue::ChunkSlot;
 using pf::audio::SoundStatus;
 using pf::audio::Ticket;
 using pf::audio::Voice;
@@ -1232,6 +1233,15 @@ make_engine_config() {
 void
 noop_device_callback(DeviceHandle, void*, const void*, std::uint32_t, void*) {}
 
+std::atomic<std::uint32_t> stream_refill_calls{0};
+void* stream_refill_user_data{nullptr};
+
+void
+record_stream_refill(void* user_data) {
+  stream_refill_calls.fetch_add(1, std::memory_order::relaxed);
+  stream_refill_user_data = user_data;
+}
+
 } // namespace
 
 PF_TEST_CASE("Engine constructs from EngineConfig and forwards device control",
@@ -1363,13 +1373,11 @@ PF_TEST_CASE("Engine requires a valid stream capacity", "[audio][Engine][stream]
   EngineStorage storage(spec);
   Engine engine(config, storage.buffer());
   CHECK(engine.stream_queue().capacity() == config.stream_capacity);
-  CHECK_FALSE(engine.take_stream_refill());
   REQUIRE_PF_REQUIRE_FAIL(
       Engine(config, pf::Buffer::from(storage.buffer().data, spec.size - 1U)));
 }
 
-PF_TEST_CASE("Engine mixes stream chunks alongside voices and signals refill",
-             "[audio][Engine][stream]") {
+PF_TEST_CASE("Engine mixes stream chunks alongside voices", "[audio][Engine][stream]") {
   EngineConfig config = make_engine_config();
   config.device.period_size_frames = 2U;
   config.frames_per_voice = 4U;
@@ -1381,7 +1389,6 @@ PF_TEST_CASE("Engine mixes stream chunks alongside voices and signals refill",
   auto& queue = engine.stream_queue();
   CHECK(queue.capacity() == config.stream_capacity);
   CHECK(queue.frames_per_chunk() == config.stream_frames_per_chunk);
-  CHECK_FALSE(engine.take_stream_refill());
 
   auto slot = queue.make_slot();
   slot.descriptor.source_frame = 0U;
@@ -1421,8 +1428,6 @@ PF_TEST_CASE("Engine mixes stream chunks alongside voices and signals refill",
         CHECK(out[i][1] == Catch::Approx(0.0F).margin(1e-6F));
       }
     }
-    CHECK(engine.take_stream_refill());
-    CHECK_FALSE(engine.take_stream_refill());
   }
 }
 
@@ -1497,13 +1502,9 @@ PF_TEST_CASE("Engine stream producer and callback run concurrently",
 
   std::thread producer([&] {
     for (std::uint32_t chunk = 0; chunk < total_chunks;) {
-      const std::uint64_t generation = queue.refill_generation();
       auto slot = queue.make_slot();
-      if (queue.full()) {
-        while (queue.refill_generation() == generation)
-          std::this_thread::yield();
-        continue;
-      }
+      while (queue.full())
+        std::this_thread::yield();
       slot.descriptor.source_frame = chunk;
       slot.descriptor.frame_count = frames_per_chunk;
       const auto frames = slot.frame_span<PcmFormat::Type::F32, 2>(frames_per_chunk);
@@ -1518,7 +1519,6 @@ PF_TEST_CASE("Engine stream producer and callback run concurrently",
   alignas(PF_CACHE_LINE_SIZE) std::array<std::byte, StereoF32::size_in_bytes * 2U>
       output_bytes{};
   std::uint32_t next_chunk = 0;
-  bool saw_refill = false;
   while (next_chunk < total_chunks) {
     output_bytes.fill(std::byte{0});
     Engine::audio_callback_for_test()(
@@ -1531,8 +1531,40 @@ PF_TEST_CASE("Engine stream producer and callback run concurrently",
       CHECK(out[1][1] == Catch::Approx(expected).margin(1e-6F));
       ++next_chunk;
     }
-    saw_refill |= engine.take_stream_refill();
   }
   producer.join();
-  CHECK(saw_refill);
+}
+
+PF_TEST_CASE("Engine invokes stream refill callback when chunks are low",
+             "[audio][Engine][stream]") {
+  stream_refill_calls.store(0);
+  stream_refill_user_data = nullptr;
+  int token = 7;
+
+  EngineConfig config = make_engine_config();
+  config.device.period_size_frames = 2U;
+  config.frames_per_voice = 2U;
+  config.stream_capacity = 4U;
+  config.stream_frames_per_chunk = 2U;
+  config.stream_refill_callback = &record_stream_refill;
+  config.stream_refill_user_data = &token;
+
+  EngineStorage storage(Engine::buffer_spec(config));
+  Engine engine(config, storage.buffer());
+  auto& queue = engine.stream_queue();
+  for (std::uint32_t i = 0; i < 3U; ++i) {
+    Slot slot = queue.make_slot();
+    slot.descriptor.frame_count = 2U;
+    REQUIRE(queue.try_push(slot));
+  }
+  CHECK(stream_refill_calls.load() == 0);
+
+  alignas(PF_CACHE_LINE_SIZE) std::array<std::byte, StereoF32::size_in_bytes * 2U>
+      output_bytes{};
+  for (std::size_t period = 0; period < 3U; ++period) {
+    Engine::audio_callback_for_test()(
+        DeviceHandle{nullptr}, output_bytes.data(), nullptr, 2U, &engine);
+    CHECK(stream_refill_calls.load() == (period >= 1U ? period : 0U));
+  }
+  CHECK(stream_refill_user_data == &token);
 }

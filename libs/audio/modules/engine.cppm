@@ -600,6 +600,14 @@ private:
   }
 };
 
+/**
+ *@brief Audio-thread callback raised when stream chunks are low
+ *
+ * Must not block, allocate, or submit commands to the engine.
+ */
+// NOLINTNEXTLINE(readability-identifier-naming)
+export using StreamRefillCallback = void (*)(void* user_data);
+
 export struct EngineConfig {
   static constexpr std::size_t default_command_capacity = 64;
   static constexpr std::size_t default_voice_capacity = 64;
@@ -614,6 +622,8 @@ export struct EngineConfig {
   std::size_t frames_per_voice{default_frames_per_voice};
   std::size_t stream_capacity{default_stream_capacity};
   std::size_t stream_frames_per_chunk{default_stream_frames_per_chunk};
+  StreamRefillCallback stream_refill_callback{nullptr};
+  void* stream_refill_user_data{nullptr};
 };
 
 export class Engine {
@@ -632,6 +642,8 @@ public:
           config.stream_capacity,
           config.stream_frames_per_chunk,
           frame_size_in_bytes(config.device.format.type, config.device.format.channels)),
+      m_stream_refill_callback(config.stream_refill_callback),
+      m_stream_refill_user_data(config.stream_refill_user_data),
       m_device(make_device_config_(config.device, this), config.context) {}
 
   // NOLINTNEXTLINE(bugprone-exception-escape) - member destructors use PF_REQUIRE
@@ -782,22 +794,6 @@ public:
     return m_stream_queue;
   }
 
-  /**
-   *@brief Consume a refill request raised by the audio thread
-   */
-  [[nodiscard]] bool
-  take_stream_refill() PF_NOEXCEPT {
-    const std::uint64_t current = m_stream_queue.refill_generation();
-    std::uint64_t seen = m_stream_refill_seen.load(std::memory_order::acquire);
-    while (current != seen) {
-      if (m_stream_refill_seen.compare_exchange_weak(
-              seen, current, std::memory_order::acq_rel, std::memory_order::acquire)) {
-        return true;
-      }
-    }
-    return false;
-  }
-
 private:
   /**
    *@brief Device audio callback; @p user_data must point to an Engine
@@ -929,7 +925,9 @@ private:
           m_stream_carry_frame = 0;
         }
       }
-      (void) m_stream_queue.needs_refill(1);
+      if (m_stream_queue.size() <= 1 && m_stream_refill_callback != nullptr) {
+        m_stream_refill_callback(m_stream_refill_user_data);
+      }
     });
   }
 
@@ -939,7 +937,8 @@ private:
   SPSCPcmChunkQueue m_stream_queue;
   SPSCPcmChunkQueue::ChunkSlot m_stream_carry{};
   std::uint32_t m_stream_carry_frame{0};
-  std::atomic<std::uint64_t> m_stream_refill_seen{0};
+  StreamRefillCallback m_stream_refill_callback;
+  void* m_stream_refill_user_data;
   Device m_device;
 };
 
