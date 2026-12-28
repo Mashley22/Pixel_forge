@@ -34,7 +34,7 @@ add_library(PixelForge_gpu_validation_listener STATIC
 target_link_libraries(PixelForge_gpu_validation_listener
   PUBLIC
     PixelForge_gpu_lib
-    Catch2::Catch2WithMain
+    Catch2::Catch2
 )
 
 target_compile_options(PixelForge_gpu_validation_listener
