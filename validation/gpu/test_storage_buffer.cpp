@@ -1,6 +1,7 @@
 #include <cstdint>
 
 #include <catch2/catch_test_macros.hpp>
+#include <vulkan/vulkan.h>
 
 #include <PixelForgeValidationHelpers/helpers.hpp>
 
@@ -44,6 +45,12 @@ PF_TEST_CASE("storage buffer view stores buffer, size and offset", "[gpu]") {
   Buffer buffer{result->device,
                 BufferDesc{.size_bytes = 256,
                            .use = BufferUsageFlags(BufferUsageFlagBits::StorageBuffer)}};
+  const StorageBuffer whole{&buffer};
+  CHECK_FALSE(whole.is_null());
+  CHECK(whole.buffer() == &buffer);
+  CHECK(whole.size_bytes() == VK_WHOLE_SIZE);
+  CHECK(whole.offset_bytes() == 0u);
+
   const StorageBuffer view{&buffer, 128, 32};
   CHECK_FALSE(view.is_null());
   CHECK(view.buffer() == &buffer);

@@ -3,6 +3,7 @@ module;
 #include <cstdint>
 
 #include <PixelForge/core/macros.hpp>
+#include <volk.h>
 
 export module PixelForge.gpu:storage_buffer;
 
@@ -19,9 +20,9 @@ class StorageBuffer {
 public:
   constexpr StorageBuffer() PF_NOEXCEPT = default;
 
-  constexpr StorageBuffer(PF_LIFETIMEBOUND Buffer* buffer,
-                          std::uint64_t size_bytes,
-                          std::uint64_t offset_bytes = 0) PF_NOEXCEPT
+  explicit constexpr StorageBuffer(PF_LIFETIMEBOUND Buffer* buffer,
+                                   std::uint64_t size_bytes = VK_WHOLE_SIZE,
+                                   std::uint64_t offset_bytes = 0) PF_NOEXCEPT
     : m_buffer(buffer),
       m_size_bytes(size_bytes),
       m_offset_bytes(offset_bytes) {}
