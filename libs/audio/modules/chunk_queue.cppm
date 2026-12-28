@@ -5,6 +5,7 @@ module;
 #include <bit>
 #include <cstddef>
 #include <cstdint>
+#include <cstring>
 #include <limits>
 #include <optional>
 #include <span>
@@ -39,9 +40,9 @@ static_assert(std::is_trivially_copyable_v<PcmChunkDescriptor>);
  *@brief Bounded SPSC ring of PCM frame chunks over caller-provided storage
  *
  * Both the descriptor and PCM frames live in each ring slot. The producer
- * fills a staging slot, stamps it with the epoch observed before writing, and
- * publishes it with try_push(); clear() bumps the epoch so in-flight writes
- * are discarded and their slots reclaimed by the consumer.
+ * captures epoch() before decoding into its own buffer and publishes that
+ * buffer with try_push(); clear() bumps the epoch so in-flight writes from
+ * before invalidation are discarded by the consumer.
  *
  * Templated so atomic operations are instantiated in the consuming translation
  * unit, where TSAN can instrument them.
@@ -56,18 +57,20 @@ private:
     PcmChunkDescriptor descriptor;
     std::uint64_t epoch{0};
     alignas(PF_CACHE_LINE_SIZE) std::array<std::byte, max_chunk_bytes> data{};
+
+    ChunkSlot(const PcmChunkDescriptor& desc,
+              std::uint64_t slot_epoch,
+              const std::byte* frames,
+              std::size_t bytes) PF_NOEXCEPT : descriptor(desc),
+                                               epoch(slot_epoch) {
+      if (bytes > 0) std::memcpy(data.data(), frames, bytes);
+    }
   };
 
   static_assert(std::is_trivially_copyable_v<ChunkSlot>);
 
 public:
   static constexpr std::size_t alignment = alignof(ChunkSlot);
-
-  template <typename TFrame>
-  struct WritableChunk {
-    std::span<TFrame> frames;
-    std::uint64_t epoch;
-  };
 
   [[nodiscard]] static constexpr BufferSpec
   buffer_spec(std::size_t capacity) {
@@ -136,44 +139,26 @@ public:
   }
 
   /**
-   *@brief Producer-side claim of the staging slot for writing
+   *@brief Producer-side publish of decoded frames with @p epoch captured before decoding
    *
-   * Returns std::nullopt when the ring is full. The caller must publish the
-   * claimed chunk with try_push() before claiming another one.
+   * A slot from an epoch invalidated by clear() is discarded on consumption.
    */
   template <PcmFormat::Type TFormat, std::uint32_t TChannels>
-  [[nodiscard]] std::optional<WritableChunk<PcmFrame<TFormat, TChannels>>>
-  try_writable_chunk() PF_NOEXCEPT {
+  [[nodiscard]] bool
+  try_push(const PcmChunkDescriptor& descriptor,
+           std::uint64_t epoch,
+           std::span<const PcmFrame<TFormat, TChannels>> frames) PF_NOEXCEPT {
     using frame_type = PcmFrame<TFormat, TChannels>;
     check_frame_type_<frame_type>();
-    PF_REQUIRE(!m_writable_claimed,
-               "previous writable chunk must be published before claiming another");
-    if (m_chunks.full()) return std::nullopt;
-    m_writable_claimed = true;
-    m_writable_epoch = m_epoch.load(std::memory_order::acquire);
-    return WritableChunk<frame_type>{
-        .frames = staging_frames_<frame_type>(),
-        .epoch = m_writable_epoch,
-    };
-  }
-
-  /**
-   *@brief Producer-side publish of the chunk claimed by try_writable_chunk()
-   *
-   * The descriptor is stamped with the epoch observed when the chunk was
-   * claimed, so a chunk written across clear() is discarded by the consumer.
-   */
-  [[nodiscard]] bool
-  try_push(const PcmChunkDescriptor& descriptor) PF_NOEXCEPT {
-    PF_REQUIRE(m_writable_claimed, "no writable chunk claimed");
     PF_REQUIRE(descriptor.frame_count <= m_frames_per_chunk,
                "chunk descriptor exceeds frames_per_chunk");
-    ChunkSlot slot = m_staging;
-    slot.descriptor = descriptor;
-    slot.epoch = m_writable_epoch;
-    if (!m_chunks.try_push(slot)) return false;
-    m_writable_claimed = false;
-    return true;
+    PF_REQUIRE(descriptor.frame_count <= frames.size(), "not enough frames to publish");
+    const std::size_t bytes =
+        static_cast<std::size_t>(descriptor.frame_count) * frame_type::size_in_bytes;
+    return m_chunks
+        .try_emplace(
+            descriptor, epoch, pointer_cast<const std::byte*>(frames.data()), bytes)
+        .has_value();
   }
 
   /**
@@ -266,14 +251,6 @@ private:
   }
 
   template <typename TFrame>
-  [[nodiscard]] std::span<TFrame>
-  staging_frames_() PF_NOEXCEPT {
-    std::byte* const data = m_staging.data.data();
-    PF_REQUIRE(is_aligned<TFrame>(data), "PCM chunk data must be aligned for frames");
-    return {detail::frame_array<TFrame>(data, m_frames_per_chunk), m_frames_per_chunk};
-  }
-
-  template <typename TFrame>
   [[nodiscard]] std::span<const TFrame>
   frames_of_(const ChunkSlot& slot) const PF_NOEXCEPT {
     std::byte* const data = const_cast<std::byte*>(slot.data.data());
@@ -284,12 +261,8 @@ private:
   PF_CACHE_LINE_ALIGN_VAR adapters::SPSCRingQueue<ChunkSlot> m_chunks;
   PF_CACHE_LINE_ALIGN_VAR std::atomic<std::uint64_t> m_epoch{0};
   PF_CACHE_LINE_ALIGN_VAR std::atomic<std::uint64_t> m_refill_generation{0};
-
   std::size_t m_frames_per_chunk;
   std::size_t m_frame_bytes;
-  PF_CACHE_LINE_ALIGN_VAR ChunkSlot m_staging;
-  std::uint64_t m_writable_epoch{0};
-  bool m_writable_claimed{false};
   PF_CACHE_LINE_ALIGN_VAR bool m_front_claimed{false};
 };
 

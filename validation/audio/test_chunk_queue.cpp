@@ -3,6 +3,7 @@
 #include <cstddef>
 #include <cstdint>
 #include <limits>
+#include <span>
 #include <thread>
 
 #include <catch2/catch_test_macros.hpp>
@@ -104,25 +105,22 @@ PF_TEST_CASE("SPSCPcmChunkQueue transfers descriptors and frames in FIFO order",
              "[audio][chunk_queue]") {
   QueueStorage storage;
   auto queue = storage.make_queue();
+  std::array<StereoF32, frames_per_chunk> staging{};
 
   const std::uint64_t total = capacity * 3;
   std::uint64_t pushed = 0;
   std::uint64_t popped = 0;
   while (pushed < total || popped < total) {
-    if (pushed < total) {
-      auto writable = queue.try_writable_chunk<PcmFormat::Type::F32, 2>();
-      if (writable.has_value()) {
-        REQUIRE(writable->frames.size() == frames_per_chunk);
-        for (std::size_t i = 0; i < frames_per_chunk; ++i) {
-          writable->frames[i] = {static_cast<float>(pushed * frames_per_chunk + i),
-                                 -1.0F};
-        }
-        REQUIRE(
-            queue.try_push({.source_frame = pushed * frames_per_chunk,
-                            .frame_count = static_cast<std::uint32_t>(frames_per_chunk),
-                            .end_of_stream = pushed + 1 == total}));
-        ++pushed;
+    if (pushed < total && !queue.full()) {
+      for (std::size_t i = 0; i < frames_per_chunk; ++i) {
+        staging[i] = {static_cast<float>(pushed * frames_per_chunk + i), -1.0F};
       }
+      REQUIRE(queue.try_push({.source_frame = pushed * frames_per_chunk,
+                              .frame_count = static_cast<std::uint32_t>(frames_per_chunk),
+                              .end_of_stream = pushed + 1 == total},
+                             queue.epoch(),
+                             std::span<const StereoF32>{staging}));
+      ++pushed;
     }
 
     PcmChunkDescriptor descriptor{};
@@ -146,12 +144,12 @@ PF_TEST_CASE("SPSCPcmChunkQueue transfers descriptors and frames in FIFO order",
   CHECK_FALSE(queue.try_front(ignored));
 
   for (std::size_t i = 0; i < capacity; ++i) {
-    REQUIRE(queue.try_writable_chunk<PcmFormat::Type::F32, 2>().has_value());
-    REQUIRE(
-        queue.try_push({.frame_count = static_cast<std::uint32_t>(frames_per_chunk)}));
+    REQUIRE(queue.try_push({.frame_count = static_cast<std::uint32_t>(frames_per_chunk)},
+                           queue.epoch(),
+                           std::span<const StereoF32>{staging}));
   }
   CHECK(queue.full());
-  CHECK_FALSE(queue.try_writable_chunk<PcmFormat::Type::F32, 2>().has_value());
+  CHECK_FALSE(queue.try_push({}, queue.epoch(), std::span<const StereoF32>{staging}));
   CHECK(queue.remaining() == 0);
   queue.clear();
   CHECK(queue.empty());
@@ -161,20 +159,29 @@ PF_TEST_CASE("SPSCPcmChunkQueue rejects invalid pushes and empty pops",
              "[audio][chunk_queue]") {
   QueueStorage storage;
   auto queue = storage.make_queue();
-  CHECK_THROWS_AS((void) queue.try_push({}), RequireFail);
-  auto writable = queue.try_writable_chunk<PcmFormat::Type::F32, 2>();
-  REQUIRE(writable.has_value());
-  CHECK_THROWS_AS((void) (queue.try_writable_chunk<PcmFormat::Type::F32, 2>()),
-                  RequireFail);
+  std::array<StereoF32, frames_per_chunk> staging{};
+
+  CHECK(queue.try_push({}, queue.epoch(), std::span<const StereoF32>{staging}));
+  queue.clear();
+  CHECK(queue.empty());
   CHECK_THROWS_AS((void) queue.try_push(
-                      {.frame_count = static_cast<std::uint32_t>(frames_per_chunk + 1)}),
+                      {.frame_count = static_cast<std::uint32_t>(frames_per_chunk + 1)},
+                      queue.epoch(),
+                      std::span<const StereoF32>{staging}),
                   RequireFail);
-  CHECK(queue.try_push({}));
-  CHECK_THROWS_AS((void) queue.try_push({}), RequireFail);
+  CHECK_THROWS_AS((void) queue.try_push({.frame_count = 2},
+                                        queue.epoch(),
+                                        std::span<const StereoF32>{staging}.first(1)),
+                  RequireFail);
+  std::array<PcmFrame<PcmFormat::Type::F32, 1>, 1> mono{};
+  CHECK_THROWS_AS(
+      (void) queue.try_push({.frame_count = 1},
+                            queue.epoch(),
+                            std::span<const PcmFrame<PcmFormat::Type::F32, 1>>{mono}),
+      RequireFail);
+  CHECK(queue.empty());
   CHECK_THROWS_AS(queue.pop(), RequireFail);
   CHECK_THROWS_AS((void) (queue.front_frames<PcmFormat::Type::F32, 2>()), RequireFail);
-  CHECK_THROWS_AS((void) (queue.try_writable_chunk<PcmFormat::Type::F32, 1>()),
-                  RequireFail);
   CHECK_THROWS_AS((void) queue.needs_refill(capacity), RequireFail);
 }
 
@@ -182,6 +189,7 @@ PF_TEST_CASE("SPSCPcmChunkQueue signals refill and invalidates ready chunks",
              "[audio][chunk_queue]") {
   QueueStorage storage;
   auto queue = storage.make_queue();
+  std::array<StereoF32, frames_per_chunk> staging{};
 
   const std::uint64_t initial = queue.refill_generation();
   CHECK(queue.needs_refill(2));
@@ -190,10 +198,10 @@ PF_TEST_CASE("SPSCPcmChunkQueue signals refill and invalidates ready chunks",
   CHECK(queue.refill_generation() == initial + 2);
 
   for (std::uint32_t i = 0; i < 3; ++i) {
-    auto writable = queue.try_writable_chunk<PcmFormat::Type::F32, 2>();
-    REQUIRE(writable.has_value());
-    writable->frames[0] = {static_cast<float>(i), 0.0F};
-    REQUIRE(queue.try_push({.source_frame = i, .frame_count = 1}));
+    staging[0] = {static_cast<float>(i), 0.0F};
+    REQUIRE(queue.try_push({.source_frame = i, .frame_count = 1},
+                           queue.epoch(),
+                           std::span<const StereoF32>{staging}));
   }
   CHECK_FALSE(queue.needs_refill(2));
   CHECK(queue.refill_generation() == initial + 2);
@@ -206,11 +214,10 @@ PF_TEST_CASE("SPSCPcmChunkQueue signals refill and invalidates ready chunks",
   CHECK(queue.epoch() == epoch + 1);
   CHECK(queue.refill_generation() == initial + 4);
 
-  auto writable = queue.try_writable_chunk<PcmFormat::Type::F32, 2>();
-  REQUIRE(writable.has_value());
-  CHECK(writable->epoch == epoch + 1);
-  writable->frames[0] = {42.0F, 0.0F};
-  REQUIRE(queue.try_push({.source_frame = 99, .frame_count = 1}));
+  staging[0] = {42.0F, 0.0F};
+  REQUIRE(queue.try_push({.source_frame = 99, .frame_count = 1},
+                         queue.epoch(),
+                         std::span<const StereoF32>{staging}));
   PcmChunkDescriptor descriptor{};
   REQUIRE(queue.try_front(descriptor));
   CHECK(descriptor.source_frame == 99);
@@ -228,12 +235,13 @@ PF_TEST_CASE("SPSCPcmChunkQueue clear releases the front chunk and ready chunks"
              "[audio][chunk_queue]") {
   QueueStorage storage;
   auto queue = storage.make_queue();
+  std::array<StereoF32, frames_per_chunk> staging{};
 
   for (std::uint32_t i = 0; i < 2; ++i) {
-    auto writable = queue.try_writable_chunk<PcmFormat::Type::F32, 2>();
-    REQUIRE(writable.has_value());
-    writable->frames[0] = {static_cast<float>(i), 0.0F};
-    REQUIRE(queue.try_push({.source_frame = i, .frame_count = 1}));
+    staging[0] = {static_cast<float>(i), 0.0F};
+    REQUIRE(queue.try_push({.source_frame = i, .frame_count = 1},
+                           queue.epoch(),
+                           std::span<const StereoF32>{staging}));
   }
   PcmChunkDescriptor descriptor{};
   REQUIRE(queue.try_front(descriptor));
@@ -255,16 +263,17 @@ PF_TEST_CASE("SPSCPcmChunkQueue works with minimum capacity two",
           bytes{};
   SPSCPcmChunkQueue queue{
       pf::Buffer::from(bytes), 2, frames_per_chunk, StereoF32::size_in_bytes};
+  std::array<StereoF32, frames_per_chunk> staging{};
   CHECK(queue.capacity() == 2);
 
   for (std::uint32_t i = 0; i < 2; ++i) {
-    auto writable = queue.try_writable_chunk<PcmFormat::Type::F32, 2>();
-    REQUIRE(writable.has_value());
-    writable->frames[0] = {3.0F + static_cast<float>(i), 0.0F};
-    REQUIRE(queue.try_push({.source_frame = 7 + i, .frame_count = 1}));
+    staging[0] = {3.0F + static_cast<float>(i), 0.0F};
+    REQUIRE(queue.try_push({.source_frame = 7 + i, .frame_count = 1},
+                           queue.epoch(),
+                           std::span<const StereoF32>{staging}));
   }
   CHECK(queue.full());
-  CHECK_FALSE(queue.try_writable_chunk<PcmFormat::Type::F32, 2>().has_value());
+  CHECK_FALSE(queue.try_push({}, queue.epoch(), std::span<const StereoF32>{staging}));
 
   for (std::uint32_t i = 0; i < 2; ++i) {
     PcmChunkDescriptor descriptor{};
@@ -286,20 +295,23 @@ PF_TEST_CASE("SPSCPcmChunkQueue streams chunks concurrently without races",
   auto queue = storage.make_queue();
 
   std::thread producer([&] {
+    std::array<StereoF32, frames_per_chunk> staging{};
     for (std::uint64_t chunk = 0; chunk < total_chunks;) {
       const std::uint64_t generation = queue.refill_generation();
-      auto writable = queue.try_writable_chunk<PcmFormat::Type::F32, 2>();
-      if (!writable.has_value()) {
+      const std::uint64_t epoch = queue.epoch();
+      if (queue.full()) {
         while (queue.refill_generation() == generation)
           std::this_thread::yield();
         continue;
       }
       for (std::size_t i = 0; i < frames_per_chunk; ++i) {
-        writable->frames[i] = {static_cast<float>(chunk * frames_per_chunk + i), 0.0F};
+        staging[i] = {static_cast<float>(chunk * frames_per_chunk + i), 0.0F};
       }
       if (queue.try_push({.source_frame = chunk * frames_per_chunk,
                           .frame_count = static_cast<std::uint32_t>(frames_per_chunk),
-                          .end_of_stream = chunk + 1 == total_chunks})) {
+                          .end_of_stream = chunk + 1 == total_chunks},
+                         epoch,
+                         std::span<const StereoF32>{staging})) {
         ++chunk;
       }
     }
@@ -339,26 +351,21 @@ PF_TEST_CASE("SPSCPcmChunkQueue clear discards a producer's in-flight chunk",
   std::atomic<bool> frames_written{false};
   std::atomic<bool> allow_push{false};
   std::atomic<bool> push_result{true};
-  std::atomic<bool> claimed{false};
 
   const std::uint64_t initial_epoch = queue.epoch();
   std::thread producer([&] {
-    auto writable = queue.try_writable_chunk<PcmFormat::Type::F32, 2>();
-    if (!writable.has_value()) {
-      claimed.store(false, std::memory_order::release);
-      frames_written.store(true, std::memory_order::release);
-      return;
-    }
-    claimed.store(true, std::memory_order::release);
+    std::array<StereoF32, frames_per_chunk> staging{};
     for (std::size_t i = 0; i < frames_per_chunk; ++i) {
-      writable->frames[i] = {-1.0F, -1.0F};
+      staging[i] = {-1.0F, -1.0F};
     }
     frames_written.store(true, std::memory_order::release);
     while (!allow_push.load(std::memory_order::acquire))
       std::this_thread::yield();
     push_result.store(
         queue.try_push({.source_frame = 1,
-                        .frame_count = static_cast<std::uint32_t>(frames_per_chunk)}),
+                        .frame_count = static_cast<std::uint32_t>(frames_per_chunk)},
+                       initial_epoch,
+                       std::span<const StereoF32>{staging}),
         std::memory_order::release);
   });
 
@@ -368,18 +375,17 @@ PF_TEST_CASE("SPSCPcmChunkQueue clear discards a producer's in-flight chunk",
   allow_push.store(true, std::memory_order::release);
   producer.join();
 
-  CHECK(claimed.load());
   CHECK(push_result.load());
   CHECK(queue.epoch() == initial_epoch + 1);
   PcmChunkDescriptor descriptor{};
   CHECK_FALSE(queue.try_front(descriptor));
   CHECK(queue.empty());
 
-  auto writable = queue.try_writable_chunk<PcmFormat::Type::F32, 2>();
-  REQUIRE(writable.has_value());
-  CHECK(writable->epoch == initial_epoch + 1);
-  writable->frames[0] = {7.0F, 0.0F};
-  REQUIRE(queue.try_push({.source_frame = 99, .frame_count = 1}));
+  std::array<StereoF32, frames_per_chunk> staging{};
+  staging[0] = {7.0F, 0.0F};
+  REQUIRE(queue.try_push({.source_frame = 99, .frame_count = 1},
+                         queue.epoch(),
+                         std::span<const StereoF32>{staging}));
   REQUIRE(queue.try_front(descriptor));
   CHECK(descriptor.source_frame == 99);
   CHECK(queue.front_frames<PcmFormat::Type::F32, 2>()[0][0] == 7.0F);
