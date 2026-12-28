@@ -15,6 +15,7 @@ import :device;
 import :instance;
 import :memory;
 import :shader;
+import :storage_buffer;
 
 export namespace pf::gpu {
 
@@ -110,16 +111,40 @@ public:
    */
   void
   update(const Buffer& buffer, std::uint32_t binding, std::size_t index) const {
+    update(StorageBuffer{&buffer}, binding, index);
+  }
+
+  /**
+   *@brief Bind the region described by @p storage to @p binding in the set
+   * at @p index
+   *
+   *@pre @p storage is not null and its buffer is bound to memory with
+   * StorageBuffer usage, @p storage's offset and size lie within its buffer,
+   * @p binding is less than the shader's storage binding count, and
+   * @p index is less than N
+   */
+  void
+  update(const StorageBuffer& storage, std::uint32_t binding, std::size_t index) const {
     PF_REQUIRE(index < N, "descriptor set index is out of range");
     PF_REQUIRE(m_sets[index] != VK_NULL_HANDLE, "descriptor set handle is null");
     PF_REQUIRE(binding < m_storage_bindings, "descriptor binding is out of range");
+    PF_REQUIRE(!storage.is_null(), "storage buffer handle is null");
+
+    const Buffer& buffer = *storage.buffer();
     PF_REQUIRE(!buffer.is_null(), "buffer handle is null");
     PF_REQUIRE(buffer.is_bound(), "buffer is not bound to memory");
     PF_REQUIRE((buffer.usage() & BufferUsageFlagBits::StorageBuffer).val() != 0,
                "buffer is not created with storage buffer usage");
+    PF_REQUIRE(storage.offset_bytes() < buffer.size_bytes(),
+               "storage buffer offset is out of range");
+    if (storage.size_bytes() != VK_WHOLE_SIZE) {
+      PF_REQUIRE(storage.size_bytes() > 0 &&
+                     storage.offset_bytes() + storage.size_bytes() <= buffer.size_bytes(),
+                 "storage buffer size is out of range");
+    }
 
     const VkDescriptorBufferInfo buffer_info{
-        buffer.native_buffer(), 0, buffer.size_bytes()};
+        storage.buffer()->native_buffer(), storage.offset_bytes(), storage.size_bytes()};
     const VkWriteDescriptorSet write{VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET,
                                      nullptr,
                                      m_sets[index],

@@ -30,6 +30,7 @@ using pf::gpu::GroupCount;
 using pf::gpu::GroupSize;
 using pf::gpu::Pipeline;
 using pf::gpu::Shader;
+using pf::gpu::StorageBuffer;
 using pf::gpu::TimelineSemaphore;
 using pf::gpu::upload;
 using pf::gpu_test_helpers::atom_align_up;
@@ -156,7 +157,7 @@ PF_TEST_CASE("compute kernel doubles a storage buffer", "[gpu]") {
   upload_staging.buffer.unmap();
 
   Binder<1> binder{result->device, shader.shader()};
-  binder.update(data.buffer, 0, 0);
+  binder.update(StorageBuffer{&data.buffer}, 0, 0);
 
   const auto dispatch_ticket = pf::gpu::dispatch_compute(
       dispatcher, signal, pipeline, binder, data.buffer, GroupCount{});
@@ -177,7 +178,7 @@ PF_TEST_CASE("compute kernel doubles a storage buffer", "[gpu]") {
   }
 
   binder.reset();
-  binder.update(data.buffer, 0, 0);
+  binder.update(StorageBuffer{&data.buffer}, 0, 0);
   const auto repeat_ticket = pf::gpu::dispatch_compute(
       dispatcher, signal, pipeline, binder, data.buffer, GroupCount{});
   CHECK(repeat_ticket == 4);
@@ -266,7 +267,7 @@ PF_TEST_CASE("3D compute dispatch doubles a storage buffer", "[gpu]") {
   upload_staging.buffer.unmap();
 
   Binder<1> binder{result->device, shader.shader()};
-  binder.update(data.buffer, 0, 0);
+  binder.update(StorageBuffer{&data.buffer}, 0, 0);
   (void) pf::gpu::dispatch_compute(dispatcher,
                                    signal,
                                    pipeline,
@@ -431,7 +432,7 @@ PF_TEST_CASE("compute kernel and dispatch validate their arguments", "[gpu]") {
   Binder<1> binder{result->device, moved_shader.shader()};
   REQUIRE_PF_REQUIRE_FAIL(binder.update(data.buffer, 0, 1));
   REQUIRE_PF_REQUIRE_FAIL(binder.update(data.buffer, 1, 0));
-  binder.update(data.buffer, 0, 0);
+  binder.update(StorageBuffer{&data.buffer}, 0, 0);
 
   const pf::gpu::DeviceQueue queue{result->device, result->family};
   CommandDispatcher dispatcher{result->device, queue};

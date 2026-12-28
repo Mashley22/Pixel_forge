@@ -1,4 +1,6 @@
 #include <cstdint>
+#include <fstream>
+#include <vector>
 
 #include <catch2/catch_test_macros.hpp>
 #include <vulkan/vulkan.h>
@@ -6,16 +8,45 @@
 #include <PixelForgeValidationHelpers/helpers.hpp>
 
 import PixelForge.gpu;
+import PixelForge.core;
 import PixelForge.gpu_test_helpers;
 
+using pf::RequireFail;
+using pf::gpu::Binder;
 using pf::gpu::Buffer;
 using pf::gpu::BufferDesc;
 using pf::gpu::BufferUsageFlagBits;
 using pf::gpu::BufferUsageFlags;
+using pf::gpu::DeviceMemoryProperties;
+using pf::gpu::find_class;
+using pf::gpu::MemoryPropertyFlagBits;
+using pf::gpu::MemoryPropertyFlags;
+using pf::gpu::Reservation;
+using pf::gpu::Shader;
 using pf::gpu::StorageBuffer;
 using pf::gpu_test_helpers::loader_available;
 using pf::gpu_test_helpers::make_instance;
 using pf::gpu_test_helpers::make_logical_device;
+
+namespace {
+
+[[nodiscard]] std::vector<std::uint32_t>
+load_spirv() {
+  std::ifstream file(PF_GPU_COMPUTE_SHADER_PATH, std::ios::binary);
+  if (!file) {
+    FAIL("cannot open compute shader: " << PF_GPU_COMPUTE_SHADER_PATH);
+  }
+  file.seekg(0, std::ios::end);
+  const auto size = file.tellg();
+  REQUIRE(size > 0);
+  REQUIRE(size % 4 == 0);
+  file.seekg(0, std::ios::beg);
+  std::vector<std::uint32_t> spirv(static_cast<std::size_t>(size) / 4);
+  file.read(reinterpret_cast<char*>(spirv.data()), size);
+  return spirv;
+}
+
+} // namespace
 
 PF_TEST_CASE("storage buffer view stores buffer, size and offset", "[gpu]") {
   constexpr StorageBuffer empty{};
@@ -61,4 +92,48 @@ PF_TEST_CASE("storage buffer view stores buffer, size and offset", "[gpu]") {
   CHECK(copied.buffer() == &buffer);
   CHECK(copied.size_bytes() == 128u);
   CHECK(copied.offset_bytes() == 32u);
+}
+
+PF_TEST_CASE("binder binds a storage buffer view", "[gpu]") {
+  if (!loader_available()) {
+    SKIP("no vulkan loader present");
+  }
+  pf::gpu::LoaderGuard guard;
+
+  auto instance = make_instance();
+  REQUIRE(instance.has_value());
+  const auto result = make_logical_device(*instance);
+  if (!result.has_value()) {
+    SKIP("no compute-capable vulkan device present");
+  }
+
+  const auto spirv = load_spirv();
+  const Shader shader{result->device, Shader::Desc{.spirv = spirv}};
+  Binder<1> binder{result->device, shader};
+
+  Buffer buffer{result->device,
+                BufferDesc{.size_bytes = 256,
+                           .use = BufferUsageFlags(BufferUsageFlagBits::StorageBuffer)}};
+  const auto requirements = buffer.memory_requirements();
+  const DeviceMemoryProperties properties{result->device.physical()};
+  const auto memory_class =
+      find_class(properties,
+                 MemoryPropertyFlags(MemoryPropertyFlagBits::DeviceLocal),
+                 requirements.class_index_bits);
+  REQUIRE(memory_class.has_value());
+  Reservation memory{result->device, *memory_class, requirements.size_bytes};
+  buffer.bind(memory);
+
+  CHECK_NOTHROW(binder.update(StorageBuffer{&buffer}, 0, 0));
+  CHECK_NOTHROW(binder.update(StorageBuffer{&buffer, 128, 64}, 0, 0));
+  CHECK_NOTHROW(binder.update(buffer, 0, 0));
+
+#ifdef PIXELFORGE_REQUIRE_THROWS_ON_FAILURE
+  REQUIRE_PF_REQUIRE_FAIL(binder.update(StorageBuffer{}, 0, 0));
+  REQUIRE_PF_REQUIRE_FAIL(binder.update(StorageBuffer{&buffer, 0, 0}, 0, 0));
+  REQUIRE_PF_REQUIRE_FAIL(
+      binder.update(StorageBuffer{&buffer, buffer.size_bytes() + 1, 0}, 0, 0));
+  REQUIRE_PF_REQUIRE_FAIL(
+      binder.update(StorageBuffer{&buffer, 128, buffer.size_bytes()}, 0, 0));
+#endif
 }
