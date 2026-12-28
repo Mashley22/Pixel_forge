@@ -296,7 +296,8 @@ dispatch_compute(CommandDispatcher<1>& dispatcher,
              "compute group count is zero");
 
   dispatcher.reset();
-  dispatcher.record([&](VkCommandBuffer command) {
+  dispatcher.record([&](CommandDispatcher<1>& self) {
+    VkCommandBuffer command = self.command_buffers()[0];
     const VkBufferMemoryBarrier transfer_to_shader{
         VK_STRUCTURE_TYPE_BUFFER_MEMORY_BARRIER,
         nullptr,
