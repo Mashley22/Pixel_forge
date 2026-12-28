@@ -55,7 +55,6 @@ export namespace pf::gpu {
 /**
  *@brief Kind of physical device, mirroring VkPhysicalDeviceType
  */
-// NOLINTNEXTLINE(performance-enum-size) — mirrors the 32-bit VkPhysicalDeviceType
 enum class PhysicalDeviceType : std::uint32_t {
   Other = VK_PHYSICAL_DEVICE_TYPE_OTHER,
   IntegratedGpu = VK_PHYSICAL_DEVICE_TYPE_INTEGRATED_GPU,

@@ -36,7 +36,6 @@ export namespace pf::audio {
 enum class SoundStatus : std::uint8_t { Expired, NotPlaying, Playing };
 
 struct PcmFormat {
-  // NOLINTNEXTLINE(performance-enum-size) — mirrors the 32-bit ma_format
   enum class Type : std::int32_t {
     Unknown = ma_format_unknown,
     U8 = ma_format_u8,
@@ -55,7 +54,6 @@ struct PcmFormat {
   operator==(const PcmFormat&) const = default;
 };
 
-// NOLINTNEXTLINE(performance-enum-size) — mirrors the 32-bit ma_backend
 enum class Backend : std::int32_t {
   Wasapi = ma_backend_wasapi,
   Dsound = ma_backend_dsound,

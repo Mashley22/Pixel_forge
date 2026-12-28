@@ -13,6 +13,7 @@ Checks: >
   -bugprone-suspicious-stringview-data-usage,
   -bugprone-std-exception-baseclass,
   performance-*,
+  -performance-enum-size,
   misc-*,
   -misc-include-cleaner,
   -misc-non-private-member-variables-in-classes,

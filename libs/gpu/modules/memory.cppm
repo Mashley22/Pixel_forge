@@ -25,7 +25,6 @@ export namespace pf::gpu {
 /**
  *@brief Memory location and caching properties of a memory class
  */
-// NOLINTNEXTLINE(performance-enum-size) — mirrors the 32-bit VkMemoryPropertyFlags
 enum class MemoryPropertyFlagBits : std::uint32_t {
   None = 0,
   DeviceLocal = VK_MEMORY_PROPERTY_DEVICE_LOCAL_BIT,
@@ -73,7 +72,6 @@ to_native(MemoryPropertyFlags flags) PF_NOEXCEPT {
 /**
  *@brief Heap placement attributes of a memory heap
  */
-// NOLINTNEXTLINE(performance-enum-size) — mirrors the 32-bit VkMemoryHeapFlags
 enum class MemoryHeapFlagBits : std::uint32_t {
   None = 0,
   DeviceLocal = VK_MEMORY_HEAP_DEVICE_LOCAL_BIT,
@@ -115,7 +113,6 @@ to_native(MemoryHeapFlags flags) PF_NOEXCEPT {
 /**
  *@brief Ways the device can use a buffer, mirroring VkBufferUsageFlagBits
  */
-// NOLINTNEXTLINE(performance-enum-size) — mirrors the 32-bit VkBufferUsageFlags
 enum class BufferUsageFlagBits : std::uint32_t {
   None = 0,
   TransferSrc = VK_BUFFER_USAGE_TRANSFER_SRC_BIT,
