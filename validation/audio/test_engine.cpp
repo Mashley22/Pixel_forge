@@ -149,31 +149,30 @@ write_frames(VoiceSlot* slot, std::span<const StereoF32> frames) {
 static_assert(std::is_base_of_v<Ticket, VoiceSlot>);
 static_assert(std::is_convertible_v<const VoiceSlot*, const Ticket*>);
 
-PF_TEST_CASE("VoiceSlot inherits Ticket state starting not playing at generation zero",
+PF_TEST_CASE("VoiceSlot inherits Ticket state starting not playing at epoch zero",
              "[audio][VoicePool]") {
   const VoiceSlot slot{};
   CHECK(!slot.is_playing());
-  CHECK(slot.generation() == 0U);
+  CHECK(slot.epoch() == 0U);
   CHECK(slot.status(0U) == SoundStatus::NotPlaying);
   CHECK(slot.status(1U) == SoundStatus::Expired);
 
   VoiceSlot mutable_slot{};
-  const std::uint32_t generation = mutable_slot.try_acquire();
-  REQUIRE(generation != SoundId::invalid_generation);
-  CHECK(mutable_slot.generation() == generation);
+  const std::uint32_t epoch = mutable_slot.try_acquire();
+  REQUIRE(epoch != SoundId::invalid_epoch);
+  CHECK(mutable_slot.epoch() == epoch);
   CHECK(!mutable_slot.is_playing());
-  CHECK(mutable_slot.status(generation) == SoundStatus::NotPlaying);
+  CHECK(mutable_slot.status(epoch) == SoundStatus::NotPlaying);
   CHECK(mutable_slot.start_playing());
   CHECK(static_cast<const Ticket&>(mutable_slot).is_playing());
-  CHECK(static_cast<const Ticket&>(mutable_slot).status(generation) ==
-        SoundStatus::Playing);
-  CHECK(mutable_slot.status(SoundId::invalid_generation) == SoundStatus::Expired);
+  CHECK(static_cast<const Ticket&>(mutable_slot).status(epoch) == SoundStatus::Playing);
+  CHECK(mutable_slot.status(SoundId::invalid_epoch) == SoundStatus::Expired);
   CHECK(mutable_slot.mark_as_stopped_playing());
-  CHECK(mutable_slot.status(generation) == SoundStatus::NotPlaying);
-  CHECK(mutable_slot.release(generation));
-  CHECK(mutable_slot.generation() == generation + 1U);
-  CHECK(mutable_slot.status(generation) == SoundStatus::Expired);
-  CHECK(mutable_slot.status(generation + 1U) == SoundStatus::NotPlaying);
+  CHECK(mutable_slot.status(epoch) == SoundStatus::NotPlaying);
+  CHECK(mutable_slot.release(epoch));
+  CHECK(mutable_slot.epoch() == epoch + 1U);
+  CHECK(mutable_slot.status(epoch) == SoundStatus::Expired);
+  CHECK(mutable_slot.status(epoch + 1U) == SoundStatus::NotPlaying);
 }
 
 PF_TEST_CASE("Ticket status covers expired, not playing and playing states",
@@ -182,120 +181,119 @@ PF_TEST_CASE("Ticket status covers expired, not playing and playing states",
   CHECK(ticket.status(0U) == SoundStatus::NotPlaying);
   CHECK(ticket.status(1U) == SoundStatus::Expired);
 
-  const std::uint32_t generation = ticket.try_acquire();
-  REQUIRE(generation != SoundId::invalid_generation);
-  CHECK(ticket.status(generation) == SoundStatus::NotPlaying);
+  const std::uint32_t epoch = ticket.try_acquire();
+  REQUIRE(epoch != SoundId::invalid_epoch);
+  CHECK(ticket.status(epoch) == SoundStatus::NotPlaying);
 
   REQUIRE(ticket.start_playing());
-  CHECK(ticket.status(generation) == SoundStatus::Playing);
+  CHECK(ticket.status(epoch) == SoundStatus::Playing);
   CHECK(!ticket.start_playing());
-  CHECK(ticket.status(generation) == SoundStatus::Playing);
-  CHECK(ticket.status(generation - 1U) == SoundStatus::Expired);
+  CHECK(ticket.status(epoch) == SoundStatus::Playing);
+  CHECK(ticket.status(epoch - 1U) == SoundStatus::Expired);
 
   REQUIRE(ticket.mark_as_stopped_playing());
-  CHECK(ticket.status(generation) == SoundStatus::NotPlaying);
+  CHECK(ticket.status(epoch) == SoundStatus::NotPlaying);
   CHECK(!ticket.mark_as_stopped_playing());
-  CHECK(ticket.status(generation) == SoundStatus::NotPlaying);
+  CHECK(ticket.status(epoch) == SoundStatus::NotPlaying);
 
-  REQUIRE(ticket.release(generation));
-  CHECK(ticket.status(generation) == SoundStatus::Expired);
-  CHECK(ticket.status(generation + 1U) == SoundStatus::NotPlaying);
+  REQUIRE(ticket.release(epoch));
+  CHECK(ticket.status(epoch) == SoundStatus::Expired);
+  CHECK(ticket.status(epoch + 1U) == SoundStatus::NotPlaying);
 }
 
-PF_TEST_CASE("Ticket bumps generation on acquire without claiming playback",
+PF_TEST_CASE("Ticket bumps epoch on acquire without claiming playback",
              "[audio][VoicePool]") {
   Ticket ticket;
   CHECK(!ticket.is_playing());
-  CHECK(ticket.generation() == 0U);
+  CHECK(ticket.epoch() == 0U);
 
   const std::uint32_t first = ticket.try_acquire();
-  REQUIRE(first != SoundId::invalid_generation);
+  REQUIRE(first != SoundId::invalid_epoch);
   CHECK(first == 1U);
-  CHECK(ticket.generation() == first);
+  CHECK(ticket.epoch() == first);
   CHECK(!ticket.is_playing());
 
   const std::uint32_t second = ticket.try_acquire();
-  REQUIRE(second != SoundId::invalid_generation);
+  REQUIRE(second != SoundId::invalid_epoch);
   CHECK(second == 2U);
-  CHECK(ticket.generation() == second);
+  CHECK(ticket.epoch() == second);
   CHECK(!ticket.is_playing());
 }
 
-PF_TEST_CASE("Ticket start_playing claims playback once and preserves generation",
+PF_TEST_CASE("Ticket start_playing claims playback once and preserves epoch",
              "[audio][Ticket]") {
   Ticket fresh;
   CHECK(fresh.start_playing());
   CHECK(fresh.is_playing());
-  CHECK(fresh.generation() == 0U);
+  CHECK(fresh.epoch() == 0U);
   CHECK(!fresh.start_playing());
   CHECK(fresh.is_playing());
-  CHECK(fresh.generation() == 0U);
+  CHECK(fresh.epoch() == 0U);
 
   Ticket ticket;
-  const std::uint32_t generation = ticket.try_acquire();
-  REQUIRE(generation != SoundId::invalid_generation);
+  const std::uint32_t epoch = ticket.try_acquire();
+  REQUIRE(epoch != SoundId::invalid_epoch);
   CHECK(!ticket.is_playing());
 
   CHECK(ticket.start_playing());
   CHECK(ticket.is_playing());
-  CHECK(ticket.generation() == generation);
+  CHECK(ticket.epoch() == epoch);
   CHECK(!ticket.start_playing());
   CHECK(ticket.is_playing());
-  CHECK(ticket.generation() == generation);
+  CHECK(ticket.epoch() == epoch);
 }
 
-PF_TEST_CASE(
-    "Ticket mark_as_stopped_playing clears playback once and preserves generation",
-    "[audio][Ticket]") {
+PF_TEST_CASE("Ticket mark_as_stopped_playing clears playback once and preserves epoch",
+             "[audio][Ticket]") {
   Ticket ticket;
   CHECK(!ticket.mark_as_stopped_playing());
   CHECK(!ticket.is_playing());
 
-  const std::uint32_t generation = ticket.try_acquire();
-  REQUIRE(generation != SoundId::invalid_generation);
+  const std::uint32_t epoch = ticket.try_acquire();
+  REQUIRE(epoch != SoundId::invalid_epoch);
   CHECK(!ticket.mark_as_stopped_playing());
-  CHECK(ticket.generation() == generation);
+  CHECK(ticket.epoch() == epoch);
 
   REQUIRE(ticket.start_playing());
   CHECK(ticket.mark_as_stopped_playing());
   CHECK(!ticket.is_playing());
-  CHECK(ticket.generation() == generation);
+  CHECK(ticket.epoch() == epoch);
   CHECK(!ticket.mark_as_stopped_playing());
-  CHECK(ticket.generation() == generation);
+  CHECK(ticket.epoch() == epoch);
 }
 
 PF_TEST_CASE("Ticket playback flags interoperate with release and try_acquire",
              "[audio][Ticket]") {
   Ticket ticket;
   const std::uint32_t first = ticket.try_acquire();
-  REQUIRE(first != SoundId::invalid_generation);
+  REQUIRE(first != SoundId::invalid_epoch);
 
   REQUIRE(ticket.start_playing());
   CHECK(!ticket.release(first));
   REQUIRE_PF_REQUIRE_FAIL(ticket.try_acquire());
   CHECK(ticket.is_playing());
-  CHECK(ticket.generation() == first);
+  CHECK(ticket.epoch() == first);
   REQUIRE(ticket.mark_as_stopped_playing());
 
   REQUIRE(ticket.release(first));
-  CHECK(ticket.generation() == first + 1U);
+  CHECK(ticket.epoch() == first + 1U);
   CHECK(!ticket.release(first));
 
   const std::uint32_t second = ticket.try_acquire();
   CHECK(second == first + 2U);
   REQUIRE(ticket.start_playing());
-  CHECK(ticket.generation() == second);
+  CHECK(ticket.epoch() == second);
   REQUIRE(ticket.mark_as_stopped_playing());
   CHECK(!ticket.is_playing());
-  CHECK(ticket.generation() == second);
+  CHECK(ticket.epoch() == second);
 }
 
-PF_TEST_CASE("Ticket concurrent playback toggles preserve release generation bumps",
+PF_TEST_CASE("Ticket concurrent playback toggles preserve release epoch bumps",
              "[audio][Ticket]") {
   constexpr std::size_t playback_iterations = 10000;
   Ticket ticket;
   const std::uint32_t initial = ticket.try_acquire();
-  REQUIRE(initial != SoundId::invalid_generation);
+  REQUIRE(initial != SoundId::invalid_epoch);
 
   std::atomic<std::size_t> starts{0};
   std::atomic<std::size_t> stops{0};
@@ -318,7 +316,7 @@ PF_TEST_CASE("Ticket concurrent playback toggles preserve release generation bum
 
   std::thread owner_thread([&] {
     while (!stop_releaser.load(std::memory_order::acquire)) {
-      if (ticket.release(ticket.generation())) {
+      if (ticket.release(ticket.epoch())) {
         bumps.fetch_add(1, std::memory_order::relaxed);
       }
     }
@@ -330,28 +328,27 @@ PF_TEST_CASE("Ticket concurrent playback toggles preserve release generation bum
   CHECK(starts.load() == playback_iterations);
   CHECK(stops.load() == playback_iterations);
   CHECK(bumps.load() > 0U);
-  CHECK(ticket.generation() == initial + static_cast<std::uint32_t>(bumps.load()));
+  CHECK(ticket.epoch() == initial + static_cast<std::uint32_t>(bumps.load()));
   CHECK(!ticket.is_playing());
 }
 
-PF_TEST_CASE("Ticket release validates generation and bumps it", "[audio][VoicePool]") {
+PF_TEST_CASE("Ticket release validates epoch and bumps it", "[audio][VoicePool]") {
   Ticket ticket;
   const std::uint32_t first = ticket.try_acquire();
-  REQUIRE(first != SoundId::invalid_generation);
+  REQUIRE(first != SoundId::invalid_epoch);
   CHECK(!ticket.release(0U));
-  CHECK(ticket.generation() == first);
+  CHECK(ticket.epoch() == first);
 
   REQUIRE(ticket.release(first));
-  CHECK(ticket.generation() == first + 1U);
+  CHECK(ticket.epoch() == first + 1U);
   CHECK(!ticket.release(first));
 
   const std::uint32_t second = ticket.try_acquire();
   CHECK(second == first + 2U);
 }
 
-PF_TEST_CASE(
-    "VoicePool acquires all slots and reuses released slots with new generations",
-    "[audio][VoicePool]") {
+PF_TEST_CASE("VoicePool acquires all slots and reuses released slots with new epochs",
+             "[audio][VoicePool]") {
   PoolStorage storage;
   VoicePool pool(storage.buffer(), pool_capacity, frames_per_slot, frame_bytes);
 
@@ -360,20 +357,20 @@ PF_TEST_CASE(
     const SoundId id = pool.acquire();
     REQUIRE(!id.is_null());
     CHECK(id.slot == i);
-    CHECK(id.generation == 1U);
+    CHECK(id.epoch == 1U);
     ids.push_back(id);
   }
   CHECK(pool.acquire().is_null());
-  CHECK(pool.acquire() == SoundId{SoundId::invalid_slot, SoundId::invalid_generation});
+  CHECK(pool.acquire() == SoundId{SoundId::invalid_slot, SoundId::invalid_epoch});
 
-  CHECK(!pool.release(SoundId{.slot = 0U, .generation = 999U}));
+  CHECK(!pool.release(SoundId{.slot = 0U, .epoch = 999U}));
   CHECK(pool.acquire().is_null());
 
   CHECK(pool.release(ids[0]));
   const SoundId reused = pool.acquire();
   REQUIRE(!reused.is_null());
   CHECK(reused.slot == 0U);
-  CHECK(reused.generation == 3U);
+  CHECK(reused.epoch == 3U);
   CHECK(pool.acquire().is_null());
 
   CHECK(!pool.release(ids[0]));
@@ -383,7 +380,7 @@ PF_TEST_CASE(
   const SoundId reused_again = pool.acquire();
   REQUIRE(!reused_again.is_null());
   CHECK(reused_again.slot == 0U);
-  CHECK(reused_again.generation == 5U);
+  CHECK(reused_again.epoch == 5U);
   CHECK(pool.acquire().is_null());
 }
 
@@ -443,7 +440,7 @@ PF_TEST_CASE("VoicePool concurrent acquires return unique slots", "[audio][Voice
       REQUIRE(id.slot < pool_capacity);
       CHECK(!seen_slots[id.slot]);
       seen_slots[id.slot] = true;
-      CHECK(id.generation == 1U);
+      CHECK(id.epoch == 1U);
       ++total;
     }
   }
@@ -465,7 +462,7 @@ PF_TEST_CASE("VoicePool concurrent acquire/release churn keeps handles unique",
       for (std::size_t i = 0; i < iterations; ++i) {
         const SoundId id = pool.acquire();
         if (id.is_null()) continue;
-        if (id.slot >= pool_capacity || id.generation == 0U || !pool.release(id)) {
+        if (id.slot >= pool_capacity || id.epoch == 0U || !pool.release(id)) {
           failures.fetch_add(1, std::memory_order::relaxed);
         } else {
           successes.fetch_add(1, std::memory_order::relaxed);
@@ -520,19 +517,18 @@ PF_TEST_CASE("VoicePool slot voice writes are visible through a const slot",
   CHECK(view->voice.looping);
 }
 
-PF_TEST_CASE("VoicePool slot returns nullptr on stale generations",
-             "[audio][VoicePool]") {
+PF_TEST_CASE("VoicePool slot returns nullptr on stale epochs", "[audio][VoicePool]") {
   PoolStorage storage;
   VoicePool pool(storage.buffer(), pool_capacity, frames_per_slot, frame_bytes);
   const SoundId id = pool.acquire();
   REQUIRE(!id.is_null());
 
-  CHECK(pool.slot(SoundId{.slot = id.slot, .generation = 0U}) == nullptr);
+  CHECK(pool.slot(SoundId{.slot = id.slot, .epoch = 0U}) == nullptr);
 
   REQUIRE(pool.release(id));
   const SoundId reused = pool.acquire();
   REQUIRE(!reused.is_null());
-  CHECK(reused.generation != id.generation);
+  CHECK(reused.epoch != id.epoch);
 
   CHECK(pool.slot(id) == nullptr);
   const VoiceSlot* reused_slot = pool.slot(reused);
@@ -544,10 +540,10 @@ PF_TEST_CASE("VoicePool slot requires in-range slots", "[audio][VoicePool]") {
   PoolStorage storage;
   VoicePool pool(storage.buffer(), pool_capacity, frames_per_slot, frame_bytes);
 
-  const SoundId out_of_range{.slot = pool_capacity, .generation = 1U};
+  const SoundId out_of_range{.slot = pool_capacity, .epoch = 1U};
   REQUIRE_PF_REQUIRE_FAIL(pool.slot(out_of_range));
 
-  const SoundId max_slot{.slot = SoundId::invalid_slot, .generation = 1U};
+  const SoundId max_slot{.slot = SoundId::invalid_slot, .epoch = 1U};
   REQUIRE_PF_REQUIRE_FAIL(pool.slot(max_slot));
 }
 
@@ -592,7 +588,7 @@ PF_TEST_CASE("each voice slot owns distinct frame data immediately behind it",
   }
 }
 
-PF_TEST_CASE("frame storage rounds capacity to cache lines and checks generations",
+PF_TEST_CASE("frame storage rounds capacity to cache lines and checks epochs",
              "[audio][VoicePool]") {
   constexpr std::size_t slots = 4;
   constexpr std::size_t frames = 3;
@@ -612,8 +608,8 @@ PF_TEST_CASE("frame storage rounds capacity to cache lines and checks generation
   CHECK(pool.frame_data(id).size() == frames * bytes);
   CHECK(pool.frame_span<PcmFormat::Type::F32, 3>(id).size() == frames);
 
-  const SoundId stale{.slot = id.slot, .generation = 0U};
-  const SoundId out_of_range{.slot = slots, .generation = 1U};
+  const SoundId stale{.slot = id.slot, .epoch = 0U};
+  const SoundId out_of_range{.slot = slots, .epoch = 1U};
   REQUIRE_PF_REQUIRE_FAIL(pool.frame_data(stale));
   REQUIRE_PF_REQUIRE_FAIL(pool.frame_data(out_of_range));
   REQUIRE_PF_REQUIRE_FAIL((pool.frame_span<PcmFormat::Type::F32, 3>(stale)));
@@ -717,7 +713,7 @@ PF_TEST_CASE("AudioThreadContext applies voice and global commands", "[audio][En
   check_active_list(h.ctx, h.pool, {});
 
   h.ctx.process_command(
-      h.pool, make_command(CommandType::Play, SoundId{.slot = 3U, .generation = 0U}));
+      h.pool, make_command(CommandType::Play, SoundId{.slot = 3U, .epoch = 0U}));
   check_active_list(h.ctx, h.pool, {});
   CHECK(!slot->is_playing());
 }
@@ -739,7 +735,7 @@ PF_TEST_CASE("AudioThreadContext Play starts at a non-zero frame and defaults to
   const PcmFormat format{.type = PcmFormat::Type::F32, .channels = 2U};
   activate_voice(h, 0U, src.size(), 1.0F, false, 3U);
   CHECK(slot->voice.current_frame == 3U);
-  CHECK(slot->status(h.ids[0].generation) == SoundStatus::Playing);
+  CHECK(slot->status(h.ids[0].epoch) == SoundStatus::Playing);
   check_active_list(h.ctx, h.pool, {0U});
 
   std::array<std::byte, StereoF32::size_in_bytes * 3U> first_bytes{};
@@ -762,12 +758,12 @@ PF_TEST_CASE("AudioThreadContext Play starts at a non-zero frame and defaults to
   CHECK(tail[1] == src[7U]);
   CHECK(tail[2] == StereoF32{});
   CHECK(slot->voice.current_frame == 8U);
-  CHECK(slot->status(h.ids[0].generation) == SoundStatus::NotPlaying);
+  CHECK(slot->status(h.ids[0].epoch) == SoundStatus::NotPlaying);
   check_active_list(h.ctx, h.pool, {});
 
   activate_voice(h, 0U, src.size());
   CHECK(slot->voice.current_frame == 0U);
-  CHECK(slot->status(h.ids[0].generation) == SoundStatus::Playing);
+  CHECK(slot->status(h.ids[0].epoch) == SoundStatus::Playing);
   check_active_list(h.ctx, h.pool, {0U});
   std::array<std::byte, StereoF32::size_in_bytes> zero_bytes{};
   zero_bytes.fill(std::byte{0xFF});
@@ -827,7 +823,7 @@ PF_TEST_CASE("AudioThreadContext Play stops non-looping voices past frame_count"
     CHECK(output[0] == StereoF32{});
     CHECK(output[1] == StereoF32{});
     CHECK(slot->voice.current_frame == start_frame);
-    CHECK(slot->status(h.ids[0].generation) == SoundStatus::NotPlaying);
+    CHECK(slot->status(h.ids[0].epoch) == SoundStatus::NotPlaying);
     check_active_list(h.ctx, h.pool, {});
   }
 }
@@ -843,14 +839,14 @@ PF_TEST_CASE("AudioThreadContext Release stops an active voice and frees its slo
   const SoundId released = h.ids[5];
   h.ctx.process_command(h.pool, make_command(CommandType::Release, released));
   check_active_list(h.ctx, h.pool, {1U, 2U});
-  CHECK(active_slot(h.pool, 5U)->status(released.generation) == SoundStatus::Expired);
+  CHECK(active_slot(h.pool, 5U)->status(released.epoch) == SoundStatus::Expired);
   CHECK(h.pool.slot(released) == nullptr);
 
   const SoundId reused = h.pool.acquire();
   REQUIRE(!reused.is_null());
   CHECK(reused.slot == 5U);
-  CHECK(reused.generation != released.generation);
-  CHECK(active_slot(h.pool, 5U)->status(reused.generation) == SoundStatus::NotPlaying);
+  CHECK(reused.epoch != released.epoch);
+  CHECK(active_slot(h.pool, 5U)->status(reused.epoch) == SoundStatus::NotPlaying);
 }
 
 PF_TEST_CASE("AudioThreadContext Release handles active list head and tail",
@@ -877,13 +873,13 @@ PF_TEST_CASE("AudioThreadContext Release frees an idle voice and ignores stale h
 
   const SoundId reused = h.pool.acquire();
   REQUIRE(reused.slot == 3U);
-  CHECK(reused.generation != released.generation);
+  CHECK(reused.epoch != released.epoch);
 
   h.ctx.process_command(h.pool, make_command(CommandType::Play, released));
   check_active_list(h.ctx, h.pool, {});
   h.ctx.process_command(h.pool, make_command(CommandType::Release, released));
   CHECK(h.pool.slot(reused) != nullptr);
-  CHECK(active_slot(h.pool, 3U)->status(reused.generation) == SoundStatus::NotPlaying);
+  CHECK(active_slot(h.pool, 3U)->status(reused.epoch) == SoundStatus::NotPlaying);
 
   h.ctx.process_command(h.pool, make_command(CommandType::Play, reused));
   check_active_list(h.ctx, h.pool, {3U});
