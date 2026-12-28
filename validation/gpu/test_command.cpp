@@ -103,12 +103,14 @@ PF_TEST_CASE("command dispatchers record with default and explicit usage", "[gpu
   CHECK(commands.command_buffers()[0] != VK_NULL_HANDLE);
   CHECK(commands.command_buffers()[1] != VK_NULL_HANDLE);
 
-  CHECK_NOTHROW(commands.record([](VkCommandBuffer) {}));
+  CHECK_NOTHROW(commands.record([](CommandDispatcher<2>&) {}));
 
   commands.reset();
   std::size_t recorded_index = 99u;
   const auto returned = commands.record(
-      [&](VkCommandBuffer, std::size_t& index) {
+      [&](CommandDispatcher<2>& self, std::size_t& index) {
+        CHECK(&self == &commands);
+        CHECK(self.command_buffers()[index] != VK_NULL_HANDLE);
         recorded_index = index;
         return index + 1u;
       },
@@ -119,7 +121,7 @@ PF_TEST_CASE("command dispatchers record with default and explicit usage", "[gpu
 
   commands.reset();
   CHECK_NOTHROW(
-      commands.record([](VkCommandBuffer) {},
+      commands.record([](CommandDispatcher<2>&) {},
                       0,
                       CommandBufferUsageFlags(CommandBufferUsageFlagBits::None)));
 
@@ -128,23 +130,24 @@ PF_TEST_CASE("command dispatchers record with default and explicit usage", "[gpu
   const auto invalid_combo =
       CommandBufferUsageFlags(CommandBufferUsageFlagBits::OneTimeSubmit) |
       CommandBufferUsageFlags(CommandBufferUsageFlagBits::SimultaneousUse);
-  REQUIRE_PF_REQUIRE_FAIL(commands.record([](VkCommandBuffer) {}, 0, invalid_combo));
+  REQUIRE_PF_REQUIRE_FAIL(
+      commands.record([](CommandDispatcher<2>&) {}, 0, invalid_combo));
   REQUIRE_PF_REQUIRE_FAIL(commands.record(
-      [](VkCommandBuffer) {},
+      [](CommandDispatcher<2>&) {},
       0,
       CommandBufferUsageFlags(CommandBufferUsageFlagBits::RenderPassContinue)));
-  REQUIRE_PF_REQUIRE_FAIL(commands.record([](VkCommandBuffer) {}, 2));
+  REQUIRE_PF_REQUIRE_FAIL(commands.record([](CommandDispatcher<2>&) {}, 2));
 #endif
   commands.reset();
-  CHECK_NOTHROW(commands.record([](VkCommandBuffer) {}));
+  CHECK_NOTHROW(commands.record([](CommandDispatcher<2>&) {}));
 
 #ifdef PIXELFORGE_REQUIRE_THROWS_ON_FAILURE
   CommandDispatcher<2> moved{std::move(commands)};
   CHECK(moved.queue() == &queue);
-  REQUIRE_PF_REQUIRE_FAIL(commands.record([](VkCommandBuffer) {}));
+  REQUIRE_PF_REQUIRE_FAIL(commands.record([](CommandDispatcher<2>&) {}));
   REQUIRE_PF_REQUIRE_FAIL(commands.reset());
   moved.reset();
-  CHECK_NOTHROW(moved.record([](VkCommandBuffer) {}));
+  CHECK_NOTHROW(moved.record([](CommandDispatcher<2>&) {}));
 #endif
 }
 
@@ -183,7 +186,7 @@ PF_TEST_CASE("submit issues signal tickets for completed command buffers", "[gpu
   const std::span<const pf::gpu::TimelineSemaphore, 1> one_signal{&signals[0], 1};
 
   CommandDispatcher<1> single{device, queue};
-  CHECK_NOTHROW(single.record([](VkCommandBuffer) {}));
+  CHECK_NOTHROW(single.record([](CommandDispatcher<1>&) {}));
 
   const auto tickets = single.submit(signal_span);
   REQUIRE(tickets.size() == 2);
@@ -195,22 +198,22 @@ PF_TEST_CASE("submit issues signal tickets for completed command buffers", "[gpu
   CHECK(signals[1].counter_value() >= tickets[1]);
 
   single.reset();
-  CHECK_NOTHROW(single.record([](VkCommandBuffer) {}));
+  CHECK_NOTHROW(single.record([](CommandDispatcher<1>&) {}));
   const auto single_ticket = single.submit(0, one_signal);
   CHECK(single_ticket[0] == 2u);
   CHECK_NOTHROW(signals[0].wait(single_ticket[0]));
 
   CommandDispatcher<2> pair{device, queue};
-  CHECK_NOTHROW(pair.record([](VkCommandBuffer) {}, 0));
-  CHECK_NOTHROW(pair.record([](VkCommandBuffer) {}, 1));
+  CHECK_NOTHROW(pair.record([](CommandDispatcher<2>&) {}, 0));
+  CHECK_NOTHROW(pair.record([](CommandDispatcher<2>&) {}, 1));
 
   const auto next_tickets = pair.submit(one_signal);
   CHECK(next_tickets[0] == 3u);
   CHECK_NOTHROW(signals[0].wait(next_tickets[0]));
 
   pair.reset();
-  CHECK_NOTHROW(pair.record([](VkCommandBuffer) {}, 0));
-  CHECK_NOTHROW(pair.record([](VkCommandBuffer) {}, 1));
+  CHECK_NOTHROW(pair.record([](CommandDispatcher<2>&) {}, 0));
+  CHECK_NOTHROW(pair.record([](CommandDispatcher<2>&) {}, 1));
   const auto pair_tickets = pair.submit(signal_span);
   CHECK(pair_tickets[0] == 4u);
   CHECK(pair_tickets[1] == 2u);

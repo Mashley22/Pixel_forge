@@ -1228,7 +1228,8 @@ copy_buffer(CommandDispatcher<1>& dispatcher,
   PF_REQUIRE((source.usage() & BufferUsageFlagBits::TransferSrc).val() != 0);
 
   dispatcher.reset();
-  dispatcher.record([&](VkCommandBuffer command) {
+  dispatcher.record([&](CommandDispatcher<1>& self) {
+    VkCommandBuffer command = self.command_buffers()[0];
     const VkBufferCopy region{0, 0, size_bytes};
     vkCmdCopyBuffer(
         command, source.native_buffer(), destination.native_buffer(), 1, &region);

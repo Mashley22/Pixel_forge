@@ -263,15 +263,15 @@ public:
    * before re-recording, since individual buffers cannot be reset on this
    * pool), @p usage does not combine OneTimeSubmit with SimultaneousUse and
    * does not set RenderPassContinue (this pool allocates primary buffers only)
-   *@param fn callback invoked with the command buffer (and @p buffer_index
-   * when it accepts a second argument)
+   *@param fn callback invoked with this dispatcher (and @p buffer_index when
+   * it accepts a second argument)
    *@param buffer_index index of the buffer to record
    *@param usage how the finished buffer will be submitted; defaults to
    * OneTimeSubmit
    */
   template <typename Fn>
-    requires std::invocable<Fn, VkCommandBuffer, std::size_t&> ||
-             std::invocable<Fn, VkCommandBuffer>
+    requires std::invocable<Fn, CommandDispatcher&, std::size_t&> ||
+             std::invocable<Fn, CommandDispatcher&>
   decltype(auto)
   record(Fn&& fn,
          std::size_t buffer_index = 0,
@@ -305,10 +305,10 @@ public:
       }
     };
 
-    if constexpr (std::invocable<Fn, VkCommandBuffer, std::size_t&>) {
-      return invoke_and_end(buffer, buffer_index);
+    if constexpr (std::invocable<Fn, CommandDispatcher&, std::size_t&>) {
+      return invoke_and_end(*this, buffer_index);
     } else {
-      return invoke_and_end(buffer);
+      return invoke_and_end(*this);
     }
   }
 
