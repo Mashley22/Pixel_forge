@@ -38,6 +38,7 @@ target_cxx_modules_public(PixelForge_gpu
   modules/sync.cppm
   modules/memory.cppm
   modules/shader.cppm
+  modules/pipeline.cppm
   modules/compute.cppm
   gpu.cppm
 )

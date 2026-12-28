@@ -23,6 +23,7 @@ using pf::gpu::Buffer;
 using pf::gpu::BufferUsageFlagBits;
 using pf::gpu::BufferUsageFlags;
 using pf::gpu::CommandDispatcher;
+using pf::gpu::ComputePipeline;
 using pf::gpu::ComputeShader;
 using pf::gpu::DescriptorDispatcher;
 using pf::gpu::download;
@@ -106,8 +107,10 @@ PF_TEST_CASE("compute kernel doubles a storage buffer", "[gpu]") {
   CHECK(shader.local_size().x == 64u);
   CHECK(shader.local_size().y == 1u);
   CHECK(shader.local_size().z == 1u);
-  const Pipeline pipeline{result->device, shader};
+  const ComputePipeline pipeline{result->device, shader};
   CHECK_FALSE(pipeline.is_null());
+  CHECK(pipeline.native_pipeline() != VK_NULL_HANDLE);
+  CHECK(pipeline.native_pipeline_layout() != VK_NULL_HANDLE);
   CHECK(pipeline.local_size().x == 64u);
   CHECK(pipeline.local_size().y == 1u);
   CHECK(pipeline.local_size().z == 1u);
@@ -219,7 +222,7 @@ PF_TEST_CASE("3D compute dispatch doubles a storage buffer", "[gpu]") {
   CHECK(shader.local_size().x == 4u);
   CHECK(shader.local_size().y == 2u);
   CHECK(shader.local_size().z == 2u);
-  const Pipeline pipeline{result->device, shader};
+  const ComputePipeline pipeline{result->device, shader};
   CHECK(pipeline.local_size().x == 4u);
   CHECK(pipeline.local_size().y == 2u);
   CHECK(pipeline.local_size().z == 2u);
@@ -369,6 +372,59 @@ PF_TEST_CASE("shader accepts compute stage", "[gpu]") {
   CHECK(shader.native_descriptor_layout() != VK_NULL_HANDLE);
 }
 
+PF_TEST_CASE("compute pipeline carries local size and moves", "[gpu]") {
+  if (!loader_available()) {
+    SKIP("no vulkan loader present");
+  }
+  pf::gpu::LoaderGuard guard;
+
+  auto instance = make_instance();
+  REQUIRE(instance.has_value());
+  const auto result = make_logical_device(*instance);
+  if (!result.has_value()) {
+    SKIP("no compute-capable vulkan device present");
+  }
+
+  const auto spirv = load_spirv();
+  const ComputeShader shader{
+      result->device,
+      ComputeShader::Desc{.spirv = spirv,
+                          .local_size = GroupSize{.x = 4, .y = 2, .z = 3}}};
+  ComputePipeline pipeline{result->device, shader};
+  CHECK_FALSE(pipeline.is_null());
+  CHECK(pipeline.native_pipeline() != VK_NULL_HANDLE);
+  CHECK(pipeline.native_pipeline_layout() != VK_NULL_HANDLE);
+  CHECK(pipeline.local_size().x == 4u);
+  CHECK(pipeline.local_size().y == 2u);
+  CHECK(pipeline.local_size().z == 3u);
+
+  const Pipeline& base = pipeline.pipeline();
+  CHECK_FALSE(base.is_null());
+  CHECK(base.native_pipeline() == pipeline.native_pipeline());
+  CHECK(base.native_pipeline_layout() == pipeline.native_pipeline_layout());
+
+  ComputePipeline moved{std::move(pipeline)};
+  CHECK(pipeline.is_null());
+  CHECK(pipeline.native_pipeline() == VK_NULL_HANDLE);
+  CHECK(pipeline.native_pipeline_layout() == VK_NULL_HANDLE);
+  CHECK(pipeline.local_size().x == 1u);
+  CHECK_FALSE(moved.is_null());
+  CHECK(moved.native_pipeline() != VK_NULL_HANDLE);
+  CHECK(moved.local_size().x == 4u);
+  CHECK(moved.local_size().y == 2u);
+  CHECK(moved.local_size().z == 3u);
+
+  ComputePipeline assigned{result->device, shader};
+  CHECK_FALSE(assigned.is_null());
+  assigned = std::move(moved);
+  CHECK(moved.is_null());
+  CHECK_FALSE(assigned.is_null());
+  CHECK(assigned.native_pipeline() != VK_NULL_HANDLE);
+  CHECK(assigned.local_size().x == 4u);
+  CHECK(assigned.local_size().y == 2u);
+  CHECK(assigned.local_size().z == 3u);
+}
+
 #ifdef PIXELFORGE_REQUIRE_THROWS_ON_FAILURE
 
 PF_TEST_CASE("compute kernel and dispatch validate their arguments", "[gpu]") {
@@ -408,7 +464,7 @@ PF_TEST_CASE("compute kernel and dispatch validate their arguments", "[gpu]") {
   ComputeShader shader{
       result->device,
       ComputeShader::Desc{.spirv = spirv, .local_size = GroupSize{.x = 64}}};
-  const Pipeline pipeline{result->device, shader};
+  const ComputePipeline pipeline{result->device, shader};
   ComputeShader moved_shader{std::move(shader)};
   CHECK(moved_shader.local_size().x == 64u);
   CHECK(moved_shader.local_size().y == 1u);
@@ -417,7 +473,7 @@ PF_TEST_CASE("compute kernel and dispatch validate their arguments", "[gpu]") {
   CHECK(shader.local_size().x == 1u);
   CHECK(shader.local_size().y == 1u);
   CHECK(shader.local_size().z == 1u);
-  REQUIRE_PF_REQUIRE_FAIL((Pipeline{result->device, shader}));
+  REQUIRE_PF_REQUIRE_FAIL((ComputePipeline{result->device, shader}));
   REQUIRE_PF_REQUIRE_FAIL((DescriptorDispatcher<1>{result->device, shader}));
 
   constexpr auto usage = BufferUsageFlags(BufferUsageFlagBits::StorageBuffer) |

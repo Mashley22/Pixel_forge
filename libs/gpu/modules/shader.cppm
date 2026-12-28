@@ -6,7 +6,6 @@ module;
 #include <cstdint>
 #include <span>
 #include <string_view>
-#include <utility>
 
 #include <PixelForge/core/macros.hpp>
 #include <volk.h>
@@ -51,15 +50,6 @@ from_native(VkShaderStageFlagBits stage) PF_NOEXCEPT {
 to_native(ShaderTypeBits type) PF_NOEXCEPT {
   return static_cast<VkShaderStageFlagBits>(type);
 }
-
-/**
- *@brief Local workgroup dimensions of a compute shader
- */
-struct GroupSize {
-  std::uint32_t x{1};
-  std::uint32_t y{1};
-  std::uint32_t z{1};
-};
 
 /**
  *@brief Owning handle to a SPIR-V shader module and its descriptor layout
@@ -222,107 +212,6 @@ private:
   std::array<char, max_entry_point_size> m_entry_point{};
   ShaderTypeBits m_type{ShaderTypeBits::Compute};
   std::uint32_t m_storage_bindings{1};
-};
-
-/**
- *@brief Compute shader composed with its local workgroup dimensions
- *
- * Holds a Shader whose stage is ShaderTypeBits::Compute and the local size
- * declared by the SPIR-V module. Moves with the underlying shader.
- */
-class ComputeShader {
-public:
-  struct Desc {
-    std::span<const std::uint32_t> spirv;
-    GroupSize local_size{};
-    std::uint32_t storage_bindings{1};
-    std::string_view entry_point{"main"};
-  };
-
-  /**
-   *@brief Create a compute shader on @p device
-   *
-   *@pre desc.local_size components are positive, and @p desc satisfies the
-   * remaining Shader::Desc preconditions
-   */
-  explicit ComputeShader(const LogicalDevice& device, const Desc& desc)
-    : m_local_size(checked_local_size_(desc.local_size)),
-      m_shader(device,
-               Shader::Desc{.spirv = desc.spirv,
-                            .type = ShaderTypeBits::Compute,
-                            .storage_bindings = desc.storage_bindings,
-                            .entry_point = desc.entry_point}) {}
-
-  ~ComputeShader() = default;
-
-  ComputeShader(const ComputeShader&) PF_NOEXCEPT = delete;
-  ComputeShader&
-  operator=(const ComputeShader&) PF_NOEXCEPT = delete;
-
-  ComputeShader(ComputeShader&& other) PF_NOEXCEPT : m_local_size(other.m_local_size),
-                                                     m_shader(std::move(other.m_shader)) {
-    other.m_local_size = {};
-  }
-
-  ComputeShader&
-  operator=(ComputeShader&& other) PF_NOEXCEPT {
-    if (this != &other) {
-      m_local_size = other.m_local_size;
-      m_shader = std::move(other.m_shader);
-      other.m_local_size = {};
-    }
-    return *this;
-  }
-
-  [[nodiscard]] constexpr const Shader&
-  shader() const PF_NOEXCEPT {
-    return m_shader;
-  }
-
-  [[nodiscard]] constexpr VkShaderModule
-  native_module() const PF_NOEXCEPT {
-    return m_shader.native_module();
-  }
-
-  [[nodiscard]] constexpr VkDescriptorSetLayout
-  native_descriptor_layout() const PF_NOEXCEPT {
-    return m_shader.native_descriptor_layout();
-  }
-
-  [[nodiscard]] constexpr const char*
-  entry_point() const PF_NOEXCEPT {
-    return m_shader.entry_point();
-  }
-
-  [[nodiscard]] constexpr ShaderTypeBits
-  type() const PF_NOEXCEPT {
-    return m_shader.type();
-  }
-
-  [[nodiscard]] constexpr GroupSize
-  local_size() const PF_NOEXCEPT {
-    return m_local_size;
-  }
-
-  [[nodiscard]] constexpr std::uint32_t
-  storage_bindings() const PF_NOEXCEPT {
-    return m_shader.storage_bindings();
-  }
-
-  [[nodiscard]] constexpr bool
-  is_null() const PF_NOEXCEPT {
-    return m_shader.is_null();
-  }
-
-private:
-  [[nodiscard]] static GroupSize
-  checked_local_size_(GroupSize size) {
-    PF_REQUIRE(size.x > 0 && size.y > 0 && size.z > 0, "shader local size is zero");
-    return size;
-  }
-
-  GroupSize m_local_size{};
-  Shader m_shader;
 };
 
 } // namespace pf::gpu

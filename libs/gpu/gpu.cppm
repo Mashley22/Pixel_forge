@@ -9,4 +9,5 @@ export import :device;
 export import :sync;
 export import :memory;
 export import :shader;
+export import :pipeline;
 export import :compute;
