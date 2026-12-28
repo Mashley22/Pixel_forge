@@ -12,6 +12,7 @@ export module PixelForge.gpu:compute;
 
 import PixelForge.core;
 import :binder;
+import :bindings;
 import :command;
 import :device;
 import :instance;
@@ -46,7 +47,7 @@ struct GroupCount {
  * Holds a Shader and the local size declared by the SPIR-V module. Moves
  * with the underlying shader.
  */
-template <std::uint32_t StorageBindings = 1>
+template <ShaderBindings_c auto Bindings = default_storage_bindings>
 class ComputeShader {
 public:
   struct Desc {
@@ -87,7 +88,7 @@ public:
     return *this;
   }
 
-  [[nodiscard]] constexpr const Shader<StorageBindings>&
+  [[nodiscard]] constexpr const Shader<Bindings>&
   shader() const PF_NOEXCEPT {
     return m_shader;
   }
@@ -114,7 +115,7 @@ public:
 
   [[nodiscard]] static constexpr std::uint32_t
   storage_bindings() PF_NOEXCEPT {
-    return StorageBindings;
+    return Shader<Bindings>::storage_bindings();
   }
 
   [[nodiscard]] constexpr bool
@@ -123,7 +124,7 @@ public:
   }
 
 private:
-  using shader_desc = typename Shader<StorageBindings>::Desc;
+  using shader_desc = typename Shader<Bindings>::Desc;
 
   [[nodiscard]] static GroupSize
   checked_local_size_(GroupSize size) {
@@ -132,7 +133,7 @@ private:
   }
 
   GroupSize m_local_size{};
-  Shader<StorageBindings> m_shader;
+  Shader<Bindings> m_shader;
 };
 
 /**
@@ -148,9 +149,9 @@ public:
    *
    *@pre @p device is not null, @p shader is not null
    */
-  template <std::uint32_t StorageBindings>
+  template <ShaderBindings_c auto Bindings>
   explicit ComputePipeline(const LogicalDevice& device,
-                           const ComputeShader<StorageBindings>& shader)
+                           const ComputeShader<Bindings>& shader)
     : m_local_size(shader.local_size()), m_pipeline(make_pipeline_(device, shader)) {}
 
   ~ComputePipeline() = default;
@@ -201,10 +202,9 @@ public:
   }
 
 private:
-  template <std::uint32_t StorageBindings>
+  template <ShaderBindings_c auto Bindings>
   [[nodiscard]] static Pipeline
-  make_pipeline_(const LogicalDevice& device,
-                 const ComputeShader<StorageBindings>& shader) {
+  make_pipeline_(const LogicalDevice& device, const ComputeShader<Bindings>& shader) {
     PF_REQUIRE(!device.is_null(), "logical device handle is null");
     PF_REQUIRE(!shader.is_null(), "shader handle is null");
 

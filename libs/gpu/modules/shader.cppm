@@ -13,6 +13,7 @@ module;
 export module PixelForge.gpu:shader;
 
 import PixelForge.core;
+import :bindings;
 import :device;
 import :instance;
 
@@ -28,13 +29,26 @@ export namespace pf::gpu {
  * overlap device execution using them. The shader must not outlive its
  * logical device.
  */
-template <std::uint32_t StorageBindings = 1>
+template <ShaderBindings_c auto Bindings = default_storage_bindings>
 class Shader {
 public:
   static constexpr std::size_t max_entry_point_size = 64;
-  static constexpr std::uint32_t max_storage_bindings = 8;
-  static_assert(StorageBindings > 0 && StorageBindings <= max_storage_bindings,
-                "storage binding count must be in [1, max_storage_bindings]");
+  static_assert(!Bindings.empty(), "shader must declare at least one storage binding");
+  static_assert(
+      [] {
+        for (std::size_t i = 0; i < Bindings.size(); ++i) {
+          if (Bindings[i].set != 0) {
+            return false;
+          }
+          for (std::size_t j = 0; j < i; ++j) {
+            if (Bindings[i].binding == Bindings[j].binding) {
+              return false;
+            }
+          }
+        }
+        return true;
+      }(),
+      "storage bindings must be unique and in set 0");
 
   struct Desc {
     std::span<const std::uint32_t> spirv;
@@ -44,10 +58,10 @@ public:
   /**
    *@brief Create a shader module and its descriptor layout on @p device
    *
-   * Storage-buffer bindings are indexed contiguously from 0 up to
-   * StorageBindings - 1 and are visible to the compute stage.
+   * Storage-buffer bindings are declared by @p Bindings in descriptor set 0
+   * and are visible to the compute stage.
    *
-   *@pre @p device is not null, @p desc.spirv is non-empty, StorageBindings
+   *@pre @p device is not null, @p desc.spirv is non-empty, Bindings
    * matches the SPIR-V module's bindings, and @p desc.entry_point is non-empty
    * and shorter than max_entry_point_size
    */
@@ -69,20 +83,20 @@ public:
           desc.spirv.data()};
       throw_on_failure(vkCreateShaderModule(m_device, &create_info, nullptr, &m_shader));
 
-      std::array<VkDescriptorSetLayoutBinding, StorageBindings> bindings{};
-      for (std::uint32_t i = 0; i < StorageBindings; ++i) {
-        bindings[i] = {i,
-                       VK_DESCRIPTOR_TYPE_STORAGE_BUFFER,
-                       1,
-                       VK_SHADER_STAGE_COMPUTE_BIT,
-                       nullptr};
+      std::array<VkDescriptorSetLayoutBinding, Bindings.size()> layout_bindings{};
+      for (std::size_t i = 0; i < Bindings.size(); ++i) {
+        layout_bindings[i] = {Bindings[i].binding,
+                              VK_DESCRIPTOR_TYPE_STORAGE_BUFFER,
+                              1,
+                              VK_SHADER_STAGE_COMPUTE_BIT,
+                              nullptr};
       }
       const VkDescriptorSetLayoutCreateInfo layout_info{
           VK_STRUCTURE_TYPE_DESCRIPTOR_SET_LAYOUT_CREATE_INFO,
           nullptr,
           0,
-          StorageBindings,
-          bindings.data()};
+          static_cast<std::uint32_t>(Bindings.size()),
+          layout_bindings.data()};
       throw_on_failure(
           vkCreateDescriptorSetLayout(m_device, &layout_info, nullptr, &m_set_layout));
     } catch (...) {
@@ -132,9 +146,24 @@ public:
     return m_entry_point.data();
   }
 
+  [[nodiscard]] static constexpr std::array<StorageBufferBinding, Bindings.size()>
+  bindings() PF_NOEXCEPT {
+    return Bindings;
+  }
+
+  [[nodiscard]] static constexpr bool
+  declares_binding(std::uint32_t binding) PF_NOEXCEPT {
+    for (const auto& entry : Bindings) {
+      if (entry.binding == binding) {
+        return true;
+      }
+    }
+    return false;
+  }
+
   [[nodiscard]] static constexpr std::uint32_t
   storage_bindings() PF_NOEXCEPT {
-    return StorageBindings;
+    return static_cast<std::uint32_t>(Bindings.size());
   }
 
   [[nodiscard]] constexpr bool
