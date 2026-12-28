@@ -43,8 +43,8 @@ struct GroupCount {
 /**
  *@brief Compute shader composed with its local workgroup dimensions
  *
- * Holds a Shader whose stage is ShaderTypeBits::Compute and the local size
- * declared by the SPIR-V module. Moves with the underlying shader.
+ * Holds a Shader and the local size declared by the SPIR-V module. Moves
+ * with the underlying shader.
  */
 class ComputeShader {
 public:
@@ -65,7 +65,6 @@ public:
     : m_local_size(checked_local_size_(desc.local_size)),
       m_shader(device,
                Shader::Desc{.spirv = desc.spirv,
-                            .type = ShaderTypeBits::Compute,
                             .storage_bindings = desc.storage_bindings,
                             .entry_point = desc.entry_point}) {}
 
@@ -108,11 +107,6 @@ public:
   [[nodiscard]] constexpr const char*
   entry_point() const PF_NOEXCEPT {
     return m_shader.entry_point();
-  }
-
-  [[nodiscard]] constexpr ShaderTypeBits
-  type() const PF_NOEXCEPT {
-    return m_shader.type();
   }
 
   [[nodiscard]] constexpr GroupSize
@@ -229,7 +223,7 @@ private:
           VK_STRUCTURE_TYPE_PIPELINE_SHADER_STAGE_CREATE_INFO,
           nullptr,
           0,
-          to_native(shader.type()),
+          VK_SHADER_STAGE_COMPUTE_BIT,
           shader.native_module(),
           shader.entry_point(),
           nullptr};
