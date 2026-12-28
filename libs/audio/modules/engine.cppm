@@ -8,7 +8,9 @@ module;
 #include <cstdint>
 #include <limits>
 #include <memory>
+#include <optional>
 #include <span>
+#include <utility>
 
 #include <PixelForge/core/macros.hpp>
 
@@ -23,6 +25,7 @@ import :mix;
 import :dispatch;
 import :commands;
 import :device;
+import :chunk_queue;
 
 namespace pf::audio {
 
@@ -602,29 +605,37 @@ export struct EngineConfig {
   static constexpr std::size_t default_command_capacity = 64;
   static constexpr std::size_t default_voice_capacity = 64;
   static constexpr std::size_t default_frames_per_voice = 1024;
+  static constexpr std::size_t default_stream_frames_per_chunk = 256;
 
   DeviceConfig device{};
   Context* context{nullptr};
   std::size_t command_capacity{default_command_capacity};
   std::size_t voice_capacity{default_voice_capacity};
   std::size_t frames_per_voice{default_frames_per_voice};
+  // 0 disables the stream queue; otherwise power of two >= 2
+  std::size_t stream_capacity{0};
+  std::size_t stream_frames_per_chunk{default_stream_frames_per_chunk};
 };
 
-export class Engine {
+// Templated so atomic operations are instantiated in the consuming translation
+// unit, where TSAN can instrument them.
+export template <typename = void>
+class EngineImpl {
 public:
   static constexpr std::size_t max_commands_per_drain = 64;
 
-  Engine(const EngineConfig& config, PF_LIFETIMEBOUND Buffer storage)
+  EngineImpl(const EngineConfig& config, PF_LIFETIMEBOUND Buffer storage)
     : m_command_queue(command_storage_(config, storage)),
       m_voice_pool(
           voice_storage_(config, storage),
           config.voice_capacity,
           config.frames_per_voice,
           frame_size_in_bytes(config.device.format.type, config.device.format.channels)),
+      m_stream_queue(make_stream_queue_(config, storage)),
       m_device(make_device_config_(config.device, this), config.context) {}
 
   // NOLINTNEXTLINE(bugprone-exception-escape) - member destructors use PF_REQUIRE
-  ~Engine() PF_NOEXCEPT {
+  ~EngineImpl() PF_NOEXCEPT {
     try {
       m_device.stop();
       // NOLINTNEXTLINE(bugprone-empty-catch) - teardown must not throw
@@ -636,8 +647,8 @@ public:
     m_audio_trd_ctx.stop_all(m_voice_pool);
   }
 
-  PF_DELETE_COPY_CONSTRUCTOR(Engine);
-  PF_DELETE_MOVE_CONSTRUCTOR(Engine);
+  PF_DELETE_COPY_CONSTRUCTOR(EngineImpl);
+  PF_DELETE_MOVE_CONSTRUCTOR(EngineImpl);
 
   /**
    *@brief Storage size and alignment required by the Engine constructor
@@ -652,13 +663,28 @@ public:
         frame_size_in_bytes(config.device.format.type, config.device.format.channels));
     const std::size_t offset = voice_offset(config);
     PF_REQUIRE(voice_bytes <= std::numeric_limits<std::size_t>::max() - offset);
-    return {.size = offset + voice_bytes, .alignment = PF_CACHE_LINE_SIZE};
+    std::size_t total = offset + voice_bytes;
+    if (config.stream_capacity > 0) {
+      const std::size_t stream_frame_bytes =
+          frame_size_in_bytes(config.device.format.type, config.device.format.channels);
+      PF_REQUIRE(stream_frame_bytes > 0);
+      PF_REQUIRE(config.stream_frames_per_chunk > 0);
+      PF_REQUIRE(config.stream_frames_per_chunk <=
+                 SPSCPcmChunkQueue::max_chunk_bytes / stream_frame_bytes);
+      const auto stream_spec = SPSCPcmChunkQueue::buffer_spec(config.stream_capacity);
+      const std::size_t stream_offset = stream_slot_offset(config);
+      PF_REQUIRE(stream_spec.size <=
+                 std::numeric_limits<std::size_t>::max() - stream_offset);
+      total = stream_offset + stream_spec.size;
+    }
+    return {.size = total,
+            .alignment = std::max(PF_CACHE_LINE_SIZE, SPSCPcmChunkQueue::alignment)};
   }
 
 #ifdef PIXELFORGE_TEST
   [[nodiscard]] static DataCallback
   audio_callback_for_test() PF_NOEXCEPT {
-    return &Engine::audio_callback_;
+    return &EngineImpl::audio_callback_;
   }
 #endif
 
@@ -746,6 +772,36 @@ public:
     return m_device.master_volume();
   }
 
+  /**
+   *@brief Stream queue for feeding long sounds; null when stream_capacity == 0
+   */
+  [[nodiscard]] SPSCPcmChunkQueue*
+  stream_queue() PF_NOEXCEPT {
+    return m_stream_queue.has_value() ? &*m_stream_queue : nullptr;
+  }
+
+  [[nodiscard]] const SPSCPcmChunkQueue*
+  stream_queue() const PF_NOEXCEPT {
+    return m_stream_queue.has_value() ? &*m_stream_queue : nullptr;
+  }
+
+  /**
+   *@brief Consume a refill request raised by the audio thread
+   */
+  [[nodiscard]] bool
+  take_stream_refill() PF_NOEXCEPT {
+    if (!m_stream_queue.has_value()) return false;
+    const std::uint64_t current = m_stream_queue->refill_generation();
+    std::uint64_t seen = m_stream_refill_seen.load(std::memory_order::acquire);
+    while (current != seen) {
+      if (m_stream_refill_seen.compare_exchange_weak(
+              seen, current, std::memory_order::acq_rel, std::memory_order::acquire)) {
+        return true;
+      }
+    }
+    return false;
+  }
+
 private:
   /**
    *@brief Device audio callback; @p user_data must point to an Engine
@@ -756,7 +812,7 @@ private:
                   const void*,
                   std::uint32_t frame_count,
                   void* user_data) PF_NOEXCEPT {
-    auto* const self = static_cast<Engine*>(user_data);
+    auto* const self = static_cast<EngineImpl*>(user_data);
     const PcmFormat format = self->format();
     const std::size_t frame_bytes = frame_size_in_bytes(format.type, format.channels);
     self->play_all_(Buffer::from(pointer_cast<std::byte*>(output),
@@ -786,12 +842,41 @@ private:
     return Buffer::from(storage.data + offset, storage.size - offset);
   }
 
+  [[nodiscard]] static constexpr std::size_t
+  stream_slot_offset(const EngineConfig& config) {
+    const std::size_t voice_bytes = VoicePool::required_storage_size(
+        config.voice_capacity,
+        config.frames_per_voice,
+        frame_size_in_bytes(config.device.format.type, config.device.format.channels));
+    const std::size_t offset = voice_offset(config);
+    PF_REQUIRE(voice_bytes <= std::numeric_limits<std::size_t>::max() - offset);
+    return mem::align_up_checked(offset + voice_bytes, SPSCPcmChunkQueue::alignment);
+  }
+
+  [[nodiscard]] static Buffer
+  stream_storage_(const EngineConfig& config, Buffer storage) {
+    const std::size_t offset = stream_slot_offset(config);
+    PF_REQUIRE(storage.size >= offset);
+    return Buffer::from(storage.data + offset, storage.size - offset);
+  }
+
+  [[nodiscard]] static std::optional<SPSCPcmChunkQueue>
+  make_stream_queue_(const EngineConfig& config, Buffer storage) {
+    if (config.stream_capacity == 0) return std::nullopt;
+    return std::optional<SPSCPcmChunkQueue>{
+        std::in_place,
+        stream_storage_(config, storage),
+        config.stream_capacity,
+        config.stream_frames_per_chunk,
+        frame_size_in_bytes(config.device.format.type, config.device.format.channels)};
+  }
+
   [[nodiscard]] static DeviceConfig
-  make_device_config_(const DeviceConfig& config, Engine* self) {
+  make_device_config_(const DeviceConfig& config, EngineImpl* self) {
     PF_REQUIRE(config.data_callback == nullptr, "Engine owns the device data callback");
     PF_REQUIRE(config.user_data == nullptr, "Engine owns the device callback user data");
     DeviceConfig result = config;
-    result.data_callback = &Engine::audio_callback_;
+    result.data_callback = &EngineImpl::audio_callback_;
     result.user_data = self;
     return result;
   }
@@ -822,12 +907,66 @@ private:
   play_all_(Buffer output) PF_NOEXCEPT {
     drain_commands_();
     m_audio_trd_ctx.mix_all(m_voice_pool, m_device.format(), output);
+    mix_stream_(output);
+  }
+
+  void
+  mix_stream_(Buffer output) PF_NOEXCEPT {
+    if (!m_stream_queue.has_value()) return;
+    const PcmFormat format = m_device.format();
+    const std::size_t frame_bytes = frame_size_in_bytes(format.type, format.channels);
+    PF_REQUIRE(frame_bytes > 0);
+    const std::size_t frame_count = output.size / frame_bytes;
+    if (frame_count == 0) return;
+    const float gain = m_audio_trd_ctx.global_gain();
+
+    dispatch_pcm_format(format, [&]<PcmFormat::Type TFormat, std::uint32_t TChannels>() {
+      using frame_type = PcmFrame<TFormat, TChannels>;
+      const std::span<frame_type> frames{
+          detail::frame_array<frame_type>(output.data, frame_count), frame_count};
+      std::size_t written = 0;
+      while (written < frames.size()) {
+        if (!m_stream_carry.has_value()) {
+          auto slot = m_stream_queue->try_pop();
+          if (!slot.has_value()) break;
+          m_stream_carry = *slot;
+          m_stream_carry_frame = 0;
+        }
+        const std::size_t available =
+            m_stream_carry->descriptor.frame_count - m_stream_carry_frame;
+        if (available == 0) {
+          m_stream_carry.reset();
+          m_stream_carry_frame = 0;
+          continue;
+        }
+        const std::size_t count = std::min(frames.size() - written, available);
+        const std::span<const frame_type> src =
+            m_stream_carry
+                ->frame_span<TFormat, TChannels>(m_stream_carry->descriptor.frame_count)
+                .subspan(m_stream_carry_frame, count);
+        mix_into(frames.subspan(written, count), src, gain);
+        written += count;
+        m_stream_carry_frame += static_cast<std::uint32_t>(count);
+        if (m_stream_carry_frame == m_stream_carry->descriptor.frame_count) {
+          m_stream_carry.reset();
+          m_stream_carry_frame = 0;
+        }
+      }
+      (void) m_stream_queue->needs_refill(1);
+    });
   }
 
   adapters::MPSCRingQueue<Command> m_command_queue;
   AudioThreadContext m_audio_trd_ctx;
   VoicePool m_voice_pool;
+  std::optional<SPSCPcmChunkQueue> m_stream_queue;
+  std::optional<SPSCPcmChunkQueue::ChunkSlot> m_stream_carry;
+  std::uint32_t m_stream_carry_frame{0};
+  std::atomic<std::uint64_t> m_stream_refill_seen{0};
   Device m_device;
 };
+
+// NOLINTNEXTLINE(readability-identifier-naming)
+export using Engine = EngineImpl<>;
 
 }
