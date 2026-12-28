@@ -22,6 +22,7 @@ target_cxx_modules_public(PixelForge_audio
   modules/context.cppm
   modules/device.cppm
   modules/decoder.cppm
+  modules/chunk_queue.cppm
   modules/engine.cppm
   modules/sound.cppm
   audio.cppm
