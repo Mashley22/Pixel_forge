@@ -36,19 +36,10 @@ public:
    *@brief Wraps a single enumerator as a flag set
    */
   constexpr explicit Flag(BitEnumT bit) PF_NOEXCEPT
-    : m_val(static_cast<underlying_t>(bit)) {};
+    : val(static_cast<underlying_t>(bit)) {};
 
   // Public so Flag remains a structural type for non-type template arguments.
-  underlying_t m_val;
-
-  /**
-   *@brief The raw underlying bit pattern
-   */
-  [[nodiscard]]
-  constexpr underlying_t
-  val() const PF_NOEXCEPT {
-    return m_val;
-  }
+  underlying_t val;
 
   [[nodiscard]]
   constexpr bool
@@ -60,7 +51,7 @@ public:
   [[nodiscard]]
   constexpr bool
   operator==(BitEnumT bit) const {
-    return m_val == cast(bit);
+    return val == cast(bit);
   }
 
   /**
@@ -70,7 +61,7 @@ public:
   constexpr Flag
   operator&(const Flag& other) const {
     Flag retval = other;
-    retval.m_val &= m_val;
+    retval.val &= val;
     return retval;
   }
 
@@ -79,7 +70,7 @@ public:
    */
   constexpr Flag&
   operator&=(const Flag& other) PF_NOEXCEPT {
-    m_val &= other.m_val;
+    val &= other.val;
     return *this;
   }
 
@@ -90,7 +81,7 @@ public:
   constexpr Flag
   operator|(const Flag& other) const {
     Flag retval = other;
-    retval.m_val |= m_val;
+    retval.val |= val;
     return retval;
   }
 
@@ -99,7 +90,7 @@ public:
    */
   constexpr Flag&
   operator|=(const Flag& other) PF_NOEXCEPT {
-    m_val |= other.m_val;
+    val |= other.val;
     return *this;
   }
 
@@ -111,7 +102,7 @@ public:
   Flag
   operator&(BitEnumT lhs, BitEnumT rhs) PF_NOEXCEPT {
     Flag retval(lhs);
-    retval.m_val &= cast(rhs);
+    retval.val &= cast(rhs);
     return retval;
   }
 
@@ -122,7 +113,7 @@ public:
   constexpr Flag
   operator&(BitEnumT rhs) const PF_NOEXCEPT {
     Flag retval = *this;
-    retval.m_val &= cast(rhs);
+    retval.val &= cast(rhs);
     return retval;
   }
 
@@ -132,7 +123,7 @@ public:
   [[nodiscard]]
   constexpr Flag&
   operator&=(BitEnumT rhs) PF_NOEXCEPT {
-    m_val &= cast(rhs);
+    val &= cast(rhs);
     return *this;
   }
 
@@ -143,7 +134,7 @@ public:
   friend constexpr Flag
   operator|(BitEnumT lhs, BitEnumT rhs) PF_NOEXCEPT {
     Flag retval(lhs);
-    retval.m_val |= cast(rhs);
+    retval.val |= cast(rhs);
     return retval;
   }
 
@@ -153,7 +144,7 @@ public:
   [[nodiscard]]
   constexpr Flag&
   operator|=(BitEnumT rhs) PF_NOEXCEPT {
-    m_val |= cast(rhs);
+    val |= cast(rhs);
     return *this;
   }
 

@@ -230,7 +230,7 @@ throw_os_error(int error, const char* what) {
 
 [[nodiscard]] constexpr std::uint8_t
 protection_bits(ProtectionFlags flags) PF_NOEXCEPT {
-  return static_cast<std::uint8_t>(flags.val());
+  return static_cast<std::uint8_t>(flags.val);
 }
 
 #if defined(_WIN32)

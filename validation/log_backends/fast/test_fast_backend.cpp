@@ -58,12 +58,12 @@ fill_block(Block& block) {
   REQUIRE(block.add_record(record) == record.msg.size());
 
   record.msg = "beta";
-  REQUIRE(block.add_record(
-              record,
-              static_cast<Header::Status>(
-                  pf::Flag<Header::Status>(Header::Status::FirstFragment).val() |
-                  pf::Flag<Header::Status>(Header::Status::LastFragment).val())) ==
-          record.msg.size());
+  REQUIRE(
+      block.add_record(record,
+                       static_cast<Header::Status>(
+                           pf::Flag<Header::Status>(Header::Status::FirstFragment).val |
+                           pf::Flag<Header::Status>(Header::Status::LastFragment).val)) ==
+      record.msg.size());
 
   record.msg = "gamma";
   REQUIRE(block.add_record(record) == record.msg.size());
@@ -246,8 +246,8 @@ PF_TEST_CASE("Block add_record overload stores header fields", "[log][backends][
   const std::size_t first =
       block.add_record(record,
                        static_cast<Header::Status>(
-                           pf::Flag<Header::Status>(Header::Status::FirstFragment).val() |
-                           pf::Flag<Header::Status>(Header::Status::LastInBlock).val()));
+                           pf::Flag<Header::Status>(Header::Status::FirstFragment).val |
+                           pf::Flag<Header::Status>(Header::Status::LastInBlock).val));
   REQUIRE(first == record.msg.size());
 
   record.msg = "second";
@@ -267,8 +267,8 @@ PF_TEST_CASE("Block add_record overload stores header fields", "[log][backends][
   REQUIRE(payload->id == 9);
   REQUIRE(payload->status ==
           (static_cast<Header::Status>(
-              pf::Flag<Header::Status>(Header::Status::FirstFragment).val() |
-              pf::Flag<Header::Status>(Header::Status::LastFragment).val())));
+              pf::Flag<Header::Status>(Header::Status::FirstFragment).val |
+              pf::Flag<Header::Status>(Header::Status::LastFragment).val)));
   REQUIRE(!payload->is_last());
 
   payload = payload->next();
@@ -616,8 +616,8 @@ PF_TEST_CASE("Logger log splits records across sealed blocks", "[log][backends][
   // LAST_IN_BLOCK moved to the appended fragment
   REQUIRE(payload->status ==
           static_cast<Header::Status>(
-              pf::Flag<Header::Status>(Header::Status::FirstFragment).val() |
-              pf::Flag<Header::Status>(Header::Status::LastFragment).val()));
+              pf::Flag<Header::Status>(Header::Status::FirstFragment).val |
+              pf::Flag<Header::Status>(Header::Status::LastFragment).val));
   REQUIRE(!payload->is_last());
 
   payload = payload->next();
@@ -626,8 +626,8 @@ PF_TEST_CASE("Logger log splits records across sealed blocks", "[log][backends][
   REQUIRE(payload->size == remaining);
   REQUIRE(payload->status ==
           static_cast<Header::Status>(
-              pf::Flag<Header::Status>(Header::Status::FirstFragment).val() |
-              pf::Flag<Header::Status>(Header::Status::LastInBlock).val()));
+              pf::Flag<Header::Status>(Header::Status::FirstFragment).val |
+              pf::Flag<Header::Status>(Header::Status::LastInBlock).val));
   REQUIRE(std::string_view(payload->data().data(), payload->data().size()) ==
           std::string(remaining, 'x'));
 
@@ -635,10 +635,9 @@ PF_TEST_CASE("Logger log splits records across sealed blocks", "[log][backends][
   REQUIRE(logger.current_block() != nullptr);
   const Payload* last = logger.current_block()->first();
   REQUIRE(last->size == tail.size());
-  REQUIRE(last->status ==
-          static_cast<Header::Status>(
-              pf::Flag<Header::Status>(Header::Status::LastFragment).val() |
-              pf::Flag<Header::Status>(Header::Status::LastInBlock).val()));
+  REQUIRE(last->status == static_cast<Header::Status>(
+                              pf::Flag<Header::Status>(Header::Status::LastFragment).val |
+                              pf::Flag<Header::Status>(Header::Status::LastInBlock).val));
   REQUIRE(std::string_view(last->data().data(), last->data().size()) == tail);
   REQUIRE(logger.records_dropped() == 0);
 }

@@ -131,7 +131,7 @@ public:
     const Buffer& buffer = *storage.buffer();
     PF_REQUIRE(!buffer.is_null(), "buffer handle is null");
     PF_REQUIRE(buffer.is_bound(), "buffer is not bound to memory");
-    PF_REQUIRE((buffer.usage() & BufferUsageFlagBits::StorageBuffer).val() != 0,
+    PF_REQUIRE((buffer.usage() & BufferUsageFlagBits::StorageBuffer).val != 0,
                "buffer is not created with storage buffer usage");
     PF_REQUIRE(storage.offset_bytes() < buffer.size_bytes(),
                "storage buffer offset is out of range");

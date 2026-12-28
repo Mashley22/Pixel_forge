@@ -129,7 +129,7 @@ PF_TEST_CASE("logical device creation and move", "[gpu]") {
   CHECK(queue.native_handle() != VK_NULL_HANDLE);
   CHECK(queue.family() == *family);
   CHECK(queue.flags() == families[*family].queue_flags());
-  CHECK((queue.flags() & QueueFlags(QueueFlagBits::Compute)).val() != 0);
+  CHECK((queue.flags() & QueueFlags(QueueFlagBits::Compute)).val != 0);
 
   pf::gpu::LogicalDevice moved{std::move(logical)};
   REQUIRE(moved.native_handle() != VK_NULL_HANDLE);
@@ -171,7 +171,7 @@ PF_TEST_CASE("logical device creates queues via queue requests", "[gpu]") {
   std::vector<pf::gpu::QueueRequest> requests;
   for (std::uint32_t i = 0; i < family_count && requests.size() < 2; ++i) {
     const auto is_protected =
-        (families[i].queue_flags() & QueueFlags(QueueFlagBits::Protected)).val() != 0;
+        (families[i].queue_flags() & QueueFlags(QueueFlagBits::Protected)).val != 0;
     if (families[i].queue_count() == 0 || is_protected) {
       continue;
     }

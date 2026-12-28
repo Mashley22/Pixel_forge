@@ -194,8 +194,7 @@ public:
     } else {
       new_payload = std::construct_at(m_impl.impl.tail->next_loc());
       m_impl.impl.tail->status = static_cast<Header::Status>(
-          static_cast<unsigned>(
-              pf::Flag<Header::Status>(m_impl.impl.tail->status).val()) &
+          static_cast<unsigned>(pf::Flag<Header::Status>(m_impl.impl.tail->status).val) &
           ~static_cast<unsigned>(Header::Status::LastInBlock));
     }
 

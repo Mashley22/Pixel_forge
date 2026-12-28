@@ -69,11 +69,10 @@ PF_TEST_CASE("Alloc commit API surface", "[alloc][api]") {
                                 std::size_t>);
 
   STATIC_REQUIRE(read_write == Protection::ReadWrite);
-  STATIC_REQUIRE(read_execute.val() ==
-                 static_cast<std::uint8_t>(Protection::ReadExecute));
+  STATIC_REQUIRE(read_execute.val == static_cast<std::uint8_t>(Protection::ReadExecute));
   STATIC_REQUIRE((ProtectionFlags(Protection::ReadWriteExecute) &
                   ProtectionFlags(Protection::Execute)) ==
                  ProtectionFlags(Protection::Execute));
-  STATIC_REQUIRE(Flag<Protection>(Protection::None).val() == std::uint8_t{0});
+  STATIC_REQUIRE(Flag<Protection>(Protection::None).val == std::uint8_t{0});
   STATIC_REQUIRE(std::is_base_of_v<pf::Exception, pf::alloc::SystemError>);
 }
