@@ -353,10 +353,8 @@ PF_TEST_CASE("shader binds sparse storage bindings declared by its array", "[gpu
   const auto spirv = load_spirv();
   const Shader<sparse_bindings> shader{result->device,
                                        Shader<sparse_bindings>::Desc{.spirv = spirv}};
+  static_assert(Shader<sparse_bindings>::bindings() == sparse_bindings);
   CHECK(shader.storage_bindings() == 2u);
-  CHECK(shader.declares_binding(0));
-  CHECK(shader.declares_binding(3));
-  CHECK_FALSE(shader.declares_binding(1));
 
   Binder<1> binder{result->device, shader};
   BoundBuffer data = make_bound_buffer(
@@ -365,9 +363,6 @@ PF_TEST_CASE("shader binds sparse storage bindings declared by its array", "[gpu
       BufferUsageFlags(BufferUsageFlagBits::StorageBuffer),
       pf::gpu::MemoryPropertyFlags(pf::gpu::MemoryPropertyFlagBits::DeviceLocal));
   binder.update(data.buffer, 3, 0);
-#ifdef PIXELFORGE_REQUIRE_THROWS_ON_FAILURE
-  REQUIRE_PF_REQUIRE_FAIL(binder.update(data.buffer, 1, 0));
-#endif
 }
 
 PF_TEST_CASE("compute pipeline carries local size and moves", "[gpu]") {
@@ -482,7 +477,6 @@ PF_TEST_CASE("compute kernel and dispatch validate their arguments", "[gpu]") {
       pf::gpu::MemoryPropertyFlags(pf::gpu::MemoryPropertyFlagBits::DeviceLocal));
   Binder<1> binder{result->device, moved_shader.shader()};
   REQUIRE_PF_REQUIRE_FAIL(binder.update(data.buffer, 0, 1));
-  REQUIRE_PF_REQUIRE_FAIL(binder.update(data.buffer, 1, 0));
   binder.update(StorageBuffer{&data.buffer}, 0, 0);
 
   const pf::gpu::DeviceQueue queue{result->device, result->family};

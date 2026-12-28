@@ -151,16 +151,6 @@ public:
     return Bindings;
   }
 
-  [[nodiscard]] static constexpr bool
-  declares_binding(std::uint32_t binding) PF_NOEXCEPT {
-    for (const auto& entry : Bindings) {
-      if (entry.binding == binding) {
-        return true;
-      }
-    }
-    return false;
-  }
-
   [[nodiscard]] static constexpr std::uint32_t
   storage_bindings() PF_NOEXCEPT {
     return static_cast<std::uint32_t>(Bindings.size());
