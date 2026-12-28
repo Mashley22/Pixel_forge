@@ -87,16 +87,52 @@ public:
    *@brief Create a shader module and its descriptor layout on @p device
    *
    * Storage-buffer bindings are indexed contiguously from 0 up to
-   * storage_bindings - 1 and are visible to desc.type. Compute shaders must
-   * be created through ComputeShader.
+   * storage_bindings - 1 and are visible to desc.type.
    *
-   *@pre @p device is not null, @p desc.spirv is non-empty, desc.type is not
-   * ShaderTypeBits::Compute, storage_bindings is positive and at most
+   *@pre @p device is not null, @p desc.spirv is non-empty, desc.type matches
+   * the SPIR-V module's stage, storage_bindings is positive and at most
    * max_storage_bindings and matches the SPIR-V module's bindings, and
    * @p desc.entry_point is non-empty and shorter than max_entry_point_size
    */
   explicit Shader(const LogicalDevice& device, const Desc& desc)
-    : Shader(device, require_non_compute_(desc), ComputeShaderTag{}) {}
+    : m_device(device.native_handle()), m_type(desc.type),
+      m_storage_bindings(desc.storage_bindings) {
+    PF_REQUIRE(!device.is_null(), "logical device handle is null");
+    PF_REQUIRE(!desc.spirv.empty(), "shader SPIR-V is empty");
+    PF_REQUIRE(desc.storage_bindings > 0 && desc.storage_bindings <= max_storage_bindings,
+               "shader storage binding count is out of range");
+    PF_REQUIRE(!desc.entry_point.empty() &&
+                   desc.entry_point.size() < max_entry_point_size,
+               "shader entry point is empty or too long");
+
+    try {
+      std::copy(desc.entry_point.begin(), desc.entry_point.end(), m_entry_point.begin());
+      const VkShaderModuleCreateInfo create_info{
+          VK_STRUCTURE_TYPE_SHADER_MODULE_CREATE_INFO,
+          nullptr,
+          0,
+          desc.spirv.size_bytes(),
+          desc.spirv.data()};
+      throw_on_failure(vkCreateShaderModule(m_device, &create_info, nullptr, &m_shader));
+
+      const VkShaderStageFlagBits stage = to_native(desc.type);
+      std::array<VkDescriptorSetLayoutBinding, max_storage_bindings> bindings{};
+      for (std::uint32_t i = 0; i < desc.storage_bindings; ++i) {
+        bindings[i] = {i, VK_DESCRIPTOR_TYPE_STORAGE_BUFFER, 1, stage, nullptr};
+      }
+      const VkDescriptorSetLayoutCreateInfo layout_info{
+          VK_STRUCTURE_TYPE_DESCRIPTOR_SET_LAYOUT_CREATE_INFO,
+          nullptr,
+          0,
+          desc.storage_bindings,
+          bindings.data()};
+      throw_on_failure(
+          vkCreateDescriptorSetLayout(m_device, &layout_info, nullptr, &m_set_layout));
+    } catch (...) {
+      destroy_();
+      throw;
+    }
+  }
 
   ~Shader() { destroy_(); }
 
@@ -159,57 +195,6 @@ public:
   }
 
 private:
-  struct ComputeShaderTag {};
-
-  [[nodiscard]] static Desc
-  require_non_compute_(const Desc& desc) {
-    PF_REQUIRE(desc.type != ShaderTypeBits::Compute,
-               "compute shaders must be created via ComputeShader");
-    return desc;
-  }
-
-  Shader(const LogicalDevice& device, const Desc& desc, ComputeShaderTag)
-    : m_device(device.native_handle()), m_type(desc.type),
-      m_storage_bindings(desc.storage_bindings) {
-    PF_REQUIRE(!device.is_null(), "logical device handle is null");
-    PF_REQUIRE(!desc.spirv.empty(), "shader SPIR-V is empty");
-    PF_REQUIRE(desc.storage_bindings > 0 && desc.storage_bindings <= max_storage_bindings,
-               "shader storage binding count is out of range");
-    PF_REQUIRE(!desc.entry_point.empty() &&
-                   desc.entry_point.size() < max_entry_point_size,
-               "shader entry point is empty or too long");
-
-    try {
-      std::copy(desc.entry_point.begin(), desc.entry_point.end(), m_entry_point.begin());
-      const VkShaderModuleCreateInfo create_info{
-          VK_STRUCTURE_TYPE_SHADER_MODULE_CREATE_INFO,
-          nullptr,
-          0,
-          desc.spirv.size_bytes(),
-          desc.spirv.data()};
-      throw_on_failure(vkCreateShaderModule(m_device, &create_info, nullptr, &m_shader));
-
-      const VkShaderStageFlagBits stage = to_native(desc.type);
-      std::array<VkDescriptorSetLayoutBinding, max_storage_bindings> bindings{};
-      for (std::uint32_t i = 0; i < desc.storage_bindings; ++i) {
-        bindings[i] = {i, VK_DESCRIPTOR_TYPE_STORAGE_BUFFER, 1, stage, nullptr};
-      }
-      const VkDescriptorSetLayoutCreateInfo layout_info{
-          VK_STRUCTURE_TYPE_DESCRIPTOR_SET_LAYOUT_CREATE_INFO,
-          nullptr,
-          0,
-          desc.storage_bindings,
-          bindings.data()};
-      throw_on_failure(
-          vkCreateDescriptorSetLayout(m_device, &layout_info, nullptr, &m_set_layout));
-    } catch (...) {
-      destroy_();
-      throw;
-    }
-  }
-
-  friend class ComputeShader;
-
   void
   destroy_() PF_NOEXCEPT {
     if (m_set_layout != VK_NULL_HANDLE) {
@@ -266,8 +251,7 @@ public:
                Shader::Desc{.spirv = desc.spirv,
                             .type = ShaderTypeBits::Compute,
                             .storage_bindings = desc.storage_bindings,
-                            .entry_point = desc.entry_point},
-               Shader::ComputeShaderTag{}) {}
+                            .entry_point = desc.entry_point}) {}
 
   ~ComputeShader() = default;
 
