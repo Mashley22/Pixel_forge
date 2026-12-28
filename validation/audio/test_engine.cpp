@@ -738,7 +738,7 @@ PF_TEST_CASE("AudioThreadContext Play starts at a non-zero frame and defaults to
   CHECK(slot->status(h.ids[0].epoch) == SoundStatus::Playing);
   check_active_list(h.ctx, h.pool, {0U});
 
-  std::array<std::byte, StereoF32::size_in_bytes * 3U> first_bytes{};
+  alignas(StereoF32) std::array<std::byte, StereoF32::size_in_bytes * 3U> first_bytes{};
   h.ctx.mix_all(h.pool, format, pf::Buffer::from(first_bytes));
   const auto* const first = pf::pointer_cast<const StereoF32*>(first_bytes.data());
   for (std::size_t i = 0; i < 3U; ++i)
@@ -750,7 +750,7 @@ PF_TEST_CASE("AudioThreadContext Play starts at a non-zero frame and defaults to
   h.play(0U, 0U);
   CHECK(slot->voice.current_frame == 6U);
 
-  std::array<std::byte, StereoF32::size_in_bytes * 3U> tail_bytes{};
+  alignas(StereoF32) std::array<std::byte, StereoF32::size_in_bytes * 3U> tail_bytes{};
   tail_bytes.fill(std::byte{0xFF});
   h.ctx.mix_all(h.pool, format, pf::Buffer::from(tail_bytes));
   const auto* const tail = pf::pointer_cast<const StereoF32*>(tail_bytes.data());
@@ -765,7 +765,7 @@ PF_TEST_CASE("AudioThreadContext Play starts at a non-zero frame and defaults to
   CHECK(slot->voice.current_frame == 0U);
   CHECK(slot->status(h.ids[0].epoch) == SoundStatus::Playing);
   check_active_list(h.ctx, h.pool, {0U});
-  std::array<std::byte, StereoF32::size_in_bytes> zero_bytes{};
+  alignas(StereoF32) std::array<std::byte, StereoF32::size_in_bytes> zero_bytes{};
   zero_bytes.fill(std::byte{0xFF});
   h.ctx.mix_all(h.pool, format, pf::Buffer::from(zero_bytes));
   CHECK(pf::pointer_cast<const StereoF32*>(zero_bytes.data())[0] == src[0]);
@@ -787,7 +787,7 @@ PF_TEST_CASE("AudioThreadContext Play honors start_frame for looping voices",
     CHECK(slot->is_playing());
     check_active_list(h.ctx, h.pool, {0U});
 
-    std::array<std::byte, StereoF32::size_in_bytes * 5U> bytes{};
+    alignas(StereoF32) std::array<std::byte, StereoF32::size_in_bytes * 5U> bytes{};
     h.ctx.mix_all(h.pool, format, pf::Buffer::from(bytes));
     const auto* const output = pf::pointer_cast<const StereoF32*>(bytes.data());
     const std::size_t offset =
@@ -816,7 +816,7 @@ PF_TEST_CASE("AudioThreadContext Play stops non-looping voices past frame_count"
     CHECK(slot->is_playing());
     check_active_list(h.ctx, h.pool, {0U});
 
-    std::array<std::byte, StereoF32::size_in_bytes * 2U> bytes{};
+    alignas(StereoF32) std::array<std::byte, StereoF32::size_in_bytes * 2U> bytes{};
     bytes.fill(std::byte{0xFF});
     h.ctx.mix_all(h.pool, format, pf::Buffer::from(bytes));
     const auto* const output = pf::pointer_cast<const StereoF32*>(bytes.data());
@@ -1102,7 +1102,7 @@ PF_TEST_CASE("AudioThreadContext mix_all plays every active voice from silence",
   write_frames(active_slot(h.pool, 1U),
                std::array<StereoF32, 1>{StereoF32{{{-0.3F, 0.3F}}}});
 
-  std::array<std::byte, StereoF32::size_in_bytes * 2U> output_bytes;
+  alignas(StereoF32) std::array<std::byte, StereoF32::size_in_bytes * 2U> output_bytes;
   output_bytes.fill(std::byte{0xFF});
   const PcmFormat format{.type = PcmFormat::Type::F32, .channels = 2U};
   h.ctx.mix_all(h.pool, format, pf::Buffer::from(output_bytes));
@@ -1129,7 +1129,7 @@ PF_TEST_CASE("AudioThreadContext mix_all initializes U8 silence and mixes S16 fr
       pf::pointer_cast<StereoS16*>(active_slot(h.pool, 2U)->voice.data);
   data[0] = StereoS16{{{1000, -1000}}};
 
-  std::array<std::byte, StereoS16::size_in_bytes * 2U> s16_bytes;
+  alignas(StereoS16) std::array<std::byte, StereoS16::size_in_bytes * 2U> s16_bytes;
   s16_bytes.fill(std::byte{0xFF});
   const PcmFormat s16{.type = PcmFormat::Type::S16, .channels = 2U};
   h.ctx.mix_all(h.pool, s16, pf::Buffer::from(s16_bytes));
