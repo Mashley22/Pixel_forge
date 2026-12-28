@@ -19,13 +19,13 @@ import PixelForge.core;
 import PixelForge.gpu_test_helpers;
 
 using pf::RequireFail;
+using pf::gpu::Binder;
 using pf::gpu::Buffer;
 using pf::gpu::BufferUsageFlagBits;
 using pf::gpu::BufferUsageFlags;
 using pf::gpu::CommandDispatcher;
 using pf::gpu::ComputePipeline;
 using pf::gpu::ComputeShader;
-using pf::gpu::DescriptorDispatcher;
 using pf::gpu::download;
 using pf::gpu::GroupCount;
 using pf::gpu::GroupSize;
@@ -159,11 +159,11 @@ PF_TEST_CASE("compute kernel doubles a storage buffer", "[gpu]") {
   CHECK(upload_ticket == 1);
   upload_staging.buffer.unmap();
 
-  DescriptorDispatcher<1> descriptors{result->device, shader};
-  descriptors.update(data.buffer, 0, 0);
+  Binder<1> binder{result->device, shader.shader()};
+  binder.update(data.buffer, 0, 0);
 
   const auto dispatch_ticket = pf::gpu::dispatch_compute(
-      dispatcher, signal, pipeline, descriptors, data.buffer, GroupCount{});
+      dispatcher, signal, pipeline, binder, data.buffer, GroupCount{});
   CHECK(dispatch_ticket == 2);
 
   (void) download_staging.buffer.map();
@@ -180,10 +180,10 @@ PF_TEST_CASE("compute kernel doubles a storage buffer", "[gpu]") {
     CHECK(output[i] == input[i] * 2u);
   }
 
-  descriptors.reset();
-  descriptors.update(data.buffer, 0, 0);
+  binder.reset();
+  binder.update(data.buffer, 0, 0);
   const auto repeat_ticket = pf::gpu::dispatch_compute(
-      dispatcher, signal, pipeline, descriptors, data.buffer, GroupCount{});
+      dispatcher, signal, pipeline, binder, data.buffer, GroupCount{});
   CHECK(repeat_ticket == 4);
   (void) download_staging.buffer.map();
   const auto readback_ticket =
@@ -269,12 +269,12 @@ PF_TEST_CASE("3D compute dispatch doubles a storage buffer", "[gpu]") {
                 pf::BufferView::from(std::as_bytes(std::span{input})));
   upload_staging.buffer.unmap();
 
-  DescriptorDispatcher<1> descriptors{result->device, shader};
-  descriptors.update(data.buffer, 0, 0);
+  Binder<1> binder{result->device, shader.shader()};
+  binder.update(data.buffer, 0, 0);
   (void) pf::gpu::dispatch_compute(dispatcher,
                                    signal,
                                    pipeline,
-                                   descriptors,
+                                   binder,
                                    data.buffer,
                                    GroupCount{.x = 2, .y = 3, .z = 2});
 
@@ -345,8 +345,8 @@ PF_TEST_CASE("basic shader carries stage without local size", "[gpu]") {
   CHECK(moved.type() == ShaderTypeBits::Fragment);
   CHECK(moved.storage_bindings() == 2u);
 
-  DescriptorDispatcher<1> descriptors{result->device, moved};
-  CHECK_FALSE(descriptors.is_null());
+  Binder<1> binder{result->device, moved};
+  CHECK_FALSE(binder.is_null());
 }
 
 PF_TEST_CASE("shader accepts compute stage", "[gpu]") {
@@ -474,7 +474,7 @@ PF_TEST_CASE("compute kernel and dispatch validate their arguments", "[gpu]") {
   CHECK(shader.local_size().y == 1u);
   CHECK(shader.local_size().z == 1u);
   REQUIRE_PF_REQUIRE_FAIL((ComputePipeline{result->device, shader}));
-  REQUIRE_PF_REQUIRE_FAIL((DescriptorDispatcher<1>{result->device, shader}));
+  REQUIRE_PF_REQUIRE_FAIL((Binder<1>{result->device, shader.shader()}));
 
   constexpr auto usage = BufferUsageFlags(BufferUsageFlagBits::StorageBuffer) |
                          BufferUsageFlags(BufferUsageFlagBits::TransferSrc) |
@@ -484,27 +484,23 @@ PF_TEST_CASE("compute kernel and dispatch validate their arguments", "[gpu]") {
       256,
       usage,
       pf::gpu::MemoryPropertyFlags(pf::gpu::MemoryPropertyFlagBits::DeviceLocal));
-  DescriptorDispatcher<1> descriptors{result->device, moved_shader};
-  REQUIRE_PF_REQUIRE_FAIL(descriptors.update(data.buffer, 0, 1));
-  REQUIRE_PF_REQUIRE_FAIL(descriptors.update(data.buffer, 1, 0));
-  descriptors.update(data.buffer, 0, 0);
+  Binder<1> binder{result->device, moved_shader.shader()};
+  REQUIRE_PF_REQUIRE_FAIL(binder.update(data.buffer, 0, 1));
+  REQUIRE_PF_REQUIRE_FAIL(binder.update(data.buffer, 1, 0));
+  binder.update(data.buffer, 0, 0);
 
   const pf::gpu::DeviceQueue queue{result->device, result->family};
   CommandDispatcher dispatcher{result->device, queue};
   TimelineSemaphore signal{result->device};
 
   REQUIRE_PF_REQUIRE_FAIL(pf::gpu::dispatch_compute(
-      dispatcher, signal, pipeline, descriptors, data.buffer, GroupCount{.x = 0}));
+      dispatcher, signal, pipeline, binder, data.buffer, GroupCount{.x = 0}));
+  REQUIRE_PF_REQUIRE_FAIL(pf::gpu::dispatch_compute(
+      dispatcher, signal, pipeline, binder, data.buffer, GroupCount{.x = 1, .y = 0}));
   REQUIRE_PF_REQUIRE_FAIL(pf::gpu::dispatch_compute(dispatcher,
                                                     signal,
                                                     pipeline,
-                                                    descriptors,
-                                                    data.buffer,
-                                                    GroupCount{.x = 1, .y = 0}));
-  REQUIRE_PF_REQUIRE_FAIL(pf::gpu::dispatch_compute(dispatcher,
-                                                    signal,
-                                                    pipeline,
-                                                    descriptors,
+                                                    binder,
                                                     data.buffer,
                                                     GroupCount{.x = 1, .y = 1, .z = 0}));
 }
