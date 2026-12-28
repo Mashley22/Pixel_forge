@@ -140,6 +140,11 @@ add_executable(test_storage_buffer
   test_storage_buffer.cpp
 )
 
+target_compile_definitions(test_storage_buffer
+  PRIVATE
+    PF_GPU_COMPUTE_SHADER_PATH="${CMAKE_CURRENT_SOURCE_DIR}/kernels/double_buffer.spv"
+)
+
 add_gpu_unit_test(test_storage_buffer)
 
 add_gpu_unit_test(test_compute)

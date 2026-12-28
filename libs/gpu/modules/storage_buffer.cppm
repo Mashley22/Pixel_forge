@@ -20,14 +20,14 @@ class StorageBuffer {
 public:
   constexpr StorageBuffer() PF_NOEXCEPT = default;
 
-  explicit constexpr StorageBuffer(PF_LIFETIMEBOUND Buffer* buffer,
+  explicit constexpr StorageBuffer(PF_LIFETIMEBOUND const Buffer* buffer,
                                    std::uint64_t size_bytes = VK_WHOLE_SIZE,
                                    std::uint64_t offset_bytes = 0) PF_NOEXCEPT
     : m_buffer(buffer),
       m_size_bytes(size_bytes),
       m_offset_bytes(offset_bytes) {}
 
-  [[nodiscard]] constexpr Buffer*
+  [[nodiscard]] constexpr const Buffer*
   buffer() const PF_NOEXCEPT {
     return m_buffer;
   }
@@ -48,7 +48,7 @@ public:
   }
 
 private:
-  Buffer* m_buffer{nullptr};
+  const Buffer* m_buffer{nullptr};
   std::uint64_t m_size_bytes{0};
   std::uint64_t m_offset_bytes{0};
 };
