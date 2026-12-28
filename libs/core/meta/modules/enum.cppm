@@ -38,6 +38,9 @@ public:
   constexpr explicit Flag(BitEnumT bit) PF_NOEXCEPT
     : m_val(static_cast<underlying_t>(bit)) {};
 
+  // Public so Flag remains a structural type for non-type template arguments.
+  underlying_t m_val;
+
   /**
    *@brief The raw underlying bit pattern
    */
@@ -155,8 +158,6 @@ public:
   }
 
 private:
-  underlying_t m_val;
-
   [[nodiscard]]
   static constexpr underlying_t
   cast(BitEnumT val) PF_NOEXCEPT {

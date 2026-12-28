@@ -18,6 +18,8 @@ import PixelForge.core;
 import PixelForge.gpu_test_helpers;
 
 using pf::RequireFail;
+using pf::gpu::AccessFlagBits;
+using pf::gpu::AccessFlags;
 using pf::gpu::Binder;
 using pf::gpu::Buffer;
 using pf::gpu::BufferUsageFlagBits;
@@ -31,6 +33,7 @@ using pf::gpu::GroupSize;
 using pf::gpu::Pipeline;
 using pf::gpu::Shader;
 using pf::gpu::StorageBuffer;
+using pf::gpu::StorageBufferBinding;
 using pf::gpu::TimelineSemaphore;
 using pf::gpu::upload;
 using pf::gpu_test_helpers::atom_align_up;
@@ -55,6 +58,20 @@ load_spirv(const char* path = PF_GPU_COMPUTE_SHADER_PATH) {
   file.read(reinterpret_cast<char*>(spirv.data()), size);
   return spirv;
 }
+
+inline constexpr std::array<StorageBufferBinding, 2> two_bindings{
+    StorageBufferBinding{.set = 0, .binding = 0},
+    StorageBufferBinding{.set = 0, .binding = 1}};
+
+inline constexpr std::array<StorageBufferBinding, 2> sparse_bindings{
+    StorageBufferBinding{.set = 0, .binding = 0},
+    StorageBufferBinding{.set = 0,
+                         .binding = 3,
+                         .flags = AccessFlags(AccessFlagBits::Read) |
+                                  AccessFlags(AccessFlagBits::Write)}};
+
+static_assert(pf::gpu::ShaderBindings_c<decltype(two_bindings)>);
+static_assert(!pf::gpu::ShaderBindings_c<std::uint32_t>);
 
 struct BoundBuffer {
   pf::gpu::Reservation memory;
@@ -302,21 +319,50 @@ PF_TEST_CASE("basic shader carries storage bindings without local size", "[gpu]"
   }
 
   const auto spirv = load_spirv();
-  Shader<2> shader{result->device, Shader<2>::Desc{.spirv = spirv}};
-  static_assert(Shader<2>::storage_bindings() == 2u);
-  static_assert(ComputeShader<2>::storage_bindings() == 2u);
+  Shader<two_bindings> shader{result->device, Shader<two_bindings>::Desc{.spirv = spirv}};
+  static_assert(Shader<two_bindings>::storage_bindings() == 2u);
+  static_assert(ComputeShader<two_bindings>::storage_bindings() == 2u);
+  static_assert(Shader<two_bindings>::bindings() == two_bindings);
   CHECK_FALSE(shader.is_null());
   CHECK(shader.storage_bindings() == 2u);
   CHECK(std::string_view{shader.entry_point()} == "main");
   CHECK(shader.native_module() != VK_NULL_HANDLE);
   CHECK(shader.native_descriptor_layout() != VK_NULL_HANDLE);
 
-  Shader<2> moved{std::move(shader)};
+  Shader<two_bindings> moved{std::move(shader)};
   CHECK(shader.is_null());
   CHECK(moved.storage_bindings() == 2u);
 
   Binder<1> binder{result->device, moved};
   CHECK_FALSE(binder.is_null());
+}
+
+PF_TEST_CASE("shader binds sparse storage bindings declared by its array", "[gpu]") {
+  if (!loader_available()) {
+    SKIP("no vulkan loader present");
+  }
+  pf::gpu::LoaderGuard guard;
+
+  auto instance = make_instance();
+  REQUIRE(instance.has_value());
+  const auto result = make_logical_device(*instance);
+  if (!result.has_value()) {
+    SKIP("no compute-capable vulkan device present");
+  }
+
+  const auto spirv = load_spirv();
+  const Shader<sparse_bindings> shader{result->device,
+                                       Shader<sparse_bindings>::Desc{.spirv = spirv}};
+  static_assert(Shader<sparse_bindings>::bindings() == sparse_bindings);
+  CHECK(shader.storage_bindings() == 2u);
+
+  Binder<1> binder{result->device, shader};
+  BoundBuffer data = make_bound_buffer(
+      result->device,
+      256,
+      BufferUsageFlags(BufferUsageFlagBits::StorageBuffer),
+      pf::gpu::MemoryPropertyFlags(pf::gpu::MemoryPropertyFlagBits::DeviceLocal));
+  binder.update(data.buffer, 3, 0);
 }
 
 PF_TEST_CASE("compute pipeline carries local size and moves", "[gpu]") {
@@ -431,7 +477,6 @@ PF_TEST_CASE("compute kernel and dispatch validate their arguments", "[gpu]") {
       pf::gpu::MemoryPropertyFlags(pf::gpu::MemoryPropertyFlagBits::DeviceLocal));
   Binder<1> binder{result->device, moved_shader.shader()};
   REQUIRE_PF_REQUIRE_FAIL(binder.update(data.buffer, 0, 1));
-  REQUIRE_PF_REQUIRE_FAIL(binder.update(data.buffer, 1, 0));
   binder.update(StorageBuffer{&data.buffer}, 0, 0);
 
   const pf::gpu::DeviceQueue queue{result->device, result->family};
