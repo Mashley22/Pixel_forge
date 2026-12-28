@@ -36,9 +36,10 @@ public:
    *
    *@pre @p device is not null and @p shader is not null
    */
-  explicit Binder(const LogicalDevice& device, const Shader& shader)
+  template <std::uint32_t Bindings>
+  explicit Binder(const LogicalDevice& device, const Shader<Bindings>& shader)
     : m_device(device.native_handle()), m_layout(shader.native_descriptor_layout()),
-      m_storage_bindings(shader.storage_bindings()) {
+      m_storage_bindings(Bindings) {
     PF_REQUIRE(!device.is_null(), "logical device handle is null");
     PF_REQUIRE(!shader.is_null(), "shader handle is null");
 

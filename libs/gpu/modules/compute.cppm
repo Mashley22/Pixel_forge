@@ -46,12 +46,12 @@ struct GroupCount {
  * Holds a Shader and the local size declared by the SPIR-V module. Moves
  * with the underlying shader.
  */
+template <std::uint32_t StorageBindings = 1>
 class ComputeShader {
 public:
   struct Desc {
     std::span<const std::uint32_t> spirv;
     GroupSize local_size{};
-    std::uint32_t storage_bindings{1};
     std::string_view entry_point{"main"};
   };
 
@@ -64,9 +64,7 @@ public:
   explicit ComputeShader(const LogicalDevice& device, const Desc& desc)
     : m_local_size(checked_local_size_(desc.local_size)),
       m_shader(device,
-               Shader::Desc{.spirv = desc.spirv,
-                            .storage_bindings = desc.storage_bindings,
-                            .entry_point = desc.entry_point}) {}
+               shader_desc{.spirv = desc.spirv, .entry_point = desc.entry_point}) {}
 
   ~ComputeShader() = default;
 
@@ -89,7 +87,7 @@ public:
     return *this;
   }
 
-  [[nodiscard]] constexpr const Shader&
+  [[nodiscard]] constexpr const Shader<StorageBindings>&
   shader() const PF_NOEXCEPT {
     return m_shader;
   }
@@ -114,9 +112,9 @@ public:
     return m_local_size;
   }
 
-  [[nodiscard]] constexpr std::uint32_t
-  storage_bindings() const PF_NOEXCEPT {
-    return m_shader.storage_bindings();
+  [[nodiscard]] static constexpr std::uint32_t
+  storage_bindings() PF_NOEXCEPT {
+    return StorageBindings;
   }
 
   [[nodiscard]] constexpr bool
@@ -125,6 +123,8 @@ public:
   }
 
 private:
+  using shader_desc = typename Shader<StorageBindings>::Desc;
+
   [[nodiscard]] static GroupSize
   checked_local_size_(GroupSize size) {
     PF_REQUIRE(size.x > 0 && size.y > 0 && size.z > 0, "shader local size is zero");
@@ -132,7 +132,7 @@ private:
   }
 
   GroupSize m_local_size{};
-  Shader m_shader;
+  Shader<StorageBindings> m_shader;
 };
 
 /**
@@ -148,7 +148,9 @@ public:
    *
    *@pre @p device is not null, @p shader is not null
    */
-  explicit ComputePipeline(const LogicalDevice& device, const ComputeShader& shader)
+  template <std::uint32_t StorageBindings>
+  explicit ComputePipeline(const LogicalDevice& device,
+                           const ComputeShader<StorageBindings>& shader)
     : m_local_size(shader.local_size()), m_pipeline(make_pipeline_(device, shader)) {}
 
   ~ComputePipeline() = default;
@@ -199,8 +201,10 @@ public:
   }
 
 private:
+  template <std::uint32_t StorageBindings>
   [[nodiscard]] static Pipeline
-  make_pipeline_(const LogicalDevice& device, const ComputeShader& shader) {
+  make_pipeline_(const LogicalDevice& device,
+                 const ComputeShader<StorageBindings>& shader) {
     PF_REQUIRE(!device.is_null(), "logical device handle is null");
     PF_REQUIRE(!shader.is_null(), "shader handle is null");
 
