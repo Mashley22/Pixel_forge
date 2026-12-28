@@ -1348,22 +1348,24 @@ PF_TEST_CASE("Engine destruction stops active voices and discards pending comman
   }
 }
 
-PF_TEST_CASE("Engine stream queue is disabled by default", "[audio][Engine][stream]") {
+PF_TEST_CASE("Engine requires a valid stream capacity", "[audio][Engine][stream]") {
   const EngineConfig config = make_engine_config();
   const pf::BufferSpec spec = Engine::buffer_spec(config);
+  CHECK(spec.alignment == static_cast<std::size_t>(PF_CACHE_LINE_SIZE));
+  CHECK(spec.size > 0U);
+
+  for (std::size_t invalid : {std::size_t{0}, std::size_t{1}, std::size_t{3}}) {
+    EngineConfig bad = config;
+    bad.stream_capacity = invalid;
+    REQUIRE_PF_REQUIRE_FAIL(Engine::buffer_spec(bad));
+  }
+
   EngineStorage storage(spec);
   Engine engine(config, storage.buffer());
-  CHECK(engine.stream_queue() == nullptr);
+  CHECK(engine.stream_queue().capacity() == config.stream_capacity);
   CHECK_FALSE(engine.take_stream_refill());
-
-  EngineConfig stream_config = config;
-  stream_config.stream_capacity = 4U;
-  const pf::BufferSpec stream_spec = Engine::buffer_spec(stream_config);
-  CHECK(stream_spec.alignment == spec.alignment);
-  CHECK(stream_spec.size > spec.size);
-  EngineStorage stream_storage(stream_spec);
   REQUIRE_PF_REQUIRE_FAIL(
-      Engine(stream_config, pf::Buffer::from(stream_storage.buffer().data, spec.size)));
+      Engine(config, pf::Buffer::from(storage.buffer().data, spec.size - 1U)));
 }
 
 PF_TEST_CASE("Engine mixes stream chunks alongside voices and signals refill",
@@ -1376,20 +1378,19 @@ PF_TEST_CASE("Engine mixes stream chunks alongside voices and signals refill",
 
   EngineStorage storage(Engine::buffer_spec(config));
   Engine engine(config, storage.buffer());
-  auto* const queue = engine.stream_queue();
-  REQUIRE(queue != nullptr);
-  CHECK(queue->capacity() == config.stream_capacity);
-  CHECK(queue->frames_per_chunk() == config.stream_frames_per_chunk);
+  auto& queue = engine.stream_queue();
+  CHECK(queue.capacity() == config.stream_capacity);
+  CHECK(queue.frames_per_chunk() == config.stream_frames_per_chunk);
   CHECK_FALSE(engine.take_stream_refill());
 
-  auto slot = queue->make_slot();
+  auto slot = queue.make_slot();
   slot.descriptor.source_frame = 0U;
   slot.descriptor.frame_count = 4U;
   const auto frames = slot.frame_span<PcmFormat::Type::F32, 2>(4U);
   for (std::size_t i = 0; i < 4U; ++i) {
     frames[i] = {0.25F + static_cast<float>(i) * 0.1F, -0.25F};
   }
-  REQUIRE(queue->try_push(slot));
+  REQUIRE(queue.try_push(slot));
 
   const SoundId id = engine.acquire();
   REQUIRE(!id.is_null());
@@ -1450,7 +1451,6 @@ PF_TEST_CASE("Engine rejects invalid stream configuration and handles empty call
   EngineStorage storage(Engine::buffer_spec(valid));
   Engine engine(valid, storage.buffer());
   Engine::audio_callback_for_test()(DeviceHandle{nullptr}, nullptr, nullptr, 0U, &engine);
-  CHECK(engine.stream_queue() != nullptr);
 }
 
 PF_TEST_CASE("Engine applies global gain to stream chunks", "[audio][Engine][stream]") {
@@ -1459,19 +1459,18 @@ PF_TEST_CASE("Engine applies global gain to stream chunks", "[audio][Engine][str
   config.stream_frames_per_chunk = 2U;
   EngineStorage storage(Engine::buffer_spec(config));
   Engine engine(config, storage.buffer());
-  auto* const queue = engine.stream_queue();
-  REQUIRE(queue != nullptr);
+  auto& queue = engine.stream_queue();
 
   Command gain = make_command(CommandType::SetGlobalGain, SoundId{});
   gain.set_global_gain.gain = 0.5F;
   REQUIRE(engine.submit_command(gain));
 
-  auto slot = queue->make_slot();
+  auto slot = queue.make_slot();
   slot.descriptor.frame_count = 2U;
   for (auto& frame : slot.frame_span<PcmFormat::Type::F32, 2>(2U)) {
     frame = StereoF32{{{0.8F, -0.8F}}};
   }
-  REQUIRE(queue->try_push(slot));
+  REQUIRE(queue.try_push(slot));
 
   alignas(PF_CACHE_LINE_SIZE) std::array<std::byte, StereoF32::size_in_bytes * 2U>
       output_bytes{};
@@ -1494,15 +1493,14 @@ PF_TEST_CASE("Engine stream producer and callback run concurrently",
   config.stream_frames_per_chunk = frames_per_chunk;
   EngineStorage storage(Engine::buffer_spec(config));
   Engine engine(config, storage.buffer());
-  auto* const queue = engine.stream_queue();
-  REQUIRE(queue != nullptr);
+  auto& queue = engine.stream_queue();
 
   std::thread producer([&] {
     for (std::uint32_t chunk = 0; chunk < total_chunks;) {
-      const std::uint64_t generation = queue->refill_generation();
-      auto slot = queue->make_slot();
-      if (queue->full()) {
-        while (queue->refill_generation() == generation)
+      const std::uint64_t generation = queue.refill_generation();
+      auto slot = queue.make_slot();
+      if (queue.full()) {
+        while (queue.refill_generation() == generation)
           std::this_thread::yield();
         continue;
       }
@@ -1513,7 +1511,7 @@ PF_TEST_CASE("Engine stream producer and callback run concurrently",
         const float value = static_cast<float>(chunk) * 0.005F;
         frames[i] = {value, value};
       }
-      if (queue->try_push(slot)) ++chunk;
+      if (queue.try_push(slot)) ++chunk;
     }
   });
 

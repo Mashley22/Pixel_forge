@@ -44,11 +44,8 @@ static_assert(std::is_trivially_copyable_v<PcmChunkDescriptor>);
  * publishes it with try_push(); clear() bumps the epoch so in-flight writes
  * from before invalidation are discarded by try_pop().
  *
- * Templated so atomic operations are instantiated in the consuming translation
- * unit, where TSAN can instrument them.
  */
-template <typename = void>
-class SPSCPcmChunkQueueImpl {
+class SPSCPcmChunkQueue {
 public:
   static constexpr std::size_t max_chunk_bytes = 8192;
 
@@ -109,10 +106,10 @@ public:
     return {.size = capacity * sizeof(ChunkSlot), .alignment = alignment};
   }
 
-  SPSCPcmChunkQueueImpl(Buffer storage,
-                        std::size_t capacity,
-                        std::size_t frames_per_chunk,
-                        std::size_t frame_bytes) PF_NOEXCEPT
+  SPSCPcmChunkQueue(Buffer storage,
+                    std::size_t capacity,
+                    std::size_t frames_per_chunk,
+                    std::size_t frame_bytes) PF_NOEXCEPT
     : m_chunks({.data = storage.data, .size = checked_capacity(storage, capacity)}),
       m_frames_per_chunk(frames_per_chunk),
       m_frame_bytes(frame_bytes) {
@@ -123,10 +120,10 @@ public:
                "PCM chunk exceeds max_chunk_bytes");
   }
 
-  ~SPSCPcmChunkQueueImpl() PF_NOEXCEPT = default;
+  ~SPSCPcmChunkQueue() PF_NOEXCEPT = default;
 
-  PF_DELETE_COPY_CONSTRUCTOR(SPSCPcmChunkQueueImpl);
-  PF_DELETE_MOVE_CONSTRUCTOR(SPSCPcmChunkQueueImpl);
+  PF_DELETE_COPY_CONSTRUCTOR(SPSCPcmChunkQueue);
+  PF_DELETE_MOVE_CONSTRUCTOR(SPSCPcmChunkQueue);
 
   [[nodiscard]] std::size_t
   capacity() const PF_NOEXCEPT {
@@ -256,8 +253,5 @@ private:
   std::size_t m_frames_per_chunk;
   std::size_t m_frame_bytes;
 };
-
-// NOLINTNEXTLINE(readability-identifier-naming)
-using SPSCPcmChunkQueue = SPSCPcmChunkQueueImpl<>;
 
 } // namespace pf::audio
