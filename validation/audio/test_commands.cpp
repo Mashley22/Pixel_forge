@@ -36,7 +36,7 @@ make_command(std::uint64_t seq) {
   command.type =
       all_command_types[static_cast<std::size_t>(seq % all_command_types.size())];
   command.id = SoundId{.slot = static_cast<std::uint32_t>(seq),
-                       .generation = static_cast<std::uint32_t>(seq >> 16U)};
+                       .epoch = static_cast<std::uint32_t>(seq >> 16U)};
   switch (command.type) {
   case CommandType::Play:
     command.play = {.start_frame = seq};
@@ -98,9 +98,9 @@ PF_TEST_CASE("SoundId and Command are trivially copyable", "[audio]") {
 
 PF_TEST_CASE("SoundId::is_null detects invalid sentinels", "[audio]") {
   STATIC_REQUIRE(!SoundId{0U, 1U}.is_null());
-  STATIC_REQUIRE(SoundId{SoundId::invalid_slot, SoundId::invalid_generation}.is_null());
+  STATIC_REQUIRE(SoundId{SoundId::invalid_slot, SoundId::invalid_epoch}.is_null());
   STATIC_REQUIRE(SoundId{SoundId::invalid_slot, 1U}.is_null());
-  STATIC_REQUIRE(SoundId{0U, SoundId::invalid_generation}.is_null());
+  STATIC_REQUIRE(SoundId{0U, SoundId::invalid_epoch}.is_null());
 }
 
 PF_TEST_CASE("command ring preserves FIFO order and payload across wraps", "[audio]") {

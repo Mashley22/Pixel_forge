@@ -27,18 +27,17 @@ import :device;
 namespace pf::audio {
 
 [[nodiscard]] constexpr std::uint32_t
-next_generation(std::uint32_t generation) PF_NOEXCEPT {
-  return generation >= SoundId::invalid_generation - 1U ? 1U : generation + 1U;
+next_epoch(std::uint32_t epoch) PF_NOEXCEPT {
+  return epoch >= SoundId::invalid_epoch - 1U ? 1U : epoch + 1U;
 }
 
-static_assert(next_generation(SoundId::invalid_generation - 1U) !=
-              SoundId::invalid_generation);
+static_assert(next_epoch(SoundId::invalid_epoch - 1U) != SoundId::invalid_epoch);
 
 /**
- *@brief Per-slot generation and audio-thread playback marker
+ *@brief Per-slot epoch and audio-thread playback marker
  *
  * Registration is tracked by VoicePool's free list; Ticket only bumps the
- * generation on registration and tracks whether the audio thread owns the slot.
+ * epoch on registration and tracks whether the audio thread owns the slot.
  */
 PF_TEST_EXPORT
 class Ticket {
@@ -52,43 +51,42 @@ public:
   }
 
   [[nodiscard]] SoundStatus
-  status(std::uint32_t expected_generation) const PF_NOEXCEPT {
+  status(std::uint32_t expected_epoch) const PF_NOEXCEPT {
     const std::uint64_t ticket = m_ticket.load(std::memory_order::acquire);
-    if (generation_of(ticket) != expected_generation) return SoundStatus::Expired;
+    if (epoch_of(ticket) != expected_epoch) return SoundStatus::Expired;
     return is_playing_val(ticket) ? SoundStatus::Playing : SoundStatus::NotPlaying;
   }
 
   /**
-   *@brief Bump the generation for a new registration; requires the slot is not playing
+   *@brief Bump the epoch for a new registration; requires the slot is not playing
    *
-   * Returns SoundId::invalid_generation if the ticket changed concurrently.
+   * Returns SoundId::invalid_epoch if the ticket changed concurrently.
    */
   std::uint32_t
   try_acquire() PF_NOEXCEPT {
     std::uint64_t ticket = m_ticket.load(std::memory_order::acquire);
     PF_REQUIRE(!is_playing_val(ticket));
-    std::uint64_t old_generation = generation_of(ticket);
-    std::uint32_t new_generation =
-        next_generation(static_cast<std::uint32_t>(old_generation));
+    std::uint64_t old_epoch = epoch_of(ticket);
+    std::uint32_t new_epoch = next_epoch(static_cast<std::uint32_t>(old_epoch));
 
-    if (m_ticket.compare_exchange_strong(old_generation,
-                                         static_cast<std::uint64_t>(new_generation),
+    if (m_ticket.compare_exchange_strong(old_epoch,
+                                         static_cast<std::uint64_t>(new_epoch),
                                          std::memory_order::acq_rel,
                                          std::memory_order::acquire)) {
-      return new_generation;
+      return new_epoch;
     }
-    return SoundId::invalid_generation;
+    return SoundId::invalid_epoch;
   }
 
   /**
-   *@brief Bump the generation on release if not playing and generation matches
+   *@brief Bump the epoch on release if not playing and epoch matches
    */
   [[nodiscard]] bool
-  release(std::uint32_t expected_generation) PF_NOEXCEPT {
-    std::uint64_t expected = expected_generation;
+  release(std::uint32_t expected_epoch) PF_NOEXCEPT {
+    std::uint64_t expected = expected_epoch;
     return m_ticket.compare_exchange_strong(
         expected,
-        static_cast<std::uint64_t>(next_generation(expected_generation)),
+        static_cast<std::uint64_t>(next_epoch(expected_epoch)),
         std::memory_order::acq_rel,
         std::memory_order::acquire);
   }
@@ -123,8 +121,8 @@ public:
   }
 
   [[nodiscard]] std::uint32_t
-  generation() const PF_NOEXCEPT {
-    return generation_of(m_ticket.load(std::memory_order::acquire));
+  epoch() const PF_NOEXCEPT {
+    return epoch_of(m_ticket.load(std::memory_order::acquire));
   }
 
 private:
@@ -146,7 +144,7 @@ private:
   }
 
   [[nodiscard]] static constexpr std::uint32_t
-  generation_of(std::uint64_t ticket) PF_NOEXCEPT {
+  epoch_of(std::uint64_t ticket) PF_NOEXCEPT {
     return static_cast<std::uint32_t>(ticket);
   }
 
@@ -249,8 +247,7 @@ public:
     for (;;) {
       const std::uint32_t index = index_of(head);
       if (index == SoundId::invalid_slot) {
-        return SoundId{.slot = SoundId::invalid_slot,
-                       .generation = SoundId::invalid_generation};
+        return SoundId{.slot = SoundId::invalid_slot, .epoch = SoundId::invalid_epoch};
       }
 
       const std::uint32_t next =
@@ -258,12 +255,12 @@ public:
       const std::uint64_t desired = pack(next, next_tag(tag_of(head)));
 
       if (m_free_head.compare_exchange_weak(head, desired, std::memory_order::acq_rel)) {
-        const std::uint32_t generation = slot_at_(index)->try_acquire();
-        if (generation == SoundId::invalid_generation) {
+        const std::uint32_t epoch = slot_at_(index)->try_acquire();
+        if (epoch == SoundId::invalid_epoch) {
           head = m_free_head.load(std::memory_order::acquire);
           continue;
         }
-        return SoundId{.slot = index, .generation = generation};
+        return SoundId{.slot = index, .epoch = epoch};
       }
     }
   }
@@ -271,12 +268,12 @@ public:
   /**
    *@brief Return a slot to the control-side free list, invalidating stale handles
    *
-   * Fails without pushing the slot if it is playing or @p id.generation is stale.
+   * Fails without pushing the slot if it is playing or @p id.epoch is stale.
    */
   [[nodiscard]] bool
   release(const SoundId& id) PF_NOEXCEPT {
     PF_REQUIRE(id.slot < m_size);
-    if (!slot_at_(id.slot)->release(id.generation)) return false;
+    if (!slot_at_(id.slot)->release(id.epoch)) return false;
 
     push_free_(id.slot);
     return true;
@@ -286,7 +283,7 @@ public:
   slot(const SoundId& id) PF_NOEXCEPT {
     PF_REQUIRE(id.slot < m_size);
     VoiceSlot* slot = slot_at_(id.slot);
-    if (slot->generation() != id.generation) return nullptr;
+    if (slot->epoch() != id.epoch) return nullptr;
 
     return slot;
   }
@@ -295,7 +292,7 @@ public:
   slot(const SoundId& id) const PF_NOEXCEPT {
     PF_REQUIRE(id.slot < m_size);
     const VoiceSlot* const slot = slot_at_(id.slot);
-    if (slot->generation() != id.generation) return nullptr;
+    if (slot->epoch() != id.epoch) return nullptr;
 
     return slot;
   }
@@ -314,7 +311,7 @@ public:
   frame_data(const SoundId& id) PF_NOEXCEPT {
     PF_REQUIRE(id.slot < m_size);
     const VoiceSlot* const voice_slot = slot_at_(id.slot);
-    PF_REQUIRE(voice_slot->generation() == id.generation);
+    PF_REQUIRE(voice_slot->epoch() == id.epoch);
     PF_REQUIRE(!voice_slot->is_playing());
     return {voice_slot->voice.data, frame_bytes_per_slot()};
   }
@@ -687,7 +684,7 @@ public:
   }
 
   /**
-   *@brief Voice properties for @p id; returns nullptr for stale generations
+   *@brief Voice properties for @p id; returns nullptr for stale epochs
    */
   [[nodiscard]] Voice*
   voice(const SoundId& id) PF_NOEXCEPT {
@@ -721,7 +718,7 @@ public:
   SoundStatus
   sound_status(const SoundId& id) const PF_NOEXCEPT {
     PF_REQUIRE(id.slot < m_voice_pool.capacity());
-    return m_voice_pool.slot(id.slot)->status(id.generation);
+    return m_voice_pool.slot(id.slot)->status(id.epoch);
   }
 
   void

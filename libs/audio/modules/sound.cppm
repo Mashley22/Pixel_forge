@@ -194,7 +194,7 @@ public:
 private:
   [[nodiscard]] static constexpr SoundId
   null_id() PF_NOEXCEPT {
-    return {.slot = SoundId::invalid_slot, .generation = SoundId::invalid_generation};
+    return {.slot = SoundId::invalid_slot, .epoch = SoundId::invalid_epoch};
   }
 
   Sound(SoundId id, PF_LIFETIMEBOUND Engine& engine, log::LoggerRef logger) PF_NOEXCEPT

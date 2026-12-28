@@ -13,19 +13,19 @@ import PixelForge.core;
 export namespace pf::audio {
 
 /**
- *@brief Stable handle identifying a voice slot; generation invalidates stale handles
+ *@brief Stable handle identifying a voice slot; epoch invalidates stale handles
  */
 struct SoundId {
   static constexpr std::uint32_t invalid_slot = std::numeric_limits<std::uint32_t>::max();
-  static constexpr std::uint32_t invalid_generation =
+  static constexpr std::uint32_t invalid_epoch =
       std::numeric_limits<std::uint32_t>::max();
 
   std::uint32_t slot{};
-  std::uint32_t generation{};
+  std::uint32_t epoch{};
 
   [[nodiscard]] constexpr bool
   is_null() const PF_NOEXCEPT {
-    return slot == invalid_slot || generation == invalid_generation;
+    return slot == invalid_slot || epoch == invalid_epoch;
   }
 
   bool
