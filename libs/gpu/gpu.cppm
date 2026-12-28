@@ -8,6 +8,7 @@ export import :queue_families;
 export import :device;
 export import :sync;
 export import :memory;
+export import :storage_buffer;
 export import :shader;
 export import :pipeline;
 export import :binder;
