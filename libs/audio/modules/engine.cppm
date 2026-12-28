@@ -907,29 +907,25 @@ private:
           detail::frame_array<frame_type>(output.data, frame_count), frame_count};
       std::size_t written = 0;
       while (written < frames.size()) {
-        if (!m_stream_carry.has_value()) {
+        if (m_stream_carry.descriptor.frame_count == 0) {
           auto slot = m_stream_queue.try_pop();
           if (!slot.has_value()) break;
+          if (slot->descriptor.frame_count == 0) continue;
           m_stream_carry = *slot;
           m_stream_carry_frame = 0;
         }
         const std::size_t available =
-            m_stream_carry->descriptor.frame_count - m_stream_carry_frame;
-        if (available == 0) {
-          m_stream_carry.reset();
-          m_stream_carry_frame = 0;
-          continue;
-        }
+            m_stream_carry.descriptor.frame_count - m_stream_carry_frame;
         const std::size_t count = std::min(frames.size() - written, available);
         const std::span<const frame_type> src =
             m_stream_carry
-                ->frame_span<TFormat, TChannels>(m_stream_carry->descriptor.frame_count)
+                .frame_span<TFormat, TChannels>(m_stream_carry.descriptor.frame_count)
                 .subspan(m_stream_carry_frame, count);
         mix_into(frames.subspan(written, count), src, gain);
         written += count;
         m_stream_carry_frame += static_cast<std::uint32_t>(count);
-        if (m_stream_carry_frame == m_stream_carry->descriptor.frame_count) {
-          m_stream_carry.reset();
+        if (m_stream_carry_frame == m_stream_carry.descriptor.frame_count) {
+          m_stream_carry.descriptor.frame_count = 0;
           m_stream_carry_frame = 0;
         }
       }
@@ -941,7 +937,7 @@ private:
   AudioThreadContext m_audio_trd_ctx;
   VoicePool m_voice_pool;
   SPSCPcmChunkQueue m_stream_queue;
-  std::optional<SPSCPcmChunkQueue::ChunkSlot> m_stream_carry;
+  SPSCPcmChunkQueue::ChunkSlot m_stream_carry{};
   std::uint32_t m_stream_carry_frame{0};
   std::atomic<std::uint64_t> m_stream_refill_seen{0};
   Device m_device;
