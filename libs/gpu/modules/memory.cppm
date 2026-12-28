@@ -5,7 +5,6 @@ module;
 #include <bitset>
 #include <cstddef>
 #include <cstdint>
-#include <cstring>
 #include <optional>
 #include <span>
 
@@ -935,7 +934,7 @@ public:
    *@pre the buffer memory is mapped
    */
   void
-  flush() {
+  flush() const {
     PF_REQUIRE(m_mapped != nullptr, "buffer memory is not mapped");
 
     if ((m_memory_class.flags() &
@@ -959,7 +958,7 @@ public:
    *@pre the buffer memory is mapped
    */
   void
-  invalidate() {
+  invalidate() const {
     PF_REQUIRE(m_mapped != nullptr, "buffer memory is not mapped");
 
     if ((m_memory_class.flags() &
@@ -1026,102 +1025,6 @@ private:
   BufferUsageFlags m_use{BufferUsageFlagBits::None};
   MemoryRequirements m_requirements{};
 };
-
-/**
- *@brief Record and submit a one-shot copy from @p source into @p destination
- *
- * Signals @p signal when the copy completes and returns the issued value
- * without waiting for it.
- *
- *@pre @p dispatcher is not null and no command buffer in it is pending
- * execution, @p signal is not null, @p source was created with TransferSrc
- * usage, @p destination was created with TransferDst usage, and @p size_bytes
- * fits within both buffers
- *@param dispatcher command dispatcher to record and submit the copy with
- *@param signal timeline semaphore the copy signals on completion
- *@param source buffer to read from
- *@param destination buffer to write into
- *@param size_bytes number of bytes to copy from offset zero in both buffers
- *@return value @p signal reaches when the copy completes
- */
-[[nodiscard]] TimelineSemaphore::ticket_t
-copy_buffer(CommandDispatcher<1>& dispatcher,
-            const TimelineSemaphore& signal,
-            const Buffer& source,
-            const Buffer& destination,
-            std::uint64_t size_bytes);
-
-/**
- *@brief Copy @p bytes into a device buffer through @p staging
- *
- * Writes @p bytes into the staging buffer's mapping, then submits one
- * one-shot command buffer from @p dispatcher that copies the staging buffer
- * into @p destination, signaling @p signal at a value issued from it when
- * the copy completes and waiting for that value before returning. Only this
- * submission is waited on, not everything else the queue is running, and
- * the caller may reuse or unmap @p staging as soon as the call returns.
- * The caller owns @p staging and its backing memory and may reuse them
- * across calls.
- *
- *@pre @p dispatcher is not null and no command buffer in it is pending
- * execution, @p signal is not null, @p staging is not null, is host mapped,
- * was created with TransferSrc usage, and is at least as large as @p bytes,
- * @p destination is not null, has bound memory covering its size, and was
- * created with TransferDst usage, and @p bytes is non-empty and no larger
- * than the destination buffer
- *@param dispatcher command dispatcher to record and submit the staging copy
- * with
- *@param signal timeline semaphore the copy signals on completion
- *@param staging caller-owned, host-mapped staging buffer to write @p bytes
- * into
- *@param destination device buffer to write into
- *@param bytes payload to copy into @p destination
- *@return value @p signal reached when the copy completed; it is already
- *         reached when the call returns, and waiting on it again is
- *         immediate
- */
-[[nodiscard]] TimelineSemaphore::ticket_t
-upload(CommandDispatcher<1>& dispatcher,
-       const TimelineSemaphore& signal,
-       Buffer& staging,
-       const Buffer& destination,
-       pf::BufferView bytes);
-
-/**
- *@brief Copy bytes out of a device buffer through @p staging
- *
- * Submits one one-shot command buffer from @p dispatcher that copies
- * @p source into the staging buffer, signaling @p signal at a value issued
- * from it when the copy completes and waiting for that value before copying
- * @p out.size() of the staging mapping into @p out. Only this submission
- * is waited on, not everything else the queue is running, and the caller
- * may reuse or unmap @p staging as soon as the call returns. The caller
- * owns @p staging and its backing memory and may reuse them across
- * calls.
- *
- *@pre @p dispatcher is not null and no command buffer in it is pending
- * execution, @p signal is not null, @p staging is not null, is host mapped,
- * was created with TransferDst usage, and is at least as large as @p out,
- * @p source is not null, has bound memory covering its size, and was created
- * with TransferSrc usage, and @p out is non-empty and no larger than the
- * source buffer
- *@param dispatcher command dispatcher to record and submit the staging copy
- * with
- *@param signal timeline semaphore the copy signals on completion
- *@param staging caller-owned, host-mapped staging buffer to read @p out
- * from
- *@param source device buffer to read from
- *@param out storage filled with the buffer's bytes
- *@return value @p signal reached when the copy completed; it is already
- *         reached when the call returns, and waiting on it again is
- *         immediate
- */
-[[nodiscard]] std::uint64_t
-download(CommandDispatcher<1>& dispatcher,
-         const TimelineSemaphore& signal,
-         Buffer& staging,
-         const Buffer& source,
-         pf::Buffer out);
 
 } // namespace pf::gpu
 
@@ -1215,97 +1118,6 @@ find_download_staging_class(const DeviceMemoryProperties& properties,
     return found;
   }
   return find_class(properties, visible, allowed_classes);
-}
-
-[[nodiscard]] TimelineSemaphore::ticket_t
-copy_buffer(CommandDispatcher<1>& dispatcher,
-            const TimelineSemaphore& signal,
-            const Buffer& source,
-            const Buffer& destination,
-            std::uint64_t size_bytes) {
-  PF_REQUIRE((destination.usage() & BufferUsageFlagBits::TransferDst).val() != 0);
-
-  PF_REQUIRE((source.usage() & BufferUsageFlagBits::TransferSrc).val() != 0);
-
-  dispatcher.reset();
-  dispatcher.record([&](CommandDispatcher<1>& self) {
-    VkCommandBuffer command = self.command_buffers()[0];
-    const VkBufferCopy region{0, 0, size_bytes};
-    vkCmdCopyBuffer(
-        command, source.native_buffer(), destination.native_buffer(), 1, &region);
-  });
-
-  const auto tickets =
-      dispatcher.submit(std::span<const TimelineSemaphore, 1>{&signal, 1});
-
-  return tickets[0];
-}
-
-[[nodiscard]] TimelineSemaphore::ticket_t
-upload(CommandDispatcher<1>& dispatcher,
-       const TimelineSemaphore& signal,
-       Buffer& staging,
-       const Buffer& destination,
-       pf::BufferView bytes) {
-  PF_REQUIRE(!dispatcher.is_null(), "command dispatcher is null");
-  PF_REQUIRE(!signal.is_null(), "timeline semaphore handle is null");
-  PF_REQUIRE(!destination.is_null(), "destination buffer handle is null");
-  PF_REQUIRE(destination.is_bound(), "destination buffer is not bound to memory");
-  PF_REQUIRE(bytes.size != 0, "upload payload is empty");
-  PF_REQUIRE(static_cast<std::uint64_t>(bytes.size) <= destination.size_bytes(),
-             "upload payload is larger than the destination buffer");
-  PF_REQUIRE((destination.usage() & BufferUsageFlagBits::TransferDst).val() != 0,
-             "destination buffer is not created with transfer destination usage");
-  PF_REQUIRE(!staging.is_null(), "staging buffer handle is null");
-  PF_REQUIRE(staging.is_host_mapped(), "staging buffer is not host mapped");
-  PF_REQUIRE((staging.usage() & BufferUsageFlagBits::TransferSrc).val() != 0,
-             "staging buffer is not created with transfer source usage");
-  PF_REQUIRE(static_cast<std::uint64_t>(bytes.size) <= staging.size_bytes(),
-             "upload payload is larger than the staging buffer");
-
-  std::memcpy(staging.host_mapping().data, bytes.data, bytes.size);
-  staging.flush();
-
-  const TimelineSemaphore::ticket_t signal_value =
-      copy_buffer(dispatcher, signal, staging, destination, bytes.size);
-
-  signal.wait(signal_value);
-
-  return signal_value;
-}
-
-[[nodiscard]] TimelineSemaphore::ticket_t
-download(CommandDispatcher<1>& dispatcher,
-         const TimelineSemaphore& signal,
-         Buffer& staging,
-         const Buffer& source,
-         pf::Buffer out) {
-  PF_REQUIRE(!dispatcher.is_null(), "command dispatcher is null");
-  PF_REQUIRE(!signal.is_null(), "timeline semaphore handle is null");
-  PF_REQUIRE(!source.is_null(), "source buffer handle is null");
-  PF_REQUIRE(source.is_bound(), "source buffer is not bound to memory");
-  PF_REQUIRE(out.size != 0, "download storage is empty");
-  PF_REQUIRE(static_cast<std::uint64_t>(out.size) <= source.size_bytes(),
-             "download storage is larger than the source buffer");
-  PF_REQUIRE(
-      (source.usage() & BufferUsageFlags(BufferUsageFlagBits::TransferSrc)).val() != 0,
-      "source buffer is not created with transfer source usage");
-  PF_REQUIRE(!staging.is_null(), "staging buffer handle is null");
-  PF_REQUIRE(staging.is_host_mapped(), "staging buffer is not host mapped");
-  PF_REQUIRE(
-      (staging.usage() & BufferUsageFlags(BufferUsageFlagBits::TransferDst)).val() != 0,
-      "staging buffer is not created with transfer destination usage");
-  PF_REQUIRE(static_cast<std::uint64_t>(out.size) <= staging.size_bytes(),
-             "download storage is larger than the staging buffer");
-
-  const TimelineSemaphore::ticket_t signal_value =
-      copy_buffer(dispatcher, signal, source, staging, out.size);
-
-  signal.wait(signal_value);
-
-  staging.invalidate();
-  std::memcpy(out.data, staging.host_mapping().data, out.size);
-  return signal_value;
 }
 
 } // namespace pf::gpu

@@ -1,8 +1,10 @@
 module;
 
+#include <concepts>
 #include <cstdint>
 #include <span>
 #include <string_view>
+#include <type_traits>
 #include <utility>
 
 #include <PixelForge/core/macros.hpp>
@@ -18,6 +20,7 @@ import :instance;
 import :memory;
 import :pipeline;
 import :shader;
+import :storage_buffer;
 import :sync;
 
 export namespace pf::gpu {
@@ -256,27 +259,45 @@ private:
 };
 
 /**
- *@brief Run a compute pipeline over @p buffer, waiting for completion
+ *@brief Run a compute pipeline over @p storage, waiting for completion
  *
- * Records transfer-to-shader and shader-to-transfer buffer barriers around
- * the dispatch, submits the command buffer through @p dispatcher signaling
- * @p signal, and waits for that ticket before returning. The caller may
- * reset and reuse @p dispatcher immediately after the call returns. The
- * upload/download copies and this dispatch must be submitted on the same
- * queue; cross-queue use requires semaphore waits.
+ * Records transfer-to-shader and shader-to-transfer buffer barriers over
+ * @p storage's region around the dispatch, submits the command buffer
+ * through @p dispatcher signaling @p signal, and waits for that ticket before
+ * returning. The caller may reset and reuse @p dispatcher immediately after
+ * the call returns. The upload/download copies and this dispatch must be
+ * submitted on the same queue; cross-queue use requires semaphore waits.
  *
  *@pre @p dispatcher is not null and has no pending commands, @p signal is
- * not null, @p pipeline, @p binder and @p buffer are not null, @p binder was
- * created from the same shader as @p pipeline and its set was bound to
- * @p buffer, and group_count components are positive
+ * not null, @p pipeline, @p binder and @p storage are not null, @p storage's
+ * buffer is bound and its region lies within it, its offset and size are
+ * multiples of 4, @p binder was created from the same shader as @p pipeline
+ * and its set was bound to @p storage, and group_count components are positive
  */
 [[nodiscard]] TimelineSemaphore::ticket_t
 dispatch_compute(CommandDispatcher<1>& dispatcher,
                  const TimelineSemaphore& signal,
                  const ComputePipeline& pipeline,
                  const Binder<1>& binder,
-                 const Buffer& buffer,
+                 const StorageBuffer& storage,
                  GroupCount group_count);
+
+/**
+ *@brief Dispatch over a Buffer or a StorageBuffer view
+ */
+template <typename Storage>
+  requires(std::same_as<std::remove_cvref_t<Storage>, Buffer> ||
+           std::same_as<std::remove_cvref_t<Storage>, StorageBuffer>)
+[[nodiscard]] TimelineSemaphore::ticket_t
+dispatch_compute(CommandDispatcher<1>& dispatcher,
+                 const TimelineSemaphore& signal,
+                 const ComputePipeline& pipeline,
+                 const Binder<1>& binder,
+                 const Storage& storage,
+                 GroupCount group_count) {
+  return dispatch_compute(
+      dispatcher, signal, pipeline, binder, as_storage_buffer(storage), group_count);
+}
 
 } // namespace pf::gpu
 
@@ -287,7 +308,7 @@ dispatch_compute(CommandDispatcher<1>& dispatcher,
                  const TimelineSemaphore& signal,
                  const ComputePipeline& pipeline,
                  const Binder<1>& binder,
-                 const Buffer& buffer,
+                 const StorageBuffer& storage,
                  GroupCount group_count) {
   PF_REQUIRE(!dispatcher.is_null(), "command dispatcher is null");
   PF_REQUIRE(!signal.is_null(), "timeline semaphore handle is null");
@@ -295,7 +316,11 @@ dispatch_compute(CommandDispatcher<1>& dispatcher,
   PF_REQUIRE(!binder.is_null(), "binder is null");
   VkDescriptorSet set = binder.native_set(0);
   PF_REQUIRE(set != VK_NULL_HANDLE, "descriptor set handle is null");
-  PF_REQUIRE(!buffer.is_null(), "buffer handle is null");
+  const std::uint64_t size_bytes = storage.region_size_bytes();
+  const Buffer& buffer = *storage.buffer();
+  PF_REQUIRE(buffer.is_bound(), "buffer is not bound to memory");
+  PF_REQUIRE(storage.offset_bytes() % 4 == 0 && size_bytes % 4 == 0,
+             "storage buffer barrier offset and size must be multiples of 4");
   PF_REQUIRE(group_count.x > 0 && group_count.y > 0 && group_count.z > 0,
              "compute group count is zero");
 
@@ -310,8 +335,8 @@ dispatch_compute(CommandDispatcher<1>& dispatcher,
         VK_QUEUE_FAMILY_IGNORED,
         VK_QUEUE_FAMILY_IGNORED,
         buffer.native_buffer(),
-        0,
-        VK_WHOLE_SIZE};
+        storage.offset_bytes(),
+        size_bytes};
     vkCmdPipelineBarrier(command,
                          VK_PIPELINE_STAGE_TRANSFER_BIT,
                          VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT,
@@ -343,8 +368,8 @@ dispatch_compute(CommandDispatcher<1>& dispatcher,
         VK_QUEUE_FAMILY_IGNORED,
         VK_QUEUE_FAMILY_IGNORED,
         buffer.native_buffer(),
-        0,
-        VK_WHOLE_SIZE};
+        storage.offset_bytes(),
+        size_bytes};
     vkCmdPipelineBarrier(command,
                          VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT,
                          VK_PIPELINE_STAGE_TRANSFER_BIT,

@@ -160,7 +160,7 @@ PF_TEST_CASE("compute kernel doubles a storage buffer", "[gpu]") {
   binder.update(StorageBuffer{&data.buffer}, 0, 0);
 
   const auto dispatch_ticket = pf::gpu::dispatch_compute(
-      dispatcher, signal, pipeline, binder, data.buffer, GroupCount{});
+      dispatcher, signal, pipeline, binder, StorageBuffer{&data.buffer}, GroupCount{});
   CHECK(dispatch_ticket == 2);
 
   (void) download_staging.buffer.map();
@@ -180,7 +180,7 @@ PF_TEST_CASE("compute kernel doubles a storage buffer", "[gpu]") {
   binder.reset();
   binder.update(StorageBuffer{&data.buffer}, 0, 0);
   const auto repeat_ticket = pf::gpu::dispatch_compute(
-      dispatcher, signal, pipeline, binder, data.buffer, GroupCount{});
+      dispatcher, signal, pipeline, binder, StorageBuffer{&data.buffer}, GroupCount{});
   CHECK(repeat_ticket == 4);
   (void) download_staging.buffer.map();
   const auto readback_ticket =
@@ -272,7 +272,7 @@ PF_TEST_CASE("3D compute dispatch doubles a storage buffer", "[gpu]") {
                                    signal,
                                    pipeline,
                                    binder,
-                                   data.buffer,
+                                   StorageBuffer{&data.buffer},
                                    GroupCount{.x = 2, .y = 3, .z = 2});
 
   (void) download_staging.buffer.map();
@@ -285,6 +285,92 @@ PF_TEST_CASE("3D compute dispatch doubles a storage buffer", "[gpu]") {
 
   for (std::size_t i = 0; i < output.size(); ++i) {
     CHECK(output[i] == input[i] * 2u);
+  }
+}
+
+PF_TEST_CASE("compute dispatch barriers honor a storage buffer region", "[gpu]") {
+  if (!loader_available()) {
+    SKIP("no vulkan loader present");
+  }
+  pf::gpu::LoaderGuard guard;
+
+  auto instance = make_instance();
+  REQUIRE(instance.has_value());
+  const auto result = make_logical_device(*instance);
+  if (!result.has_value()) {
+    SKIP("no compute-capable vulkan device present");
+  }
+
+  constexpr std::size_t element_count = 64;
+  constexpr std::uint64_t region_size = element_count * sizeof(std::uint32_t);
+  constexpr std::uint64_t offset = 256;
+  const auto atom =
+      result->device.physical().properties().limits().non_coherent_atom_size();
+  const auto spirv = load_spirv();
+  const ComputeShader shader{
+      result->device,
+      ComputeShader<>::Desc{.spirv = spirv, .local_size = GroupSize{.x = 64}}};
+  const ComputePipeline pipeline{result->device, shader};
+
+  constexpr BufferUsageFlags storage_usage =
+      BufferUsageFlags(BufferUsageFlagBits::StorageBuffer) |
+      BufferUsageFlags(BufferUsageFlagBits::TransferSrc) |
+      BufferUsageFlags(BufferUsageFlagBits::TransferDst);
+  BoundBuffer data = make_bound_buffer(
+      result->device,
+      atom_align_up(offset + region_size + offset, atom),
+      storage_usage,
+      pf::gpu::MemoryPropertyFlags(pf::gpu::MemoryPropertyFlagBits::DeviceLocal));
+
+  constexpr auto host_visible =
+      pf::gpu::MemoryPropertyFlags(pf::gpu::MemoryPropertyFlagBits::HostVisible) |
+      pf::gpu::MemoryPropertyFlags(pf::gpu::MemoryPropertyFlagBits::HostCoherent);
+  BoundBuffer upload_staging =
+      make_bound_buffer(result->device,
+                        region_size,
+                        BufferUsageFlags(BufferUsageFlagBits::TransferSrc),
+                        host_visible);
+  BoundBuffer download_staging =
+      make_bound_buffer(result->device,
+                        atom_align_up(offset + region_size, atom),
+                        BufferUsageFlags(BufferUsageFlagBits::TransferDst),
+                        host_visible);
+
+  std::array<std::uint32_t, element_count> input{};
+  std::array<std::uint32_t, 2 * element_count> output{};
+  for (std::size_t i = 0; i < input.size(); ++i) {
+    input[i] = static_cast<std::uint32_t>(i + 1);
+  }
+
+  const pf::gpu::DeviceQueue queue{result->device, result->family};
+  CommandDispatcher dispatcher{result->device, queue};
+  TimelineSemaphore signal{result->device};
+  const StorageBuffer region{&data.buffer, region_size, offset};
+
+  (void) upload_staging.buffer.map();
+  (void) upload(dispatcher,
+                signal,
+                upload_staging.buffer,
+                region,
+                pf::BufferView::from(std::as_bytes(std::span{input})));
+  upload_staging.buffer.unmap();
+
+  Binder<1> binder{result->device, shader.shader()};
+  binder.update(region, 0, 0);
+  (void) pf::gpu::dispatch_compute(
+      dispatcher, signal, pipeline, binder, region, GroupCount{});
+
+  (void) download_staging.buffer.map();
+  (void) download(dispatcher,
+                  signal,
+                  download_staging.buffer,
+                  StorageBuffer{&data.buffer, offset + region_size, 0},
+                  pf::Buffer::from(std::as_writable_bytes(std::span{output})));
+  download_staging.buffer.unmap();
+
+  for (std::size_t i = 0; i < element_count; ++i) {
+    CHECK(output[i] == 0u);
+    CHECK(output[element_count + i] == input[i] * 2u);
   }
 }
 
@@ -438,15 +524,24 @@ PF_TEST_CASE("compute kernel and dispatch validate their arguments", "[gpu]") {
   CommandDispatcher dispatcher{result->device, queue};
   TimelineSemaphore signal{result->device};
 
+  const StorageBuffer data_view{&data.buffer};
   REQUIRE_PF_REQUIRE_FAIL(pf::gpu::dispatch_compute(
-      dispatcher, signal, pipeline, binder, data.buffer, GroupCount{.x = 0}));
-  REQUIRE_PF_REQUIRE_FAIL(pf::gpu::dispatch_compute(
-      dispatcher, signal, pipeline, binder, data.buffer, GroupCount{.x = 1, .y = 0}));
+      dispatcher, signal, pipeline, binder, StorageBuffer{}, GroupCount{}));
   REQUIRE_PF_REQUIRE_FAIL(pf::gpu::dispatch_compute(dispatcher,
                                                     signal,
                                                     pipeline,
                                                     binder,
-                                                    data.buffer,
+                                                    StorageBuffer{&data.buffer, 128, 256},
+                                                    GroupCount{}));
+  REQUIRE_PF_REQUIRE_FAIL(pf::gpu::dispatch_compute(
+      dispatcher, signal, pipeline, binder, data_view, GroupCount{.x = 0}));
+  REQUIRE_PF_REQUIRE_FAIL(pf::gpu::dispatch_compute(
+      dispatcher, signal, pipeline, binder, data_view, GroupCount{.x = 1, .y = 0}));
+  REQUIRE_PF_REQUIRE_FAIL(pf::gpu::dispatch_compute(dispatcher,
+                                                    signal,
+                                                    pipeline,
+                                                    binder,
+                                                    data_view,
                                                     GroupCount{.x = 1, .y = 1, .z = 0}));
 }
 
