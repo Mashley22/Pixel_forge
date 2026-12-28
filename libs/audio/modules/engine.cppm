@@ -626,24 +626,39 @@ export struct EngineConfig {
   void* stream_refill_user_data{nullptr};
 };
 
+/**
+ *@brief Audio-thread-owned state for the streamed-sound queue
+ */
+export struct StreamContext {
+  SPSCPcmChunkQueue queue;
+  SPSCPcmChunkQueue::ChunkSlot carry{};
+  std::uint32_t carry_frame{0};
+  StreamRefillCallback refill_callback{nullptr};
+  void* refill_user_data{nullptr};
+
+  StreamContext(Buffer storage,
+                const EngineConfig& config,
+                std::size_t frame_bytes) PF_NOEXCEPT
+    : queue(storage, config.stream_capacity, config.stream_frames_per_chunk, frame_bytes),
+      refill_callback(config.stream_refill_callback),
+      refill_user_data(config.stream_refill_user_data) {}
+};
+
 export class Engine {
 public:
   static constexpr std::size_t max_commands_per_drain = 64;
 
   Engine(const EngineConfig& config, PF_LIFETIMEBOUND Buffer storage)
     : m_command_queue(command_storage_(config, storage)),
+      m_stream(
+          stream_storage_(config, storage),
+          config,
+          frame_size_in_bytes(config.device.format.type, config.device.format.channels)),
       m_voice_pool(
           voice_storage_(config, storage),
           config.voice_capacity,
           config.frames_per_voice,
           frame_size_in_bytes(config.device.format.type, config.device.format.channels)),
-      m_stream_queue(
-          stream_storage_(config, storage),
-          config.stream_capacity,
-          config.stream_frames_per_chunk,
-          frame_size_in_bytes(config.device.format.type, config.device.format.channels)),
-      m_stream_refill_callback(config.stream_refill_callback),
-      m_stream_refill_user_data(config.stream_refill_user_data),
       m_device(make_device_config_(config.device, this), config.context) {}
 
   // NOLINTNEXTLINE(bugprone-exception-escape) - member destructors use PF_REQUIRE
@@ -786,12 +801,12 @@ public:
    */
   [[nodiscard]] SPSCPcmChunkQueue&
   stream_queue() PF_NOEXCEPT {
-    return m_stream_queue;
+    return m_stream.queue;
   }
 
   [[nodiscard]] const SPSCPcmChunkQueue&
   stream_queue() const PF_NOEXCEPT {
-    return m_stream_queue;
+    return m_stream.queue;
   }
 
 private:
@@ -903,42 +918,38 @@ private:
           detail::frame_array<frame_type>(output.data, frame_count), frame_count};
       std::size_t written = 0;
       while (written < frames.size()) {
-        if (m_stream_carry.descriptor.frame_count == 0) {
-          auto slot = m_stream_queue.try_pop();
+        if (m_stream.carry.descriptor.frame_count == 0) {
+          auto slot = m_stream.queue.try_pop();
           if (!slot.has_value()) break;
           if (slot->descriptor.frame_count == 0) continue;
-          m_stream_carry = *slot;
-          m_stream_carry_frame = 0;
+          m_stream.carry = *slot;
+          m_stream.carry_frame = 0;
         }
         const std::size_t available =
-            m_stream_carry.descriptor.frame_count - m_stream_carry_frame;
+            m_stream.carry.descriptor.frame_count - m_stream.carry_frame;
         const std::size_t count = std::min(frames.size() - written, available);
         const std::span<const frame_type> src =
-            m_stream_carry
-                .frame_span<TFormat, TChannels>(m_stream_carry.descriptor.frame_count)
-                .subspan(m_stream_carry_frame, count);
+            m_stream.carry
+                .frame_span<TFormat, TChannels>(m_stream.carry.descriptor.frame_count)
+                .subspan(m_stream.carry_frame, count);
         mix_into(frames.subspan(written, count), src, gain);
         written += count;
-        m_stream_carry_frame += static_cast<std::uint32_t>(count);
-        if (m_stream_carry_frame == m_stream_carry.descriptor.frame_count) {
-          m_stream_carry.descriptor.frame_count = 0;
-          m_stream_carry_frame = 0;
+        m_stream.carry_frame += static_cast<std::uint32_t>(count);
+        if (m_stream.carry_frame == m_stream.carry.descriptor.frame_count) {
+          m_stream.carry.descriptor.frame_count = 0;
+          m_stream.carry_frame = 0;
         }
       }
-      if (m_stream_queue.size() <= 1 && m_stream_refill_callback != nullptr) {
-        m_stream_refill_callback(m_stream_refill_user_data);
+      if (m_stream.queue.size() <= 1 && m_stream.refill_callback != nullptr) {
+        m_stream.refill_callback(m_stream.refill_user_data);
       }
     });
   }
 
   adapters::MPSCRingQueue<Command> m_command_queue;
+  StreamContext m_stream;
   AudioThreadContext m_audio_trd_ctx;
   VoicePool m_voice_pool;
-  SPSCPcmChunkQueue m_stream_queue;
-  SPSCPcmChunkQueue::ChunkSlot m_stream_carry{};
-  std::uint32_t m_stream_carry_frame{0};
-  StreamRefillCallback m_stream_refill_callback;
-  void* m_stream_refill_user_data;
   Device m_device;
 };
 
