@@ -14,54 +14,19 @@ export namespace pf::gpu {
 /**
  *@brief Owning handle to a Vulkan pipeline and its pipeline layout
  *
- * Creates the VkPipelineLayout from the shader's descriptor set layout;
- * derived pipelines install their VkPipeline with install_pipeline(). The
+ * Creates the VkPipelineLayout from a descriptor set layout; its owner
+ * installs the created VkPipeline with install_pipeline(). The
  * owner is singular and the handle may be moved; destruction releases both
  * Vulkan objects and must not overlap device execution using them. The
  * pipeline must not outlive its logical device.
  */
 class Pipeline {
 public:
-  ~Pipeline() { destroy(); }
-
-  Pipeline(const Pipeline&) PF_NOEXCEPT = delete;
-  Pipeline&
-  operator=(const Pipeline&) PF_NOEXCEPT = delete;
-
-  Pipeline(Pipeline&& other) PF_NOEXCEPT : m_device(other.m_device),
-                                           m_pipeline_layout(other.m_pipeline_layout),
-                                           m_pipeline(other.m_pipeline) {
-    other.reset_();
-  }
-
-  Pipeline&
-  operator=(Pipeline&& other) PF_NOEXCEPT {
-    if (this != &other) {
-      destroy();
-      m_device = other.m_device;
-      m_pipeline_layout = other.m_pipeline_layout;
-      m_pipeline = other.m_pipeline;
-      other.reset_();
-    }
-    return *this;
-  }
-
-  [[nodiscard]] constexpr VkPipelineLayout
-  native_pipeline_layout() const PF_NOEXCEPT {
-    return m_pipeline_layout;
-  }
-
-  [[nodiscard]] constexpr VkPipeline
-  native_pipeline() const PF_NOEXCEPT {
-    return m_pipeline;
-  }
-
-  [[nodiscard]] constexpr bool
-  is_null() const PF_NOEXCEPT {
-    return m_pipeline == VK_NULL_HANDLE;
-  }
-
-protected:
+  /**
+   *@brief Create a pipeline layout on @p device from @p descriptor_layout
+   *
+   *@pre @p device is not null and @p descriptor_layout is not null
+   */
   explicit Pipeline(const LogicalDevice& device, VkDescriptorSetLayout descriptor_layout)
     : m_device(device.native_handle()) {
     PF_REQUIRE(!device.is_null(), "logical device handle is null");
@@ -80,9 +45,43 @@ protected:
       throw_on_failure(
           vkCreatePipelineLayout(m_device, &layout_info, nullptr, &m_pipeline_layout));
     } catch (...) {
-      destroy();
+      destroy_();
       throw;
     }
+  }
+
+  ~Pipeline() { destroy_(); }
+
+  Pipeline(const Pipeline&) PF_NOEXCEPT = delete;
+  Pipeline&
+  operator=(const Pipeline&) PF_NOEXCEPT = delete;
+
+  Pipeline(Pipeline&& other) PF_NOEXCEPT : m_device(other.m_device),
+                                           m_pipeline_layout(other.m_pipeline_layout),
+                                           m_pipeline(other.m_pipeline) {
+    other.reset_();
+  }
+
+  Pipeline&
+  operator=(Pipeline&& other) PF_NOEXCEPT {
+    if (this != &other) {
+      destroy_();
+      m_device = other.m_device;
+      m_pipeline_layout = other.m_pipeline_layout;
+      m_pipeline = other.m_pipeline;
+      other.reset_();
+    }
+    return *this;
+  }
+
+  [[nodiscard]] constexpr VkPipelineLayout
+  native_pipeline_layout() const PF_NOEXCEPT {
+    return m_pipeline_layout;
+  }
+
+  [[nodiscard]] constexpr VkPipeline
+  native_pipeline() const PF_NOEXCEPT {
+    return m_pipeline;
   }
 
   void
@@ -90,8 +89,14 @@ protected:
     m_pipeline = pipeline;
   }
 
+  [[nodiscard]] constexpr bool
+  is_null() const PF_NOEXCEPT {
+    return m_pipeline == VK_NULL_HANDLE;
+  }
+
+private:
   void
-  destroy() PF_NOEXCEPT {
+  destroy_() PF_NOEXCEPT {
     if (m_pipeline != VK_NULL_HANDLE) {
       vkDestroyPipeline(m_device, m_pipeline, nullptr);
     }
@@ -101,7 +106,6 @@ protected:
     reset_();
   }
 
-private:
   void
   reset_() PF_NOEXCEPT {
     m_device = VK_NULL_HANDLE;

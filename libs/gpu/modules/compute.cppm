@@ -143,15 +143,12 @@ private:
 };
 
 /**
- *@brief Compute pipeline created from a ComputeShader
+ *@brief Compute pipeline composed with its local workgroup dimensions
  *
- * Uses the shader's descriptor set layout and creates a VkPipelineLayout and
- * VkComputePipeline. The owner is singular and the handle may be moved;
- * destruction releases the Vulkan objects and must not overlap device
- * execution using them. The pipeline must not outlive @p shader or its
- * logical device.
+ * Holds a Pipeline created from a ComputeShader and the local size declared
+ * by the SPIR-V module. Moves with the underlying pipeline.
  */
-class ComputePipeline : public Pipeline {
+class ComputePipeline {
 public:
   /**
    *@brief Create a compute pipeline on @p device from @p shader
@@ -159,32 +156,27 @@ public:
    *@pre @p device is not null, @p shader is not null
    */
   explicit ComputePipeline(const LogicalDevice& device, const ComputeShader& shader)
-    : Pipeline(device, checked_layout_(shader)), m_local_size(shader.local_size()) {
+    : m_local_size(shader.local_size()), m_pipeline(device, checked_layout_(shader)) {
     VkPipeline pipeline = VK_NULL_HANDLE;
-    try {
-      const VkPipelineShaderStageCreateInfo stage_info{
-          VK_STRUCTURE_TYPE_PIPELINE_SHADER_STAGE_CREATE_INFO,
-          nullptr,
-          0,
-          to_native(shader.type()),
-          shader.native_module(),
-          shader.entry_point(),
-          nullptr};
-      const VkComputePipelineCreateInfo pipeline_info{
-          VK_STRUCTURE_TYPE_COMPUTE_PIPELINE_CREATE_INFO,
-          nullptr,
-          0,
-          stage_info,
-          native_pipeline_layout(),
-          VK_NULL_HANDLE,
-          0};
-      throw_on_failure(vkCreateComputePipelines(
-          device.native_handle(), VK_NULL_HANDLE, 1, &pipeline_info, nullptr, &pipeline));
-    } catch (...) {
-      destroy();
-      throw;
-    }
-    install_pipeline(pipeline);
+    const VkPipelineShaderStageCreateInfo stage_info{
+        VK_STRUCTURE_TYPE_PIPELINE_SHADER_STAGE_CREATE_INFO,
+        nullptr,
+        0,
+        to_native(shader.type()),
+        shader.native_module(),
+        shader.entry_point(),
+        nullptr};
+    const VkComputePipelineCreateInfo pipeline_info{
+        VK_STRUCTURE_TYPE_COMPUTE_PIPELINE_CREATE_INFO,
+        nullptr,
+        0,
+        stage_info,
+        m_pipeline.native_pipeline_layout(),
+        VK_NULL_HANDLE,
+        0};
+    throw_on_failure(vkCreateComputePipelines(
+        device.native_handle(), VK_NULL_HANDLE, 1, &pipeline_info, nullptr, &pipeline));
+    m_pipeline.install_pipeline(pipeline);
   }
 
   ~ComputePipeline() = default;
@@ -194,24 +186,44 @@ public:
   operator=(const ComputePipeline&) PF_NOEXCEPT = delete;
 
   ComputePipeline(ComputePipeline&& other) PF_NOEXCEPT
-    : Pipeline(std::move(other)),
-      m_local_size(other.m_local_size) {
+    : m_local_size(other.m_local_size),
+      m_pipeline(std::move(other.m_pipeline)) {
     other.m_local_size = {};
   }
 
   ComputePipeline&
   operator=(ComputePipeline&& other) PF_NOEXCEPT {
     if (this != &other) {
-      Pipeline::operator=(std::move(other));
       m_local_size = other.m_local_size;
+      m_pipeline = std::move(other.m_pipeline);
       other.m_local_size = {};
     }
     return *this;
   }
 
+  [[nodiscard]] constexpr const Pipeline&
+  pipeline() const PF_NOEXCEPT {
+    return m_pipeline;
+  }
+
+  [[nodiscard]] constexpr VkPipelineLayout
+  native_pipeline_layout() const PF_NOEXCEPT {
+    return m_pipeline.native_pipeline_layout();
+  }
+
+  [[nodiscard]] constexpr VkPipeline
+  native_pipeline() const PF_NOEXCEPT {
+    return m_pipeline.native_pipeline();
+  }
+
   [[nodiscard]] constexpr GroupSize
   local_size() const PF_NOEXCEPT {
     return m_local_size;
+  }
+
+  [[nodiscard]] constexpr bool
+  is_null() const PF_NOEXCEPT {
+    return m_pipeline.is_null();
   }
 
 private:
@@ -222,6 +234,7 @@ private:
   }
 
   GroupSize m_local_size{};
+  Pipeline m_pipeline;
 };
 
 /**
