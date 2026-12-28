@@ -136,6 +136,12 @@ target_compile_definitions(test_compute
     PF_GPU_COMPUTE_SHADER_3D_PATH="${CMAKE_CURRENT_SOURCE_DIR}/kernels/double_buffer_3d.spv"
 )
 
+add_executable(test_storage_buffer
+  test_storage_buffer.cpp
+)
+
+add_gpu_unit_test(test_storage_buffer)
+
 add_gpu_unit_test(test_compute)
 
 # Deliberately failing case: run via the JUnit checker below rather than catch_discover_tests.
