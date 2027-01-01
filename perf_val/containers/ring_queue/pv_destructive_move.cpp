@@ -108,10 +108,10 @@ std::array<void*, BUF_SIZE> other_buf;
 // NOLINTNEXTLINE(bugprone-throwing-static-initialization,cert-err58-cpp)
 TEST_CASE("validate destructor is not called if no op", "[containers][RingQueue]") {
 
-  const ObjectStorage<NoOpDestructor> no_op_storage{static_cast<void*>(no_op_buf.data()),
-                                                    BUF_SIZE};
+  const ObjectStorage<NoOpDestructor> no_op_storage{
+      .data = static_cast<void*>(no_op_buf.data()), .size = BUF_SIZE};
   const ObjectStorage<NoOpAfterMoveDestructor> no_op_after_move_storage{
-      static_cast<void*>(other_buf.data()), BUF_SIZE};
+      .data = static_cast<void*>(other_buf.data()), .size = BUF_SIZE};
 
   RingQueue<NoOpDestructor> no_op(no_op_storage);
   RingQueue<NoOpAfterMoveDestructor> no_op_after_move(no_op_after_move_storage);

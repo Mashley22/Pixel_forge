@@ -101,7 +101,9 @@ make_logical_device(const pf::gpu::Instance& instance) {
   if (!family.has_value()) {
     return std::nullopt;
   }
-  return DeviceWithPhysical{physical, *family, pf::gpu::LogicalDevice{physical, *family}};
+  return DeviceWithPhysical{.physical = physical,
+                            .family = *family,
+                            .device = pf::gpu::LogicalDevice{physical, *family}};
 }
 
 [[nodiscard]] constexpr std::uint64_t

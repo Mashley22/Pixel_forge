@@ -54,7 +54,7 @@ public:
    *@param queue_family queue family to enable a single queue from
    */
   explicit LogicalDevice(PhysicalDevice physical, std::uint32_t queue_family)
-    : LogicalDevice(physical, std::array{QueueRequest{queue_family}}) {}
+    : LogicalDevice(physical, std::array{QueueRequest{.family = queue_family}}) {}
 
   /**
    *@brief Create a logical device with queues from the requested families

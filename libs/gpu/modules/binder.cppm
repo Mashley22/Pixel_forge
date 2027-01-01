@@ -45,16 +45,16 @@ public:
     PF_REQUIRE(!shader.is_null(), "shader handle is null");
 
     try {
-      const VkDescriptorPoolSize pool_size{VK_DESCRIPTOR_TYPE_STORAGE_BUFFER,
-                                           static_cast<std::uint32_t>(N) *
-                                               shader.storage_bindings()};
+      const VkDescriptorPoolSize pool_size{
+          .type = VK_DESCRIPTOR_TYPE_STORAGE_BUFFER,
+          .descriptorCount = static_cast<std::uint32_t>(N) * shader.storage_bindings()};
       const VkDescriptorPoolCreateInfo pool_info{
-          VK_STRUCTURE_TYPE_DESCRIPTOR_POOL_CREATE_INFO,
-          nullptr,
-          0,
-          static_cast<std::uint32_t>(N),
-          1,
-          &pool_size};
+          .sType = VK_STRUCTURE_TYPE_DESCRIPTOR_POOL_CREATE_INFO,
+          .pNext = nullptr,
+          .flags = 0,
+          .maxSets = static_cast<std::uint32_t>(N),
+          .poolSizeCount = 1,
+          .pPoolSizes = &pool_size};
       throw_on_failure(vkCreateDescriptorPool(m_device, &pool_info, nullptr, &m_pool));
       allocate_();
     } catch (...) {
@@ -141,18 +141,19 @@ public:
                  "storage buffer size is out of range");
     }
 
-    const VkDescriptorBufferInfo buffer_info{
-        storage.buffer()->native_buffer(), storage.offset_bytes(), storage.size_bytes()};
-    const VkWriteDescriptorSet write{VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET,
-                                     nullptr,
-                                     m_sets[index],
-                                     binding,
-                                     0,
-                                     1,
-                                     VK_DESCRIPTOR_TYPE_STORAGE_BUFFER,
-                                     nullptr,
-                                     &buffer_info,
-                                     nullptr};
+    const VkDescriptorBufferInfo buffer_info{.buffer = storage.buffer()->native_buffer(),
+                                             .offset = storage.offset_bytes(),
+                                             .range = storage.size_bytes()};
+    const VkWriteDescriptorSet write{.sType = VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET,
+                                     .pNext = nullptr,
+                                     .dstSet = m_sets[index],
+                                     .dstBinding = binding,
+                                     .dstArrayElement = 0,
+                                     .descriptorCount = 1,
+                                     .descriptorType = VK_DESCRIPTOR_TYPE_STORAGE_BUFFER,
+                                     .pImageInfo = nullptr,
+                                     .pBufferInfo = &buffer_info,
+                                     .pTexelBufferView = nullptr};
     vkUpdateDescriptorSets(m_device, 1, &write, 0, nullptr);
   }
 
@@ -177,11 +178,11 @@ private:
     std::array<VkDescriptorSetLayout, N> layouts{};
     layouts.fill(m_layout);
     const VkDescriptorSetAllocateInfo allocate_info{
-        VK_STRUCTURE_TYPE_DESCRIPTOR_SET_ALLOCATE_INFO,
-        nullptr,
-        m_pool,
-        static_cast<std::uint32_t>(N),
-        layouts.data()};
+        .sType = VK_STRUCTURE_TYPE_DESCRIPTOR_SET_ALLOCATE_INFO,
+        .pNext = nullptr,
+        .descriptorPool = m_pool,
+        .descriptorSetCount = static_cast<std::uint32_t>(N),
+        .pSetLayouts = layouts.data()};
     throw_on_failure(vkAllocateDescriptorSets(m_device, &allocate_info, m_sets.data()));
   }
 

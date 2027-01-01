@@ -76,27 +76,27 @@ public:
     try {
       std::copy(desc.entry_point.begin(), desc.entry_point.end(), m_entry_point.begin());
       const VkShaderModuleCreateInfo create_info{
-          VK_STRUCTURE_TYPE_SHADER_MODULE_CREATE_INFO,
-          nullptr,
-          0,
-          desc.spirv.size_bytes(),
-          desc.spirv.data()};
+          .sType = VK_STRUCTURE_TYPE_SHADER_MODULE_CREATE_INFO,
+          .pNext = nullptr,
+          .flags = 0,
+          .codeSize = desc.spirv.size_bytes(),
+          .pCode = desc.spirv.data()};
       throw_on_failure(vkCreateShaderModule(m_device, &create_info, nullptr, &m_shader));
 
       std::array<VkDescriptorSetLayoutBinding, Bindings.size()> layout_bindings{};
       for (std::size_t i = 0; i < Bindings.size(); ++i) {
-        layout_bindings[i] = {Bindings[i].binding,
-                              VK_DESCRIPTOR_TYPE_STORAGE_BUFFER,
-                              1,
-                              VK_SHADER_STAGE_COMPUTE_BIT,
-                              nullptr};
+        layout_bindings[i] = {.binding = Bindings[i].binding,
+                              .descriptorType = VK_DESCRIPTOR_TYPE_STORAGE_BUFFER,
+                              .descriptorCount = 1,
+                              .stageFlags = VK_SHADER_STAGE_COMPUTE_BIT,
+                              .pImmutableSamplers = nullptr};
       }
       const VkDescriptorSetLayoutCreateInfo layout_info{
-          VK_STRUCTURE_TYPE_DESCRIPTOR_SET_LAYOUT_CREATE_INFO,
-          nullptr,
-          0,
-          static_cast<std::uint32_t>(Bindings.size()),
-          layout_bindings.data()};
+          .sType = VK_STRUCTURE_TYPE_DESCRIPTOR_SET_LAYOUT_CREATE_INFO,
+          .pNext = nullptr,
+          .flags = 0,
+          .bindingCount = static_cast<std::uint32_t>(Bindings.size()),
+          .pBindings = layout_bindings.data()};
       throw_on_failure(
           vkCreateDescriptorSetLayout(m_device, &layout_info, nullptr, &m_set_layout));
     } catch (...) {

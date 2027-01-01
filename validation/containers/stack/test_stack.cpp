@@ -352,7 +352,7 @@ PF_TEST_CASE("push_range basic", "[containers][Stack]") {
     alignas(std::unique_ptr<int>) unsigned char
         ptrBuf[BUF_SIZE * sizeof(std::unique_ptr<int>)]{};
     Stack<std::unique_ptr<int>> ptrStack(
-        ObjectStorage<std::unique_ptr<int>>{ptrBuf, BUF_SIZE});
+        ObjectStorage<std::unique_ptr<int>>{.data = ptrBuf, .size = BUF_SIZE});
     ptrStack.push_range(std::move(ptrs));
 
     REQUIRE(ptrs[0] == nullptr);

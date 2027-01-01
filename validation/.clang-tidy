@@ -22,5 +22,6 @@ Checks: >
   -performance-enum-size,
   -performance-noexcept-move-constructor,
   -performance-no-int-to-ptr,
-  -performance-move-const-arg
+  -performance-move-const-arg,
+  modernize-use-designated-initializers
 ...

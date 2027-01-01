@@ -139,9 +139,9 @@ public:
    */
   [[nodiscard]] PcmFormat
   format() const PF_NOEXCEPT {
-    return {from_native(m_device.playback.format),
-            m_device.playback.channels,
-            m_device.sampleRate};
+    return {.type = from_native(m_device.playback.format),
+            .channels = m_device.playback.channels,
+            .sample_rate = m_device.sampleRate};
   }
 
   /**

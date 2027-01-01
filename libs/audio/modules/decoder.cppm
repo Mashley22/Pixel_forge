@@ -116,7 +116,9 @@ private:
     ma_uint32 sample_rate = 0;
     throw_on_failure(ma_decoder_get_data_format(
         &m_decoder, &native_format, &channels, &sample_rate, nullptr, 0));
-    m_format = {from_native(native_format), channels, sample_rate};
+    m_format = {.type = from_native(native_format),
+                .channels = channels,
+                .sample_rate = sample_rate};
   }
 
   [[nodiscard]] static ma_decoder_config

@@ -149,7 +149,7 @@ make_bound_buffer(const pf::gpu::LogicalDevice& device,
   pf::gpu::Reservation memory{
       device, *staging_class, atom_align_up(requirements.size_bytes, atom)};
   buffer.bind(memory);
-  return {std::move(memory), std::move(buffer)};
+  return {.memory = std::move(memory), .buffer = std::move(buffer)};
 }
 
 } // namespace

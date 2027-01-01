@@ -88,7 +88,7 @@ PF_TEST_CASE("physical device enumeration", "[gpu]") {
 }
 
 PF_TEST_CASE("queue request defaults to one queue", "[gpu]") {
-  const pf::gpu::QueueRequest request{3};
+  const pf::gpu::QueueRequest request{.family = 3};
   CHECK(request.family == 3u);
   CHECK(request.count == 1u);
 }
@@ -175,7 +175,7 @@ PF_TEST_CASE("logical device creates queues via queue requests", "[gpu]") {
     if (families[i].queue_count() == 0 || is_protected) {
       continue;
     }
-    requests.push_back({i, families[i].queue_count() >= 2 ? 2u : 1u});
+    requests.push_back({.family = i, .count = families[i].queue_count() >= 2 ? 2u : 1u});
   }
   if (requests.empty()) {
     SKIP("no non-protected queue family available");
@@ -208,16 +208,18 @@ PF_TEST_CASE("logical device throws on duplicate or excessive queue requests", "
   REQUIRE(instance->physical_devices(devices) >= 1u);
   const pf::gpu::PhysicalDevice physical = devices.front();
 
-  const std::vector<pf::gpu::QueueRequest> duplicates{{0u, 1u}, {0u, 1u}};
+  const std::vector<pf::gpu::QueueRequest> duplicates{{.family = 0u, .count = 1u},
+                                                      {.family = 0u, .count = 1u}};
   REQUIRE_THROWS_AS((pf::gpu::LogicalDevice{physical, duplicates}),
                     pf::gpu::QueueRequestError);
 
-  const std::vector<pf::gpu::QueueRequest> too_many_queues{{0u, 1000u}};
+  const std::vector<pf::gpu::QueueRequest> too_many_queues{
+      {.family = 0u, .count = 1000u}};
   REQUIRE_THROWS_AS((pf::gpu::LogicalDevice{physical, too_many_queues}),
                     pf::gpu::QueueRequestError);
 
   const std::vector<pf::gpu::QueueRequest> too_many_families(
-      33, pf::gpu::QueueRequest{0u, 1u});
+      33, pf::gpu::QueueRequest{.family = 0u, .count = 1u});
   REQUIRE_THROWS_AS((pf::gpu::LogicalDevice{physical, too_many_families}),
                     pf::gpu::QueueRequestError);
 }
@@ -303,10 +305,10 @@ PF_TEST_CASE("logical device rejects invalid queue requests", "[gpu]") {
   REQUIRE_PF_REQUIRE_FAIL(
       (pf::gpu::LogicalDevice{physical, std::span<const pf::gpu::QueueRequest>{}}));
 
-  const std::vector<pf::gpu::QueueRequest> out_of_range{{1000u, 1u}};
+  const std::vector<pf::gpu::QueueRequest> out_of_range{{.family = 1000u, .count = 1u}};
   REQUIRE_PF_REQUIRE_FAIL((pf::gpu::LogicalDevice{physical, out_of_range}));
 
-  const std::vector<pf::gpu::QueueRequest> zero_count{{0u, 0u}};
+  const std::vector<pf::gpu::QueueRequest> zero_count{{.family = 0u, .count = 0u}};
   REQUIRE_PF_REQUIRE_FAIL((pf::gpu::LogicalDevice{physical, zero_count}));
 }
 
