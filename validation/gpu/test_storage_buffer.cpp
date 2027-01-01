@@ -1,5 +1,7 @@
 #include <cstdint>
 #include <fstream>
+#include <type_traits>
+#include <utility>
 #include <vector>
 
 #include <catch2/catch_test_macros.hpp>
@@ -13,6 +15,7 @@ import PixelForge.gpu_test_helpers;
 
 using pf::RequireFail;
 using pf::gpu::Binder;
+using pf::gpu::BinderPool;
 using pf::gpu::Buffer;
 using pf::gpu::BufferDesc;
 using pf::gpu::BufferUsageFlagBits;
@@ -27,6 +30,9 @@ using pf::gpu::StorageBuffer;
 using pf::gpu_test_helpers::loader_available;
 using pf::gpu_test_helpers::make_instance;
 using pf::gpu_test_helpers::make_logical_device;
+
+static_assert(std::is_move_constructible_v<pf::gpu::Binder<>>);
+static_assert(!std::is_copy_constructible_v<pf::gpu::Binder<>>);
 
 namespace {
 
@@ -109,7 +115,10 @@ PF_TEST_CASE("binder binds a storage buffer view", "[gpu]") {
 
   const auto spirv = load_spirv();
   const Shader shader{result->device, Shader<>::Desc{.spirv = spirv}};
-  Binder<1> binder{result->device, shader};
+  BinderPool<1> binder_pool{result->device, shader};
+  Binder binder{binder_pool};
+  CHECK(binder.native_set() == binder_pool.native_set(0));
+  CHECK_FALSE(binder.is_bound(0));
 
   Buffer buffer{result->device,
                 BufferDesc{.size_bytes = 256,
@@ -124,16 +133,23 @@ PF_TEST_CASE("binder binds a storage buffer view", "[gpu]") {
   Reservation memory{result->device, *memory_class, requirements.size_bytes};
   buffer.bind(memory);
 
-  CHECK_NOTHROW(binder.update(StorageBuffer{&buffer}, 0, 0));
-  CHECK_NOTHROW(binder.update(StorageBuffer{&buffer, 128, 64}, 0, 0));
-  CHECK_NOTHROW(binder.update(buffer, 0, 0));
+  CHECK_NOTHROW(binder.update(StorageBuffer{&buffer}, 0));
+  CHECK(binder.is_bound(0));
+  CHECK(binder.storage(0).buffer() == &buffer);
+  CHECK_NOTHROW(binder.update(StorageBuffer{&buffer, 128, 64}, 0));
+  CHECK(binder.storage(0).size_bytes() == 128u);
+  CHECK(binder.storage(0).offset_bytes() == 64u);
+  CHECK_NOTHROW(binder.update(buffer, 0));
+  CHECK(binder.storage(0).buffer() == &buffer);
+  CHECK(binder.storage(0).size_bytes() == VK_WHOLE_SIZE);
 
 #ifdef PIXELFORGE_REQUIRE_THROWS_ON_FAILURE
-  REQUIRE_PF_REQUIRE_FAIL(binder.update(StorageBuffer{}, 0, 0));
-  REQUIRE_PF_REQUIRE_FAIL(binder.update(StorageBuffer{&buffer, 0, 0}, 0, 0));
-  REQUIRE_PF_REQUIRE_FAIL(
-      binder.update(StorageBuffer{&buffer, buffer.size_bytes() + 1, 0}, 0, 0));
-  REQUIRE_PF_REQUIRE_FAIL(
-      binder.update(StorageBuffer{&buffer, 128, buffer.size_bytes()}, 0, 0));
+  REQUIRE_PF_REQUIRE_FAIL(binder.update(StorageBuffer{&buffer}, 1));
 #endif
+
+  Binder moved{std::move(binder)};
+  CHECK(moved.is_bound(0));
+  CHECK(moved.storage(0).buffer() == &buffer);
+  CHECK(binder.is_null());
+  CHECK_FALSE(binder.is_bound(0));
 }

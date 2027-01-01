@@ -21,6 +21,7 @@ using pf::RequireFail;
 using pf::gpu::AccessFlagBits;
 using pf::gpu::AccessFlags;
 using pf::gpu::Binder;
+using pf::gpu::BinderPool;
 using pf::gpu::Buffer;
 using pf::gpu::BufferUsageFlagBits;
 using pf::gpu::BufferUsageFlags;
@@ -229,15 +230,15 @@ PF_TEST_CASE("compute kernel doubles a storage buffer", "[gpu]") {
   CHECK(upload_ticket == 1);
   upload_staging.buffer.unmap();
 
-  Binder<1> binder{result->device, shader.shader()};
-  binder.update(StorageBuffer{&data.buffer}, 0, 0);
+  BinderPool<1> binder_pool{result->device, shader.shader()};
+  Binder binder{binder_pool};
+  binder.update(StorageBuffer{&data.buffer}, 0);
 
   const auto dispatch_ticket =
       pf::gpu::dispatch_compute(dispatcher,
                                 signal,
                                 pipeline,
                                 binder,
-                                data.buffer,
                                 GroupCount{},
                                 UsageFlags(UsageFlagBits::Transfer),
                                 UsageFlags(UsageFlagBits::Transfer));
@@ -257,14 +258,14 @@ PF_TEST_CASE("compute kernel doubles a storage buffer", "[gpu]") {
     CHECK(output[i] == input[i] * 2u);
   }
 
-  binder.reset();
-  binder.update(StorageBuffer{&data.buffer}, 0, 0);
+  binder_pool.reset();
+  Binder rebound{binder_pool};
+  rebound.update(StorageBuffer{&data.buffer}, 0);
   const auto repeat_ticket =
       pf::gpu::dispatch_compute(dispatcher,
                                 signal,
                                 pipeline,
-                                binder,
-                                data.buffer,
+                                rebound,
                                 GroupCount{},
                                 UsageFlags(UsageFlagBits::Transfer),
                                 UsageFlags(UsageFlagBits::Transfer));
@@ -353,13 +354,13 @@ PF_TEST_CASE("3D compute dispatch doubles a storage buffer", "[gpu]") {
                 pf::BufferView::from(std::as_bytes(std::span{input})));
   upload_staging.buffer.unmap();
 
-  Binder<1> binder{result->device, shader.shader()};
-  binder.update(StorageBuffer{&data.buffer}, 0, 0);
+  BinderPool<1> binder_pool{result->device, shader.shader()};
+  Binder binder{binder_pool};
+  binder.update(StorageBuffer{&data.buffer}, 0);
   (void) pf::gpu::dispatch_compute(dispatcher,
                                    signal,
                                    pipeline,
                                    binder,
-                                   data.buffer,
                                    GroupCount{.x = 2, .y = 3, .z = 2},
                                    UsageFlags(UsageFlagBits::Transfer),
                                    UsageFlags(UsageFlagBits::Transfer));
@@ -441,14 +442,14 @@ PF_TEST_CASE("dispatch_compute deduces barriers from explicit usages", "[gpu]") 
                 pf::BufferView::from(std::as_bytes(std::span{input})));
   upload_staging.buffer.unmap();
 
-  Binder<1> binder{result->device, shader.shader()};
-  binder.update(StorageBuffer{&data.buffer}, 0, 0);
+  BinderPool<1> binder_pool{result->device, shader.shader()};
+  Binder<read_write_bindings> binder{binder_pool};
+  binder.update(StorageBuffer{&data.buffer}, 0);
 
   (void) pf::gpu::dispatch_compute(dispatcher,
                                    signal,
                                    pipeline,
                                    binder,
-                                   data.buffer,
                                    GroupCount{},
                                    UsageFlags(UsageFlagBits::Transfer),
                                    UsageFlags(UsageFlagBits::Compute));
@@ -456,7 +457,6 @@ PF_TEST_CASE("dispatch_compute deduces barriers from explicit usages", "[gpu]") 
                                    signal,
                                    pipeline,
                                    binder,
-                                   data.buffer,
                                    GroupCount{},
                                    UsageFlags(UsageFlagBits::Compute),
                                    UsageFlags(UsageFlagBits::Compute));
@@ -464,7 +464,6 @@ PF_TEST_CASE("dispatch_compute deduces barriers from explicit usages", "[gpu]") 
                                    signal,
                                    pipeline,
                                    binder,
-                                   data.buffer,
                                    GroupCount{},
                                    UsageFlags(UsageFlagBits::Compute),
                                    UsageFlags(UsageFlagBits::Transfer));
@@ -514,8 +513,8 @@ PF_TEST_CASE("basic shader carries storage bindings without local size", "[gpu]"
   CHECK(shader.is_null());
   CHECK(moved.storage_bindings() == 2u);
 
-  Binder<1> binder{result->device, moved};
-  CHECK_FALSE(binder.is_null());
+  BinderPool<1> binder_pool{result->device, moved};
+  CHECK_FALSE(binder_pool.is_null());
 }
 
 PF_TEST_CASE("shader binds sparse storage bindings declared by its array", "[gpu]") {
@@ -537,13 +536,14 @@ PF_TEST_CASE("shader binds sparse storage bindings declared by its array", "[gpu
   static_assert(Shader<sparse_bindings>::bindings() == sparse_bindings);
   CHECK(shader.storage_bindings() == 2u);
 
-  Binder<1> binder{result->device, shader};
+  BinderPool<1> binder_pool{result->device, shader};
   BoundBuffer data = make_bound_buffer(
       result->device,
       256,
       BufferUsageFlags(BufferUsageFlagBits::StorageBuffer),
       pf::gpu::MemoryPropertyFlags(pf::gpu::MemoryPropertyFlagBits::DeviceLocal));
-  binder.update(data.buffer, 3, 0);
+  Binder<sparse_bindings> binder{binder_pool};
+  binder.update(data.buffer, 1);
 }
 
 PF_TEST_CASE("compute pipeline carries local size and moves", "[gpu]") {
@@ -646,7 +646,7 @@ PF_TEST_CASE("compute kernel and dispatch validate their arguments", "[gpu]") {
   CHECK(shader.local_size().y == 1u);
   CHECK(shader.local_size().z == 1u);
   REQUIRE_PF_REQUIRE_FAIL((ComputePipeline{result->device, shader}));
-  REQUIRE_PF_REQUIRE_FAIL((Binder<1>{result->device, shader.shader()}));
+  REQUIRE_PF_REQUIRE_FAIL((BinderPool<1>{result->device, shader.shader()}));
 
   constexpr auto usage = BufferUsageFlags(BufferUsageFlagBits::StorageBuffer) |
                          BufferUsageFlags(BufferUsageFlagBits::TransferSrc) |
@@ -656,29 +656,24 @@ PF_TEST_CASE("compute kernel and dispatch validate their arguments", "[gpu]") {
       256,
       usage,
       pf::gpu::MemoryPropertyFlags(pf::gpu::MemoryPropertyFlagBits::DeviceLocal));
-  Binder<1> binder{result->device, moved_shader.shader()};
-  REQUIRE_PF_REQUIRE_FAIL(binder.update(data.buffer, 0, 1));
+  BinderPool<1> binder_pool{result->device, moved_shader.shader()};
+  REQUIRE_PF_REQUIRE_FAIL((Binder{binder_pool, 1}));
+  Binder binder{binder_pool};
   REQUIRE_PF_REQUIRE_FAIL(pf::gpu::binding_access_flags<default_storage_bindings>(1));
-  binder.update(StorageBuffer{&data.buffer}, 0, 0);
+  binder.update(StorageBuffer{&data.buffer}, 0);
+  REQUIRE_PF_REQUIRE_FAIL(binder.update(StorageBuffer{&data.buffer}, 1));
 
   const pf::gpu::DeviceQueue queue{result->device, result->family};
   CommandDispatcher dispatcher{result->device, queue};
   TimelineSemaphore signal{result->device};
 
   constexpr auto transfer = UsageFlags(UsageFlagBits::Transfer);
+  REQUIRE_PF_REQUIRE_FAIL(pf::gpu::dispatch_compute(
+      dispatcher, signal, pipeline, binder, GroupCount{.x = 0}, transfer, transfer));
   REQUIRE_PF_REQUIRE_FAIL(pf::gpu::dispatch_compute(dispatcher,
                                                     signal,
                                                     pipeline,
                                                     binder,
-                                                    data.buffer,
-                                                    GroupCount{.x = 0},
-                                                    transfer,
-                                                    transfer));
-  REQUIRE_PF_REQUIRE_FAIL(pf::gpu::dispatch_compute(dispatcher,
-                                                    signal,
-                                                    pipeline,
-                                                    binder,
-                                                    data.buffer,
                                                     GroupCount{.x = 1, .y = 0},
                                                     transfer,
                                                     transfer));
@@ -686,7 +681,6 @@ PF_TEST_CASE("compute kernel and dispatch validate their arguments", "[gpu]") {
                                                     signal,
                                                     pipeline,
                                                     binder,
-                                                    data.buffer,
                                                     GroupCount{.x = 1, .y = 1, .z = 0},
                                                     transfer,
                                                     transfer));
@@ -695,7 +689,6 @@ PF_TEST_CASE("compute kernel and dispatch validate their arguments", "[gpu]") {
                                 signal,
                                 pipeline,
                                 binder,
-                                data.buffer,
                                 GroupCount{},
                                 UsageFlags(static_cast<UsageFlagBits>(1u << 8u)),
                                 transfer));
@@ -704,7 +697,6 @@ PF_TEST_CASE("compute kernel and dispatch validate their arguments", "[gpu]") {
                                 signal,
                                 pipeline,
                                 binder,
-                                data.buffer,
                                 GroupCount{},
                                 transfer,
                                 UsageFlags(static_cast<UsageFlagBits>(1u << 8u))));
