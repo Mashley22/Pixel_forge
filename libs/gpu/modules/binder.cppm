@@ -50,18 +50,19 @@ public:
    */
   void
   update(const StorageBuffer& storage, std::uint32_t binding) PF_NOEXCEPT {
-    const VkDescriptorBufferInfo buffer_info{
-        storage.buffer()->native_buffer(), storage.offset_bytes(), storage.size_bytes()};
-    const VkWriteDescriptorSet write{VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET,
-                                     nullptr,
-                                     m_set,
-                                     binding,
-                                     0,
-                                     1,
-                                     VK_DESCRIPTOR_TYPE_STORAGE_BUFFER,
-                                     nullptr,
-                                     &buffer_info,
-                                     nullptr};
+    const VkDescriptorBufferInfo buffer_info{.buffer = storage.buffer()->native_buffer(),
+                                             .offset = storage.offset_bytes(),
+                                             .range = storage.size_bytes()};
+    const VkWriteDescriptorSet write{.sType = VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET,
+                                     .pNext = nullptr,
+                                     .dstSet = m_set,
+                                     .dstBinding = binding,
+                                     .dstArrayElement = 0,
+                                     .descriptorCount = 1,
+                                     .descriptorType = VK_DESCRIPTOR_TYPE_STORAGE_BUFFER,
+                                     .pImageInfo = nullptr,
+                                     .pBufferInfo = &buffer_info,
+                                     .pTexelBufferView = nullptr};
     vkUpdateDescriptorSets(m_device, 1, &write, 0, nullptr);
     record_(storage, binding);
   }
