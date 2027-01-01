@@ -543,7 +543,7 @@ PF_TEST_CASE("shader binds sparse storage bindings declared by its array", "[gpu
       BufferUsageFlags(BufferUsageFlagBits::StorageBuffer),
       pf::gpu::MemoryPropertyFlags(pf::gpu::MemoryPropertyFlagBits::DeviceLocal));
   Binder<sparse_bindings> binder{binder_pool};
-  binder.update(data.buffer, 3);
+  binder.update(data.buffer, 1);
 }
 
 PF_TEST_CASE("compute pipeline carries local size and moves", "[gpu]") {

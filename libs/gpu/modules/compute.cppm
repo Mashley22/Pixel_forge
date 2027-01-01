@@ -353,10 +353,8 @@ dispatch_compute(CommandDispatcher<1>& dispatcher,
   PF_REQUIRE(!binder.is_null(), "binder is null");
   PF_REQUIRE(binder.native_set() != VK_NULL_HANDLE, "descriptor set handle is null");
   for (std::size_t i = 0; i < Bindings.size(); ++i) {
-    PF_REQUIRE(!binder.storage(Bindings[i].binding).is_null(),
-               "binding has no storage buffer bound");
-    PF_REQUIRE(!binder.storage(Bindings[i].binding).buffer()->is_null(),
-               "buffer handle is null");
+    PF_REQUIRE(!binder.storage(i).is_null(), "binding has no storage buffer bound");
+    PF_REQUIRE(!binder.storage(i).buffer()->is_null(), "buffer handle is null");
   }
   PF_REQUIRE(group_count.x > 0 && group_count.y > 0 && group_count.z > 0,
              "compute group count is zero");
@@ -383,7 +381,7 @@ dispatch_compute(CommandDispatcher<1>& dispatcher,
     if (previous_stage != VK_PIPELINE_STAGE_NONE) {
       std::array<VkBufferMemoryBarrier, Bindings.size()> to_compute{};
       for (std::size_t i = 0; i < Bindings.size(); ++i) {
-        const StorageBuffer& storage = binder.storage(Bindings[i].binding);
+        const StorageBuffer& storage = binder.storage(i);
         to_compute[i] =
             VkBufferMemoryBarrier{.sType = VK_STRUCTURE_TYPE_BUFFER_MEMORY_BARRIER,
                                   .pNext = nullptr,
@@ -423,7 +421,7 @@ dispatch_compute(CommandDispatcher<1>& dispatcher,
     if (next_stage != VK_PIPELINE_STAGE_NONE) {
       std::array<VkBufferMemoryBarrier, Bindings.size()> from_compute{};
       for (std::size_t i = 0; i < Bindings.size(); ++i) {
-        const StorageBuffer& storage = binder.storage(Bindings[i].binding);
+        const StorageBuffer& storage = binder.storage(i);
         from_compute[i] =
             VkBufferMemoryBarrier{.sType = VK_STRUCTURE_TYPE_BUFFER_MEMORY_BARRIER,
                                   .pNext = nullptr,

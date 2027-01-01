@@ -20,9 +20,9 @@ export namespace pf::gpu {
 /**
  *@brief Borrowed handle to one descriptor set carved out of a BinderPool
  *
- * Records the StorageBuffer bound to each binding of @p Bindings; binding
- * access flags are available at compile time from @p Bindings. Must not
- * outlive the pool or the buffers bound into it.
+ * Records the StorageBuffer bound to each entry of @p Bindings; binding
+ * numbers and access flags are available at compile time from @p Bindings.
+ * Must not outlive the pool or the buffers bound into it.
  */
 template <ShaderBindings_c auto Bindings = default_storage_bindings>
 class Binder {
@@ -38,25 +38,26 @@ public:
       m_set(pool.native_set(index)) {}
 
   /**
-   *@brief Bind @p buffer to @p binding in this set
+   *@brief Bind @p buffer to the binding at @p index in @p Bindings
    */
   void
-  update(const Buffer& buffer, std::uint32_t binding) PF_NOEXCEPT {
-    update(StorageBuffer{&buffer}, binding);
+  update(const Buffer& buffer, std::size_t index) PF_NOEXCEPT {
+    update(StorageBuffer{&buffer}, index);
   }
 
   /**
-   *@brief Bind the region described by @p storage to @p binding in this set
+   *@brief Bind the region described by @p storage to the binding at @p index
+   * in @p Bindings
    */
   void
-  update(const StorageBuffer& storage, std::uint32_t binding) PF_NOEXCEPT {
+  update(const StorageBuffer& storage, std::size_t index) PF_NOEXCEPT {
     const VkDescriptorBufferInfo buffer_info{.buffer = storage.buffer()->native_buffer(),
                                              .offset = storage.offset_bytes(),
                                              .range = storage.size_bytes()};
     const VkWriteDescriptorSet write{.sType = VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET,
                                      .pNext = nullptr,
                                      .dstSet = m_set,
-                                     .dstBinding = binding,
+                                     .dstBinding = Bindings[index].binding,
                                      .dstArrayElement = 0,
                                      .descriptorCount = 1,
                                      .descriptorType = VK_DESCRIPTOR_TYPE_STORAGE_BUFFER,
@@ -64,27 +65,17 @@ public:
                                      .pBufferInfo = &buffer_info,
                                      .pTexelBufferView = nullptr};
     vkUpdateDescriptorSets(m_device, 1, &write, 0, nullptr);
-    record_(storage, binding);
+    m_storage[index] = storage;
   }
 
   [[nodiscard]] constexpr bool
-  is_bound(std::uint32_t binding) const PF_NOEXCEPT {
-    for (std::size_t i = 0; i < binding_count; ++i) {
-      if (Bindings[i].binding == binding) {
-        return !m_storage[i].is_null();
-      }
-    }
-    return false;
+  is_bound(std::size_t index) const PF_NOEXCEPT {
+    return !m_storage[index].is_null();
   }
 
-  [[nodiscard]] constexpr StorageBuffer
-  storage(std::uint32_t binding) const PF_NOEXCEPT {
-    for (std::size_t i = 0; i < binding_count; ++i) {
-      if (Bindings[i].binding == binding) {
-        return m_storage[i];
-      }
-    }
-    return StorageBuffer{};
+  [[nodiscard]] constexpr const StorageBuffer&
+  storage(std::size_t index) const PF_NOEXCEPT {
+    return m_storage[index];
   }
 
   [[nodiscard]] constexpr VkDescriptorSet
@@ -98,16 +89,6 @@ public:
   }
 
 private:
-  void
-  record_(const StorageBuffer& storage, std::uint32_t binding) PF_NOEXCEPT {
-    for (std::size_t i = 0; i < binding_count; ++i) {
-      if (Bindings[i].binding == binding) {
-        m_storage[i] = storage;
-        return;
-      }
-    }
-  }
-
   VkDevice m_device{VK_NULL_HANDLE};
   VkDescriptorSet m_set{VK_NULL_HANDLE};
   std::array<StorageBuffer, binding_count> m_storage{};
