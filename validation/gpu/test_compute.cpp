@@ -86,20 +86,24 @@ inline constexpr std::array<StorageBufferBinding, 2> mixed_access_bindings{
         .set = 0, .binding = 1, .flags = AccessFlags(AccessFlagBits::Write)}};
 
 static_assert(pf::gpu::ShaderBindings_c<decltype(two_bindings)>);
-static_assert(pf::gpu::binding_access_flags<default_storage_bindings>() ==
+static_assert(pf::gpu::binding_access_flags<default_storage_bindings>(0) ==
               (VK_ACCESS_SHADER_READ_BIT | VK_ACCESS_SHADER_WRITE_BIT));
-static_assert(pf::gpu::binding_access_flags<read_write_bindings>() ==
+static_assert(pf::gpu::binding_access_flags<read_write_bindings>(0) ==
               (VK_ACCESS_SHADER_READ_BIT | VK_ACCESS_SHADER_WRITE_BIT));
-static_assert(pf::gpu::binding_access_flags<sparse_bindings>() ==
+static_assert(pf::gpu::binding_access_flags<sparse_bindings>(0) ==
               (VK_ACCESS_SHADER_READ_BIT | VK_ACCESS_SHADER_WRITE_BIT));
-static_assert(pf::gpu::binding_access_flags<mixed_access_bindings>() ==
+static_assert(pf::gpu::binding_access_flags<sparse_bindings>(1) ==
               (VK_ACCESS_SHADER_READ_BIT | VK_ACCESS_SHADER_WRITE_BIT));
+static_assert(pf::gpu::binding_access_flags<mixed_access_bindings>(0) ==
+              VK_ACCESS_SHADER_READ_BIT);
+static_assert(pf::gpu::binding_access_flags<mixed_access_bindings>(1) ==
+              VK_ACCESS_SHADER_WRITE_BIT);
 static_assert(pf::gpu::binding_access_flags<std::array<StorageBufferBinding, 1>{
-                  StorageBufferBinding{.flags = AccessFlags(AccessFlagBits::Read)}}>() ==
+                  StorageBufferBinding{.flags = AccessFlags(AccessFlagBits::Read)}}>(0) ==
               VK_ACCESS_SHADER_READ_BIT);
 static_assert(pf::gpu::binding_access_flags<std::array<StorageBufferBinding, 1>{
-                  StorageBufferBinding{.flags = AccessFlags(AccessFlagBits::Write)}}>() ==
-              VK_ACCESS_SHADER_WRITE_BIT);
+                  StorageBufferBinding{.flags = AccessFlags(AccessFlagBits::Write)}}>(
+                  0) == VK_ACCESS_SHADER_WRITE_BIT);
 static_assert(pf::gpu::usage_stage_mask(UsageFlags(UsageFlagBits::None)) == 0);
 static_assert(pf::gpu::usage_stage_mask(UsageFlags(UsageFlagBits::Transfer)) ==
               VK_PIPELINE_STAGE_TRANSFER_BIT);
@@ -651,6 +655,7 @@ PF_TEST_CASE("compute kernel and dispatch validate their arguments", "[gpu]") {
       pf::gpu::MemoryPropertyFlags(pf::gpu::MemoryPropertyFlagBits::DeviceLocal));
   Binder<1> binder{result->device, moved_shader.shader()};
   REQUIRE_PF_REQUIRE_FAIL(binder.update(data.buffer, 0, 1));
+  REQUIRE_PF_REQUIRE_FAIL(pf::gpu::binding_access_flags<default_storage_bindings>(1));
   binder.update(StorageBuffer{&data.buffer}, 0, 0);
 
   const pf::gpu::DeviceQueue queue{result->device, result->family};

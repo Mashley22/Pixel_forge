@@ -1,6 +1,7 @@
 module;
 
 #include <array>
+#include <cstddef>
 #include <cstdint>
 #include <span>
 #include <string_view>
@@ -256,25 +257,24 @@ private:
 };
 
 /**
- *@brief Shader access flags declared by @p Bindings
+ *@brief Shader access flags declared by @p Bindings at @p index
  *
  * Unspecified (None) access implies both read and write.
  */
 template <ShaderBindings_c auto Bindings = default_storage_bindings>
-[[nodiscard]] consteval VkAccessFlags
-binding_access_flags() PF_NOEXCEPT {
+[[nodiscard]] constexpr VkAccessFlags
+binding_access_flags(std::size_t index) PF_NOEXCEPT {
+  PF_REQUIRE(index < Bindings.size(), "binding index is out of range");
+  const AccessFlags flags = Bindings[index].flags;
+  if (flags == AccessFlagBits::None) {
+    return VK_ACCESS_SHADER_READ_BIT | VK_ACCESS_SHADER_WRITE_BIT;
+  }
   VkAccessFlags access = 0;
-  for (const auto& binding : Bindings) {
-    if (binding.flags == AccessFlagBits::None) {
-      access |= VK_ACCESS_SHADER_READ_BIT | VK_ACCESS_SHADER_WRITE_BIT;
-    } else {
-      if ((binding.flags & AccessFlagBits::Read).val != 0) {
-        access |= VK_ACCESS_SHADER_READ_BIT;
-      }
-      if ((binding.flags & AccessFlagBits::Write).val != 0) {
-        access |= VK_ACCESS_SHADER_WRITE_BIT;
-      }
-    }
+  if ((flags & AccessFlagBits::Read).val != 0) {
+    access |= VK_ACCESS_SHADER_READ_BIT;
+  }
+  if ((flags & AccessFlagBits::Write).val != 0) {
+    access |= VK_ACCESS_SHADER_WRITE_BIT;
   }
   return access;
 }
@@ -360,7 +360,13 @@ dispatch_compute(CommandDispatcher<1>& dispatcher,
   PF_REQUIRE((previous_usage.val & ~known_usage.val) == 0, "unknown previous usage flag");
   PF_REQUIRE((next_usage.val & ~known_usage.val) == 0, "unknown next usage flag");
 
-  constexpr VkAccessFlags compute_access = binding_access_flags<Bindings>();
+  constexpr VkAccessFlags compute_access = [] {
+    VkAccessFlags access = 0;
+    for (std::size_t i = 0; i < Bindings.size(); ++i) {
+      access |= binding_access_flags<Bindings>(i);
+    }
+    return access;
+  }();
   const VkPipelineStageFlags previous_stage = usage_stage_mask(previous_usage);
   const VkAccessFlags previous_access = usage_access_mask(previous_usage, compute_access);
   const VkPipelineStageFlags next_stage = usage_stage_mask(next_usage);
