@@ -3,6 +3,7 @@ module;
 #include <array>
 #include <cstddef>
 #include <cstdint>
+#include <utility>
 
 #include <PixelForge/core/macros.hpp>
 #include <volk.h>
@@ -69,7 +70,7 @@ public:
   /**
    *@brief Bind @p buffer to the binding at @p index in @p Bindings
    *
-   *@pre @p index is less than the Bindings array size
+   *@pre @p index is less than the Bindings size
    */
   void
   update(const Buffer& buffer, std::size_t index) {
@@ -80,18 +81,20 @@ public:
    *@brief Bind the region described by @p storage to the binding at @p index
    * in @p Bindings
    *
-   *@pre @p index is less than the Bindings array size
+   *@pre @p index is less than the Bindings size
    */
   void
   update(const StorageBuffer& storage, std::size_t index) {
     PF_REQUIRE(index < binding_count, "binding index is out of range");
+    std::uint32_t dst_binding = 0;
+    Bindings.visit(index, [&](const auto& desc) { dst_binding = desc.binding; });
     const VkDescriptorBufferInfo buffer_info{.buffer = storage.buffer()->native_buffer(),
                                              .offset = storage.offset_bytes(),
                                              .range = storage.size_bytes()};
     const VkWriteDescriptorSet write{.sType = VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET,
                                      .pNext = nullptr,
                                      .dstSet = m_set,
-                                     .dstBinding = Bindings[index].binding,
+                                     .dstBinding = dst_binding,
                                      .dstArrayElement = 0,
                                      .descriptorCount = 1,
                                      .descriptorType = VK_DESCRIPTOR_TYPE_STORAGE_BUFFER,

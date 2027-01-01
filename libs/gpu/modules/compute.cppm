@@ -184,7 +184,7 @@ public:
     return m_pipeline;
   }
 
-  [[nodiscard]] static constexpr std::array<StorageBufferBinding, Bindings.size()>
+  [[nodiscard]] static constexpr auto
   bindings() PF_NOEXCEPT {
     return Pipeline<Bindings>::bindings();
   }
@@ -266,7 +266,8 @@ template <ShaderBindings_c auto Bindings = default_storage_bindings>
 [[nodiscard]] constexpr VkAccessFlags
 binding_access_flags(std::size_t index) PF_NOEXCEPT {
   PF_REQUIRE(index < Bindings.size(), "binding index is out of range");
-  const AccessFlags flags = Bindings[index].flags;
+  AccessFlags flags{AccessFlagBits::None};
+  Bindings.visit(index, [&](const auto& desc) { flags = desc.flags; });
   if (flags == AccessFlagBits::None) {
     return VK_ACCESS_SHADER_READ_BIT | VK_ACCESS_SHADER_WRITE_BIT;
   }

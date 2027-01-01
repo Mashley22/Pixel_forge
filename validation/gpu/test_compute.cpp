@@ -22,6 +22,7 @@ using pf::gpu::AccessFlagBits;
 using pf::gpu::AccessFlags;
 using pf::gpu::Binder;
 using pf::gpu::BinderPool;
+using pf::gpu::BindingList;
 using pf::gpu::Buffer;
 using pf::gpu::BufferUsageFlagBits;
 using pf::gpu::BufferUsageFlags;
@@ -63,28 +64,27 @@ load_spirv(const char* path = PF_GPU_COMPUTE_SHADER_PATH) {
   return spirv;
 }
 
-inline constexpr std::array<StorageBufferBinding, 2> two_bindings{
-    StorageBufferBinding{.set = 0, .binding = 0},
-    StorageBufferBinding{.set = 0, .binding = 1}};
+inline constexpr auto two_bindings =
+    BindingList{StorageBufferBinding{.set = 0, .binding = 0},
+                StorageBufferBinding{.set = 0, .binding = 1}};
 
-inline constexpr std::array<StorageBufferBinding, 2> sparse_bindings{
-    StorageBufferBinding{.set = 0, .binding = 0},
-    StorageBufferBinding{.set = 0,
-                         .binding = 3,
-                         .flags = AccessFlags(AccessFlagBits::Read) |
-                                  AccessFlags(AccessFlagBits::Write)}};
+inline constexpr auto sparse_bindings =
+    BindingList{StorageBufferBinding{.set = 0, .binding = 0},
+                StorageBufferBinding{.set = 0,
+                                     .binding = 3,
+                                     .flags = AccessFlags(AccessFlagBits::Read) |
+                                              AccessFlags(AccessFlagBits::Write)}};
 
-inline constexpr std::array<StorageBufferBinding, 1> read_write_bindings{
-    StorageBufferBinding{.set = 0,
-                         .binding = 0,
-                         .flags = AccessFlags(AccessFlagBits::Read) |
-                                  AccessFlags(AccessFlagBits::Write)}};
+inline constexpr auto read_write_bindings = BindingList{StorageBufferBinding{
+    .set = 0,
+    .binding = 0,
+    .flags = AccessFlags(AccessFlagBits::Read) | AccessFlags(AccessFlagBits::Write)}};
 
-inline constexpr std::array<StorageBufferBinding, 2> mixed_access_bindings{
-    StorageBufferBinding{
-        .set = 0, .binding = 0, .flags = AccessFlags(AccessFlagBits::Read)},
-    StorageBufferBinding{
-        .set = 0, .binding = 1, .flags = AccessFlags(AccessFlagBits::Write)}};
+inline constexpr auto mixed_access_bindings =
+    BindingList{StorageBufferBinding{
+                    .set = 0, .binding = 0, .flags = AccessFlags(AccessFlagBits::Read)},
+                StorageBufferBinding{
+                    .set = 0, .binding = 1, .flags = AccessFlags(AccessFlagBits::Write)}};
 
 static_assert(pf::gpu::ShaderBindings_c<decltype(two_bindings)>);
 static_assert(pf::gpu::binding_access_flags<default_storage_bindings>(0) ==
@@ -99,12 +99,12 @@ static_assert(pf::gpu::binding_access_flags<mixed_access_bindings>(0) ==
               VK_ACCESS_SHADER_READ_BIT);
 static_assert(pf::gpu::binding_access_flags<mixed_access_bindings>(1) ==
               VK_ACCESS_SHADER_WRITE_BIT);
-static_assert(pf::gpu::binding_access_flags<std::array<StorageBufferBinding, 1>{
+static_assert(pf::gpu::binding_access_flags<BindingList{
                   StorageBufferBinding{.flags = AccessFlags(AccessFlagBits::Read)}}>(0) ==
               VK_ACCESS_SHADER_READ_BIT);
-static_assert(pf::gpu::binding_access_flags<std::array<StorageBufferBinding, 1>{
-                  StorageBufferBinding{.flags = AccessFlags(AccessFlagBits::Write)}}>(
-                  0) == VK_ACCESS_SHADER_WRITE_BIT);
+static_assert(pf::gpu::binding_access_flags<BindingList{StorageBufferBinding{
+                  .flags = AccessFlags(AccessFlagBits::Write)}}>(0) ==
+              VK_ACCESS_SHADER_WRITE_BIT);
 static_assert(pf::gpu::usage_stage_mask(UsageFlags(UsageFlagBits::None)) ==
               VK_PIPELINE_STAGE_NONE);
 static_assert(pf::gpu::usage_stage_mask(UsageFlags(UsageFlagBits::Transfer)) ==
@@ -625,7 +625,8 @@ PF_TEST_CASE("basic shader carries storage bindings without local size", "[gpu]"
   CHECK_FALSE(binder_pool.is_null());
 }
 
-PF_TEST_CASE("shader binds sparse storage bindings declared by its array", "[gpu]") {
+PF_TEST_CASE("shader binds sparse storage bindings declared by its binding list",
+             "[gpu]") {
   if (!loader_available()) {
     SKIP("no vulkan loader present");
   }
