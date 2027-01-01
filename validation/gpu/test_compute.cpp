@@ -104,7 +104,8 @@ static_assert(pf::gpu::binding_access_flags<std::array<StorageBufferBinding, 1>{
 static_assert(pf::gpu::binding_access_flags<std::array<StorageBufferBinding, 1>{
                   StorageBufferBinding{.flags = AccessFlags(AccessFlagBits::Write)}}>(
                   0) == VK_ACCESS_SHADER_WRITE_BIT);
-static_assert(pf::gpu::usage_stage_mask(UsageFlags(UsageFlagBits::None)) == 0);
+static_assert(pf::gpu::usage_stage_mask(UsageFlags(UsageFlagBits::None)) ==
+              VK_PIPELINE_STAGE_NONE);
 static_assert(pf::gpu::usage_stage_mask(UsageFlags(UsageFlagBits::Transfer)) ==
               VK_PIPELINE_STAGE_TRANSFER_BIT);
 static_assert(pf::gpu::usage_stage_mask(UsageFlags(UsageFlagBits::Compute)) ==
@@ -112,8 +113,10 @@ static_assert(pf::gpu::usage_stage_mask(UsageFlags(UsageFlagBits::Compute)) ==
 static_assert(pf::gpu::usage_stage_mask(UsageFlags(UsageFlagBits::Transfer) |
                                         UsageFlags(UsageFlagBits::Compute)) ==
               (VK_PIPELINE_STAGE_TRANSFER_BIT | VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT));
-static_assert(pf::gpu::usage_access_mask(UsageFlags(UsageFlagBits::None), 0) == 0);
-static_assert(pf::gpu::usage_access_mask(UsageFlags(UsageFlagBits::Transfer), 0) ==
+static_assert(pf::gpu::usage_access_mask(UsageFlags(UsageFlagBits::None),
+                                         VK_ACCESS_NONE) == VK_ACCESS_NONE);
+static_assert(pf::gpu::usage_access_mask(UsageFlags(UsageFlagBits::Transfer),
+                                         VK_ACCESS_NONE) ==
               (VK_ACCESS_TRANSFER_READ_BIT | VK_ACCESS_TRANSFER_WRITE_BIT));
 static_assert(pf::gpu::usage_access_mask(UsageFlags(UsageFlagBits::Compute),
                                          VK_ACCESS_SHADER_READ_BIT) ==

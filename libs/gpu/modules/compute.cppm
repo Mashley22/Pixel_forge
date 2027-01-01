@@ -269,7 +269,7 @@ binding_access_flags(std::size_t index) PF_NOEXCEPT {
   if (flags == AccessFlagBits::None) {
     return VK_ACCESS_SHADER_READ_BIT | VK_ACCESS_SHADER_WRITE_BIT;
   }
-  VkAccessFlags access = 0;
+  VkAccessFlags access = VK_ACCESS_NONE;
   if ((flags & AccessFlagBits::Read).val != 0) {
     access |= VK_ACCESS_SHADER_READ_BIT;
   }
@@ -281,7 +281,7 @@ binding_access_flags(std::size_t index) PF_NOEXCEPT {
 
 [[nodiscard]] constexpr VkPipelineStageFlags
 usage_stage_mask(UsageFlags usage) PF_NOEXCEPT {
-  VkPipelineStageFlags stages = 0;
+  VkPipelineStageFlags stages = VK_PIPELINE_STAGE_NONE;
   if ((usage & UsageFlagBits::Transfer).val != 0) {
     stages |= VK_PIPELINE_STAGE_TRANSFER_BIT;
   }
@@ -293,7 +293,7 @@ usage_stage_mask(UsageFlags usage) PF_NOEXCEPT {
 
 [[nodiscard]] constexpr VkAccessFlags
 usage_access_mask(UsageFlags usage, VkAccessFlags compute_access) PF_NOEXCEPT {
-  VkAccessFlags access = 0;
+  VkAccessFlags access = VK_ACCESS_NONE;
   if ((usage & UsageFlagBits::Transfer).val != 0) {
     access |= VK_ACCESS_TRANSFER_READ_BIT | VK_ACCESS_TRANSFER_WRITE_BIT;
   }
@@ -361,7 +361,7 @@ dispatch_compute(CommandDispatcher<1>& dispatcher,
   PF_REQUIRE((next_usage.val & ~known_usage.val) == 0, "unknown next usage flag");
 
   constexpr VkAccessFlags compute_access = [] {
-    VkAccessFlags access = 0;
+    VkAccessFlags access = VK_ACCESS_NONE;
     for (std::size_t i = 0; i < Bindings.size(); ++i) {
       access |= binding_access_flags<Bindings>(i);
     }
@@ -375,7 +375,7 @@ dispatch_compute(CommandDispatcher<1>& dispatcher,
   dispatcher.reset();
   dispatcher.record([&](CommandDispatcher<1>& self) {
     VkCommandBuffer command = self.command_buffers()[0];
-    if (previous_stage != 0) {
+    if (previous_stage != VK_PIPELINE_STAGE_NONE) {
       const VkBufferMemoryBarrier to_compute{VK_STRUCTURE_TYPE_BUFFER_MEMORY_BARRIER,
                                              nullptr,
                                              previous_access,
@@ -409,7 +409,7 @@ dispatch_compute(CommandDispatcher<1>& dispatcher,
                             nullptr);
     vkCmdDispatch(command, group_count.x, group_count.y, group_count.z);
 
-    if (next_stage != 0) {
+    if (next_stage != VK_PIPELINE_STAGE_NONE) {
       const VkBufferMemoryBarrier from_compute{VK_STRUCTURE_TYPE_BUFFER_MEMORY_BARRIER,
                                                nullptr,
                                                compute_access,
