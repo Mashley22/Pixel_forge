@@ -13,7 +13,7 @@ module;
 export module PixelForge.gpu:compute;
 
 import PixelForge.core;
-import :binder_pool;
+import :binder;
 import :bindings;
 import :command;
 import :device;
@@ -21,6 +21,7 @@ import :instance;
 import :memory;
 import :pipeline;
 import :shader;
+import :storage_buffer;
 import :sync;
 
 export namespace pf::gpu {
@@ -304,30 +305,31 @@ usage_access_mask(UsageFlags usage, VkAccessFlags compute_access) PF_NOEXCEPT {
 }
 
 /**
- *@brief Run a compute pipeline over @p buffer, waiting for completion
+ *@brief Run a compute pipeline over the buffers bound in @p binder, waiting
+ * for completion
  *
- * Records buffer memory barriers transitioning @p buffer from
- * @p previous_usage into the compute stage and from the compute stage into
- * @p next_usage, with the compute access mask derived from @p Bindings.
- * Submits the command buffer through @p dispatcher signaling @p signal, and
- * waits for that ticket before returning. The caller may reset and reuse
- * @p dispatcher immediately after the call returns. The upload/download
- * copies and this dispatch must be submitted on the same queue; cross-queue
- * use requires semaphore waits.
+ * Records buffer memory barriers transitioning each bound storage buffer
+ * region from @p previous_usage into the compute stage and from the compute
+ * stage into @p next_usage, with the compute access mask derived from
+ * @p Bindings. Submits the command buffer through @p dispatcher signaling
+ * @p signal, and waits for that ticket before returning. The caller may
+ * reset and reuse @p dispatcher immediately after the call returns. The
+ * upload/download copies and this dispatch must be submitted on the same
+ * queue; cross-queue use requires semaphore waits.
  *
  *@pre @p dispatcher is not null and has no pending commands, @p signal is
- * not null, @p pipeline, @p binder_pool and @p buffer are not null, @p binder_pool was
- * created from the same shader as @p pipeline and its set was bound to
- * @p buffer, group_count components are positive, and @p previous_usage and
- * @p next_usage contain only defined UsageFlagBits
+ * not null, @p pipeline and @p binder are not null, every binding of
+ * @p Bindings is bound in @p binder, @p binder was carved from a pool
+ * created from the same shader as @p pipeline, group_count components are
+ * positive, and @p previous_usage and @p next_usage contain only defined
+ * UsageFlagBits
  */
 template <ShaderBindings_c auto Bindings = default_storage_bindings>
 [[nodiscard]] TimelineSemaphore::ticket_t
 dispatch_compute(CommandDispatcher<1>& dispatcher,
                  const TimelineSemaphore& signal,
                  const ComputePipeline<Bindings>& pipeline,
-                 const BinderPool<1>& binder_pool,
-                 const Buffer& buffer,
+                 const Binder<Bindings>& binder,
                  GroupCount group_count,
                  UsageFlags previous_usage,
                  UsageFlags next_usage);
@@ -341,18 +343,21 @@ template <ShaderBindings_c auto Bindings>
 dispatch_compute(CommandDispatcher<1>& dispatcher,
                  const TimelineSemaphore& signal,
                  const ComputePipeline<Bindings>& pipeline,
-                 const BinderPool<1>& binder_pool,
-                 const Buffer& buffer,
+                 const Binder<Bindings>& binder,
                  GroupCount group_count,
                  UsageFlags previous_usage,
                  UsageFlags next_usage) {
   PF_REQUIRE(!dispatcher.is_null(), "command dispatcher is null");
   PF_REQUIRE(!signal.is_null(), "timeline semaphore handle is null");
   PF_REQUIRE(!pipeline.is_null(), "pipeline handle is null");
-  PF_REQUIRE(!binder_pool.is_null(), "binder_pool is null");
-  VkDescriptorSet set = binder_pool.native_set(0);
-  PF_REQUIRE(set != VK_NULL_HANDLE, "descriptor set handle is null");
-  PF_REQUIRE(!buffer.is_null(), "buffer handle is null");
+  PF_REQUIRE(!binder.is_null(), "binder is null");
+  PF_REQUIRE(binder.native_set() != VK_NULL_HANDLE, "descriptor set handle is null");
+  for (std::size_t i = 0; i < Bindings.size(); ++i) {
+    PF_REQUIRE(!binder.storage(Bindings[i].binding).is_null(),
+               "binding has no storage buffer bound");
+    PF_REQUIRE(!binder.storage(Bindings[i].binding).buffer()->is_null(),
+               "buffer handle is null");
+  }
   PF_REQUIRE(group_count.x > 0 && group_count.y > 0 && group_count.z > 0,
              "compute group count is zero");
   constexpr UsageFlags known_usage =
@@ -376,28 +381,33 @@ dispatch_compute(CommandDispatcher<1>& dispatcher,
   dispatcher.record([&](CommandDispatcher<1>& self) {
     VkCommandBuffer command = self.command_buffers()[0];
     if (previous_stage != VK_PIPELINE_STAGE_NONE) {
-      const VkBufferMemoryBarrier to_compute{
-          .sType = VK_STRUCTURE_TYPE_BUFFER_MEMORY_BARRIER,
-          .pNext = nullptr,
-          .srcAccessMask = previous_access,
-          .dstAccessMask = compute_access,
-          .srcQueueFamilyIndex = VK_QUEUE_FAMILY_IGNORED,
-          .dstQueueFamilyIndex = VK_QUEUE_FAMILY_IGNORED,
-          .buffer = buffer.native_buffer(),
-          .offset = 0,
-          .size = VK_WHOLE_SIZE};
+      std::array<VkBufferMemoryBarrier, Bindings.size()> to_compute{};
+      for (std::size_t i = 0; i < Bindings.size(); ++i) {
+        const StorageBuffer& storage = binder.storage(Bindings[i].binding);
+        to_compute[i] = VkBufferMemoryBarrier{
+            .sType = VK_STRUCTURE_TYPE_BUFFER_MEMORY_BARRIER,
+            .pNext = nullptr,
+            .srcAccessMask = previous_access,
+            .dstAccessMask = compute_access,
+            .srcQueueFamilyIndex = VK_QUEUE_FAMILY_IGNORED,
+            .dstQueueFamilyIndex = VK_QUEUE_FAMILY_IGNORED,
+            .buffer = storage.buffer()->native_buffer(),
+            .offset = storage.offset_bytes(),
+            .size = storage.size_bytes()};
+      }
       vkCmdPipelineBarrier(command,
                            previous_stage,
                            VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT,
                            0,
                            0,
                            nullptr,
-                           1,
-                           &to_compute,
+                           static_cast<std::uint32_t>(Bindings.size()),
+                           to_compute.data(),
                            0,
                            nullptr);
     }
 
+    VkDescriptorSet set = binder.native_set();
     vkCmdBindPipeline(
         command, VK_PIPELINE_BIND_POINT_COMPUTE, pipeline.native_pipeline());
     vkCmdBindDescriptorSets(command,
@@ -411,24 +421,28 @@ dispatch_compute(CommandDispatcher<1>& dispatcher,
     vkCmdDispatch(command, group_count.x, group_count.y, group_count.z);
 
     if (next_stage != VK_PIPELINE_STAGE_NONE) {
-      const VkBufferMemoryBarrier from_compute{
-          .sType = VK_STRUCTURE_TYPE_BUFFER_MEMORY_BARRIER,
-          .pNext = nullptr,
-          .srcAccessMask = compute_access,
-          .dstAccessMask = next_access,
-          .srcQueueFamilyIndex = VK_QUEUE_FAMILY_IGNORED,
-          .dstQueueFamilyIndex = VK_QUEUE_FAMILY_IGNORED,
-          .buffer = buffer.native_buffer(),
-          .offset = 0,
-          .size = VK_WHOLE_SIZE};
+      std::array<VkBufferMemoryBarrier, Bindings.size()> from_compute{};
+      for (std::size_t i = 0; i < Bindings.size(); ++i) {
+        const StorageBuffer& storage = binder.storage(Bindings[i].binding);
+        from_compute[i] = VkBufferMemoryBarrier{
+            .sType = VK_STRUCTURE_TYPE_BUFFER_MEMORY_BARRIER,
+            .pNext = nullptr,
+            .srcAccessMask = compute_access,
+            .dstAccessMask = next_access,
+            .srcQueueFamilyIndex = VK_QUEUE_FAMILY_IGNORED,
+            .dstQueueFamilyIndex = VK_QUEUE_FAMILY_IGNORED,
+            .buffer = storage.buffer()->native_buffer(),
+            .offset = storage.offset_bytes(),
+            .size = storage.size_bytes()};
+      }
       vkCmdPipelineBarrier(command,
                            VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT,
                            next_stage,
                            0,
                            0,
                            nullptr,
-                           1,
-                           &from_compute,
+                           static_cast<std::uint32_t>(Bindings.size()),
+                           from_compute.data(),
                            0,
                            nullptr);
     }
