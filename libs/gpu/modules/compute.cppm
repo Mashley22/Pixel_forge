@@ -256,19 +256,70 @@ private:
 };
 
 /**
+ *@brief Shader access flags declared by @p Bindings
+ *
+ * Unspecified (None) access implies both read and write.
+ */
+template <ShaderBindings_c auto Bindings = default_storage_bindings>
+[[nodiscard]] consteval VkAccessFlags
+binding_access_flags() PF_NOEXCEPT {
+  VkAccessFlags access = 0;
+  for (const auto& binding : Bindings) {
+    if (binding.flags == AccessFlagBits::None) {
+      access |= VK_ACCESS_SHADER_READ_BIT | VK_ACCESS_SHADER_WRITE_BIT;
+    } else {
+      if ((binding.flags & AccessFlagBits::Read).val != 0) {
+        access |= VK_ACCESS_SHADER_READ_BIT;
+      }
+      if ((binding.flags & AccessFlagBits::Write).val != 0) {
+        access |= VK_ACCESS_SHADER_WRITE_BIT;
+      }
+    }
+  }
+  return access;
+}
+
+[[nodiscard]] constexpr VkPipelineStageFlags
+usage_stage_mask(UsageFlags usage) PF_NOEXCEPT {
+  VkPipelineStageFlags stages = 0;
+  if ((usage & UsageFlagBits::Transfer).val != 0) {
+    stages |= VK_PIPELINE_STAGE_TRANSFER_BIT;
+  }
+  if ((usage & UsageFlagBits::Compute).val != 0) {
+    stages |= VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT;
+  }
+  return stages;
+}
+
+[[nodiscard]] constexpr VkAccessFlags
+usage_access_mask(UsageFlags usage, VkAccessFlags compute_access) PF_NOEXCEPT {
+  VkAccessFlags access = 0;
+  if ((usage & UsageFlagBits::Transfer).val != 0) {
+    access |= VK_ACCESS_TRANSFER_READ_BIT | VK_ACCESS_TRANSFER_WRITE_BIT;
+  }
+  if ((usage & UsageFlagBits::Compute).val != 0) {
+    access |= compute_access;
+  }
+  return access;
+}
+
+/**
  *@brief Run a compute pipeline over @p buffer, waiting for completion
  *
- * Records transfer-to-shader and shader-to-transfer buffer barriers around
- * the dispatch, submits the command buffer through @p dispatcher signaling
- * @p signal, and waits for that ticket before returning. The caller may
- * reset and reuse @p dispatcher immediately after the call returns. The
- * upload/download copies and this dispatch must be submitted on the same
- * queue; cross-queue use requires semaphore waits.
+ * Records buffer memory barriers transitioning @p buffer from
+ * @p previous_usage into the compute stage and from the compute stage into
+ * @p next_usage, with the compute access mask derived from @p Bindings.
+ * Submits the command buffer through @p dispatcher signaling @p signal, and
+ * waits for that ticket before returning. The caller may reset and reuse
+ * @p dispatcher immediately after the call returns. The upload/download
+ * copies and this dispatch must be submitted on the same queue; cross-queue
+ * use requires semaphore waits.
  *
  *@pre @p dispatcher is not null and has no pending commands, @p signal is
  * not null, @p pipeline, @p binder and @p buffer are not null, @p binder was
  * created from the same shader as @p pipeline and its set was bound to
- * @p buffer, and group_count components are positive
+ * @p buffer, group_count components are positive, and @p previous_usage and
+ * @p next_usage contain only defined UsageFlagBits
  */
 template <ShaderBindings_c auto Bindings = default_storage_bindings>
 [[nodiscard]] TimelineSemaphore::ticket_t
@@ -277,7 +328,9 @@ dispatch_compute(CommandDispatcher<1>& dispatcher,
                  const ComputePipeline<Bindings>& pipeline,
                  const Binder<1>& binder,
                  const Buffer& buffer,
-                 GroupCount group_count);
+                 GroupCount group_count,
+                 UsageFlags previous_usage,
+                 UsageFlags next_usage);
 
 } // namespace pf::gpu
 
@@ -290,7 +343,9 @@ dispatch_compute(CommandDispatcher<1>& dispatcher,
                  const ComputePipeline<Bindings>& pipeline,
                  const Binder<1>& binder,
                  const Buffer& buffer,
-                 GroupCount group_count) {
+                 GroupCount group_count,
+                 UsageFlags previous_usage,
+                 UsageFlags next_usage) {
   PF_REQUIRE(!dispatcher.is_null(), "command dispatcher is null");
   PF_REQUIRE(!signal.is_null(), "timeline semaphore handle is null");
   PF_REQUIRE(!pipeline.is_null(), "pipeline handle is null");
@@ -300,30 +355,41 @@ dispatch_compute(CommandDispatcher<1>& dispatcher,
   PF_REQUIRE(!buffer.is_null(), "buffer handle is null");
   PF_REQUIRE(group_count.x > 0 && group_count.y > 0 && group_count.z > 0,
              "compute group count is zero");
+  constexpr UsageFlags known_usage =
+      UsageFlags(UsageFlagBits::Transfer) | UsageFlags(UsageFlagBits::Compute);
+  PF_REQUIRE((previous_usage.val & ~known_usage.val) == 0, "unknown previous usage flag");
+  PF_REQUIRE((next_usage.val & ~known_usage.val) == 0, "unknown next usage flag");
+
+  constexpr VkAccessFlags compute_access = binding_access_flags<Bindings>();
+  const VkPipelineStageFlags previous_stage = usage_stage_mask(previous_usage);
+  const VkAccessFlags previous_access = usage_access_mask(previous_usage, compute_access);
+  const VkPipelineStageFlags next_stage = usage_stage_mask(next_usage);
+  const VkAccessFlags next_access = usage_access_mask(next_usage, compute_access);
 
   dispatcher.reset();
   dispatcher.record([&](CommandDispatcher<1>& self) {
     VkCommandBuffer command = self.command_buffers()[0];
-    const VkBufferMemoryBarrier transfer_to_shader{
-        VK_STRUCTURE_TYPE_BUFFER_MEMORY_BARRIER,
-        nullptr,
-        VK_ACCESS_TRANSFER_WRITE_BIT,
-        VK_ACCESS_SHADER_READ_BIT | VK_ACCESS_SHADER_WRITE_BIT,
-        VK_QUEUE_FAMILY_IGNORED,
-        VK_QUEUE_FAMILY_IGNORED,
-        buffer.native_buffer(),
-        0,
-        VK_WHOLE_SIZE};
-    vkCmdPipelineBarrier(command,
-                         VK_PIPELINE_STAGE_TRANSFER_BIT,
-                         VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT,
-                         0,
-                         0,
-                         nullptr,
-                         1,
-                         &transfer_to_shader,
-                         0,
-                         nullptr);
+    if (previous_stage != 0) {
+      const VkBufferMemoryBarrier to_compute{VK_STRUCTURE_TYPE_BUFFER_MEMORY_BARRIER,
+                                             nullptr,
+                                             previous_access,
+                                             compute_access,
+                                             VK_QUEUE_FAMILY_IGNORED,
+                                             VK_QUEUE_FAMILY_IGNORED,
+                                             buffer.native_buffer(),
+                                             0,
+                                             VK_WHOLE_SIZE};
+      vkCmdPipelineBarrier(command,
+                           previous_stage,
+                           VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT,
+                           0,
+                           0,
+                           nullptr,
+                           1,
+                           &to_compute,
+                           0,
+                           nullptr);
+    }
 
     vkCmdBindPipeline(
         command, VK_PIPELINE_BIND_POINT_COMPUTE, pipeline.native_pipeline());
@@ -337,26 +403,27 @@ dispatch_compute(CommandDispatcher<1>& dispatcher,
                             nullptr);
     vkCmdDispatch(command, group_count.x, group_count.y, group_count.z);
 
-    const VkBufferMemoryBarrier shader_to_transfer{
-        VK_STRUCTURE_TYPE_BUFFER_MEMORY_BARRIER,
-        nullptr,
-        VK_ACCESS_SHADER_WRITE_BIT,
-        VK_ACCESS_TRANSFER_READ_BIT,
-        VK_QUEUE_FAMILY_IGNORED,
-        VK_QUEUE_FAMILY_IGNORED,
-        buffer.native_buffer(),
-        0,
-        VK_WHOLE_SIZE};
-    vkCmdPipelineBarrier(command,
-                         VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT,
-                         VK_PIPELINE_STAGE_TRANSFER_BIT,
-                         0,
-                         0,
-                         nullptr,
-                         1,
-                         &shader_to_transfer,
-                         0,
-                         nullptr);
+    if (next_stage != 0) {
+      const VkBufferMemoryBarrier from_compute{VK_STRUCTURE_TYPE_BUFFER_MEMORY_BARRIER,
+                                               nullptr,
+                                               compute_access,
+                                               next_access,
+                                               VK_QUEUE_FAMILY_IGNORED,
+                                               VK_QUEUE_FAMILY_IGNORED,
+                                               buffer.native_buffer(),
+                                               0,
+                                               VK_WHOLE_SIZE};
+      vkCmdPipelineBarrier(command,
+                           VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT,
+                           next_stage,
+                           0,
+                           0,
+                           nullptr,
+                           1,
+                           &from_compute,
+                           0,
+                           nullptr);
+    }
   });
 
   const auto ticket =
