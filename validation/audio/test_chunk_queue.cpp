@@ -177,19 +177,11 @@ PF_TEST_CASE("SPSCPcmChunkQueue rejects invalid pushes and frames",
                   RequireFail);
   CHECK(queue.empty());
   CHECK_FALSE(queue.try_pop().has_value());
-  CHECK_THROWS_AS((void) queue.needs_refill(capacity), RequireFail);
 }
 
-PF_TEST_CASE("SPSCPcmChunkQueue signals refill and invalidates ready chunks",
-             "[audio][chunk_queue]") {
+PF_TEST_CASE("SPSCPcmChunkQueue invalidates ready chunks", "[audio][chunk_queue]") {
   QueueStorage storage;
   auto queue = storage.make_queue();
-
-  const std::uint64_t initial = queue.refill_generation();
-  CHECK(queue.needs_refill(2));
-  CHECK(queue.refill_generation() == initial + 1);
-  CHECK(queue.needs_refill(0));
-  CHECK(queue.refill_generation() == initial + 2);
 
   for (std::uint32_t i = 0; i < 3; ++i) {
     Slot slot = queue.make_slot();
@@ -198,16 +190,10 @@ PF_TEST_CASE("SPSCPcmChunkQueue signals refill and invalidates ready chunks",
     slot.frame_span<PcmFormat::Type::F32, 2>(1)[0] = {static_cast<float>(i), 0.0F};
     REQUIRE(queue.try_push(slot));
   }
-  CHECK_FALSE(queue.needs_refill(2));
-  CHECK(queue.refill_generation() == initial + 2);
-  CHECK(queue.needs_refill(3));
-  CHECK(queue.refill_generation() == initial + 3);
-
   const std::uint64_t epoch = queue.epoch();
   queue.clear();
   CHECK(queue.empty());
   CHECK(queue.epoch() == epoch + 1);
-  CHECK(queue.refill_generation() == initial + 4);
 
   Slot slot = queue.make_slot();
   slot.descriptor.source_frame = 99;
@@ -291,13 +277,9 @@ PF_TEST_CASE("SPSCPcmChunkQueue streams chunks concurrently without races",
 
   std::thread producer([&] {
     for (std::uint64_t chunk = 0; chunk < total_chunks;) {
-      const std::uint64_t generation = queue.refill_generation();
       Slot slot = queue.make_slot();
-      if (queue.full()) {
-        while (queue.refill_generation() == generation)
-          std::this_thread::yield();
-        continue;
-      }
+      while (queue.full())
+        std::this_thread::yield();
       slot.descriptor = {.source_frame = chunk * frames_per_chunk,
                          .frame_count = static_cast<std::uint32_t>(frames_per_chunk),
                          .end_of_stream = chunk + 1 == total_chunks,
@@ -329,7 +311,6 @@ PF_TEST_CASE("SPSCPcmChunkQueue streams chunks concurrently without races",
       if (frames[i][0] != expected || frames[i][1] != 0.0F) ++mismatches;
     }
     ++consumed;
-    (void) queue.needs_refill(1);
   }
 
   producer.join();
