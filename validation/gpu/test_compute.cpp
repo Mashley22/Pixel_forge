@@ -707,6 +707,72 @@ PF_TEST_CASE("compute pipeline carries local size and moves", "[gpu]") {
   CHECK(assigned.local_size().z == 3u);
 }
 
+PF_TEST_CASE("binder pool allocates one descriptor set per shader layout", "[gpu]") {
+  if (!loader_available()) {
+    SKIP("no vulkan loader present");
+  }
+  pf::gpu::LoaderGuard guard;
+
+  auto instance = make_instance();
+  REQUIRE(instance.has_value());
+  const auto result = make_logical_device(*instance);
+  if (!result.has_value()) {
+    SKIP("no compute-capable vulkan device present");
+  }
+
+  const auto spirv = load_spirv();
+  const Shader<>::Desc desc{.spirv = spirv};
+  std::array<Shader<>, 2> shaders{Shader<>{result->device, desc},
+                                  Shader<>{result->device, desc}};
+  CHECK(shaders[0].native_descriptor_layout() != shaders[1].native_descriptor_layout());
+
+#ifdef PIXELFORGE_REQUIRE_THROWS_ON_FAILURE
+  Shader<> moved_shader{std::move(shaders[1])};
+  CHECK(shaders[1].is_null());
+  CHECK_FALSE(moved_shader.is_null());
+  REQUIRE_PF_REQUIRE_FAIL(
+      (BinderPool<2>{result->device, std::span<const Shader<>, 2>{shaders}}));
+  shaders[1] = std::move(moved_shader);
+#endif
+
+  BinderPool<2> pool{result->device, std::span<const Shader<>, 2>{shaders}};
+  CHECK_FALSE(pool.is_null());
+  CHECK(pool.count() == 2u);
+  CHECK(pool.native_set(0) != VK_NULL_HANDLE);
+  CHECK(pool.native_set(1) != VK_NULL_HANDLE);
+  CHECK(pool.native_set(0) != pool.native_set(1));
+
+  constexpr auto usage = BufferUsageFlags(BufferUsageFlagBits::StorageBuffer);
+  constexpr auto device_local =
+      pf::gpu::MemoryPropertyFlags(pf::gpu::MemoryPropertyFlagBits::DeviceLocal);
+  BoundBuffer a = make_bound_buffer(result->device, 256, usage, device_local);
+  BoundBuffer b = make_bound_buffer(result->device, 256, usage, device_local);
+  Binder<> first{pool, 0};
+  Binder<> second{pool, 1};
+  CHECK(first.native_set() == pool.native_set(0));
+  CHECK(second.native_set() == pool.native_set(1));
+  first.update(StorageBuffer{&a.buffer}, 0);
+  second.update(StorageBuffer{&b.buffer}, 0);
+  CHECK(first.storage(0).buffer() == &a.buffer);
+  CHECK(second.storage(0).buffer() == &b.buffer);
+
+  pool.reset();
+  Binder<> rebound{pool, 1};
+  CHECK(rebound.native_set() == pool.native_set(1));
+  CHECK_FALSE(rebound.is_bound(0));
+
+  BinderPool<2> moved{std::move(pool)};
+  CHECK(pool.is_null());
+  Binder<> from_moved{moved, 0};
+  CHECK(from_moved.native_set() == moved.native_set(0));
+
+  BinderPool<2> assigned{result->device, shaders[0]};
+  const auto expected_set = moved.native_set(0);
+  assigned = std::move(moved);
+  CHECK(moved.is_null());
+  CHECK(assigned.native_set(0) == expected_set);
+}
+
 #ifdef PIXELFORGE_REQUIRE_THROWS_ON_FAILURE
 
 PF_TEST_CASE("compute kernel and dispatch validate their arguments", "[gpu]") {
