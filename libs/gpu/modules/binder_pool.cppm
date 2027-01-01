@@ -90,6 +90,9 @@ public:
   /**
    *@brief Reclaim and reallocate every descriptor set in this binder pool
    *
+   * Invalidates every Binder carved from this pool; carve a new Binder
+   * before binding or dispatching again.
+   *
    *@pre the binder pool is not null
    */
   void

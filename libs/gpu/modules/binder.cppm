@@ -22,7 +22,9 @@ export namespace pf::gpu {
  *
  * Records the StorageBuffer bound to each entry of @p Bindings; binding
  * numbers and access flags are available at compile time from @p Bindings.
- * Must not outlive the pool or the buffers bound into it.
+ * Must not outlive the pool or the buffers bound into it. A pool reset()
+ * invalidates every carved Binder; carve a new one before binding or
+ * dispatching again.
  */
 template <ShaderBindings_c auto Bindings = default_storage_bindings>
 class Binder {
@@ -31,26 +33,58 @@ class Binder {
 public:
   /**
    *@brief Borrow the descriptor set at @p index from @p pool
+   *
+   *@pre @p index is less than the pool's set count
    */
   template <std::size_t N>
-  explicit Binder(const BinderPool<N>& pool, std::size_t index = 0) PF_NOEXCEPT
-    : m_device(pool.native_device()),
-      m_set(pool.native_set(index)) {}
+  explicit Binder(const BinderPool<N>& pool, std::size_t index = 0) {
+    PF_REQUIRE(index < pool.count(), "descriptor set index is out of range");
+    m_device = pool.native_device();
+    m_set = pool.native_set(index);
+  }
+
+  ~Binder() PF_NOEXCEPT = default;
+
+  Binder(const Binder&) PF_NOEXCEPT = delete;
+  Binder&
+  operator=(const Binder&) PF_NOEXCEPT = delete;
+
+  Binder(Binder&& other) PF_NOEXCEPT : m_device(other.m_device),
+                                       m_set(other.m_set),
+                                       m_storage(other.m_storage) {
+    other.reset_();
+  }
+
+  Binder&
+  operator=(Binder&& other) PF_NOEXCEPT {
+    if (this != &other) {
+      m_device = other.m_device;
+      m_set = other.m_set;
+      m_storage = other.m_storage;
+      other.reset_();
+    }
+    return *this;
+  }
 
   /**
    *@brief Bind @p buffer to the binding at @p index in @p Bindings
+   *
+   *@pre @p index is less than the Bindings array size
    */
   void
-  update(const Buffer& buffer, std::size_t index) PF_NOEXCEPT {
+  update(const Buffer& buffer, std::size_t index) {
     update(StorageBuffer{&buffer}, index);
   }
 
   /**
    *@brief Bind the region described by @p storage to the binding at @p index
    * in @p Bindings
+   *
+   *@pre @p index is less than the Bindings array size
    */
   void
-  update(const StorageBuffer& storage, std::size_t index) PF_NOEXCEPT {
+  update(const StorageBuffer& storage, std::size_t index) {
+    PF_REQUIRE(index < binding_count, "binding index is out of range");
     const VkDescriptorBufferInfo buffer_info{.buffer = storage.buffer()->native_buffer(),
                                              .offset = storage.offset_bytes(),
                                              .range = storage.size_bytes()};
@@ -89,6 +123,13 @@ public:
   }
 
 private:
+  void
+  reset_() PF_NOEXCEPT {
+    m_device = VK_NULL_HANDLE;
+    m_set = VK_NULL_HANDLE;
+    m_storage.fill(StorageBuffer{});
+  }
+
   VkDevice m_device{VK_NULL_HANDLE};
   VkDescriptorSet m_set{VK_NULL_HANDLE};
   std::array<StorageBuffer, binding_count> m_storage{};

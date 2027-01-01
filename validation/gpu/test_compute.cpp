@@ -657,9 +657,11 @@ PF_TEST_CASE("compute kernel and dispatch validate their arguments", "[gpu]") {
       usage,
       pf::gpu::MemoryPropertyFlags(pf::gpu::MemoryPropertyFlagBits::DeviceLocal));
   BinderPool<1> binder_pool{result->device, moved_shader.shader()};
+  REQUIRE_PF_REQUIRE_FAIL((Binder{binder_pool, 1}));
   Binder binder{binder_pool};
   REQUIRE_PF_REQUIRE_FAIL(pf::gpu::binding_access_flags<default_storage_bindings>(1));
   binder.update(StorageBuffer{&data.buffer}, 0);
+  REQUIRE_PF_REQUIRE_FAIL(binder.update(StorageBuffer{&data.buffer}, 1));
 
   const pf::gpu::DeviceQueue queue{result->device, result->family};
   CommandDispatcher dispatcher{result->device, queue};

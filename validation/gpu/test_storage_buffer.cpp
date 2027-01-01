@@ -1,5 +1,7 @@
 #include <cstdint>
 #include <fstream>
+#include <type_traits>
+#include <utility>
 #include <vector>
 
 #include <catch2/catch_test_macros.hpp>
@@ -11,6 +13,7 @@ import PixelForge.gpu;
 import PixelForge.core;
 import PixelForge.gpu_test_helpers;
 
+using pf::RequireFail;
 using pf::gpu::Binder;
 using pf::gpu::BinderPool;
 using pf::gpu::Buffer;
@@ -27,6 +30,9 @@ using pf::gpu::StorageBuffer;
 using pf::gpu_test_helpers::loader_available;
 using pf::gpu_test_helpers::make_instance;
 using pf::gpu_test_helpers::make_logical_device;
+
+static_assert(std::is_move_constructible_v<pf::gpu::Binder<>>);
+static_assert(!std::is_copy_constructible_v<pf::gpu::Binder<>>);
 
 namespace {
 
@@ -136,4 +142,14 @@ PF_TEST_CASE("binder binds a storage buffer view", "[gpu]") {
   CHECK_NOTHROW(binder.update(buffer, 0));
   CHECK(binder.storage(0).buffer() == &buffer);
   CHECK(binder.storage(0).size_bytes() == VK_WHOLE_SIZE);
+
+#ifdef PIXELFORGE_REQUIRE_THROWS_ON_FAILURE
+  REQUIRE_PF_REQUIRE_FAIL(binder.update(StorageBuffer{&buffer}, 1));
+#endif
+
+  Binder moved{std::move(binder)};
+  CHECK(moved.is_bound(0));
+  CHECK(moved.storage(0).buffer() == &buffer);
+  CHECK(binder.is_null());
+  CHECK_FALSE(binder.is_bound(0));
 }
