@@ -57,13 +57,13 @@ public:
 
     VkDescriptorSetLayout descriptor_layout = shader.native_descriptor_layout();
     const VkPipelineLayoutCreateInfo layout_info{
-        VK_STRUCTURE_TYPE_PIPELINE_LAYOUT_CREATE_INFO,
-        nullptr,
-        0,
-        1,
-        &descriptor_layout,
-        0,
-        nullptr};
+        .sType = VK_STRUCTURE_TYPE_PIPELINE_LAYOUT_CREATE_INFO,
+        .pNext = nullptr,
+        .flags = 0,
+        .setLayoutCount = 1,
+        .pSetLayouts = &descriptor_layout,
+        .pushConstantRangeCount = 0,
+        .pPushConstantRanges = nullptr};
     VkPipelineLayout pipeline_layout = VK_NULL_HANDLE;
     throw_on_failure(vkCreatePipelineLayout(
         device.native_handle(), &layout_info, nullptr, &pipeline_layout));

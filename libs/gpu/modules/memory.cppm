@@ -727,10 +727,10 @@ public:
 
     VkMemoryRequirements native_requirements{};
     vkGetBufferMemoryRequirements(m_device, m_buffer, &native_requirements);
-    m_requirements =
-        MemoryRequirements{native_requirements.size,
-                           memory_class_bits_t{native_requirements.memoryTypeBits},
-                           native_requirements.alignment};
+    m_requirements = MemoryRequirements{
+        .size_bytes = native_requirements.size,
+        .class_index_bits = memory_class_bits_t{native_requirements.memoryTypeBits},
+        .alignment_bytes = native_requirements.alignment};
   }
 
   /**
@@ -941,11 +941,11 @@ public:
     if ((m_memory_class.flags() &
          MemoryPropertyFlags(MemoryPropertyFlagBits::HostCoherent))
             .val == 0) {
-      const VkMappedMemoryRange range{VK_STRUCTURE_TYPE_MAPPED_MEMORY_RANGE,
-                                      nullptr,
-                                      m_memory,
-                                      m_offset,
-                                      m_size_bytes};
+      const VkMappedMemoryRange range{.sType = VK_STRUCTURE_TYPE_MAPPED_MEMORY_RANGE,
+                                      .pNext = nullptr,
+                                      .memory = m_memory,
+                                      .offset = m_offset,
+                                      .size = m_size_bytes};
       throw_on_failure(vkFlushMappedMemoryRanges(m_device, 1, &range));
     }
   }
@@ -965,11 +965,11 @@ public:
     if ((m_memory_class.flags() &
          MemoryPropertyFlags(MemoryPropertyFlagBits::HostCoherent))
             .val == 0) {
-      const VkMappedMemoryRange range{VK_STRUCTURE_TYPE_MAPPED_MEMORY_RANGE,
-                                      nullptr,
-                                      m_memory,
-                                      m_offset,
-                                      m_size_bytes};
+      const VkMappedMemoryRange range{.sType = VK_STRUCTURE_TYPE_MAPPED_MEMORY_RANGE,
+                                      .pNext = nullptr,
+                                      .memory = m_memory,
+                                      .offset = m_offset,
+                                      .size = m_size_bytes};
       throw_on_failure(vkInvalidateMappedMemoryRanges(m_device, 1, &range));
     }
   }
@@ -1230,7 +1230,7 @@ copy_buffer(CommandDispatcher<1>& dispatcher,
   dispatcher.reset();
   dispatcher.record([&](CommandDispatcher<1>& self) {
     VkCommandBuffer command = self.command_buffers()[0];
-    const VkBufferCopy region{0, 0, size_bytes};
+    const VkBufferCopy region{.srcOffset = 0, .dstOffset = 0, .size = size_bytes};
     vkCmdCopyBuffer(
         command, source.native_buffer(), destination.native_buffer(), 1, &region);
   });

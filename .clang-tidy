@@ -42,6 +42,7 @@ Checks: >
   -clang-analyzer-security.MmapWriteExec,
   cert-*,
   readability-identifier-naming,
+  modernize-use-designated-initializers,
 CheckOptions:
   - key: cppcoreguidelines-rvalue-reference-param-not-moved.AllowImplicitMove
     value: true

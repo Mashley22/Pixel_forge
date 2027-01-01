@@ -273,7 +273,8 @@ template <class Queue>
 PF_NOINLINE_FUNC std::uint64_t
 pf_ring_scalar(std::size_t iterations) {
   auto buf = alloc_ring_storage<std::uint32_t>(scalar_capacity);
-  auto queue = alloc_queue<Queue>(ObjectStorage<std::uint32_t>{buf.data(), buf.size()});
+  auto queue = alloc_queue<Queue>(
+      ObjectStorage<std::uint32_t>{.data = buf.data(), .size = buf.size()});
 
   std::uint64_t sink = 0;
   for (std::size_t i = 0; i < iterations; ++i) {
@@ -356,7 +357,8 @@ template <class Queue>
 PF_NOINLINE_FUNC std::uint64_t
 pf_ring_chunk(std::size_t iterations) {
   auto buf = alloc_ring_storage<PcmChunk>(chunk_capacity);
-  auto queue = alloc_queue<Queue>(ObjectStorage<PcmChunk>{buf.data(), buf.size()});
+  auto queue =
+      alloc_queue<Queue>(ObjectStorage<PcmChunk>{.data = buf.data(), .size = buf.size()});
 
   alignas(cache_line_size) PcmChunk src{};
   std::uint64_t sink = 0;
@@ -467,7 +469,8 @@ template <class Queue>
 PF_NOINLINE_FUNC std::uint64_t
 pf_ring_spsc_threads(std::size_t items) {
   auto buf = alloc_ring_storage<std::uint32_t>(scalar_capacity);
-  auto queue = alloc_queue<Queue>(ObjectStorage<std::uint32_t>{buf.data(), buf.size()});
+  auto queue = alloc_queue<Queue>(
+      ObjectStorage<std::uint32_t>{.data = buf.data(), .size = buf.size()});
 
   const std::uint64_t result = run_spsc_threads(
       [&] {
@@ -597,14 +600,14 @@ TEST_CASE("miniaudio ring buffer vs pf ring queues", "[audio][ring_buffer][perf]
   REQUIRE(pf_chunk_spsc.sink == expected_chunk);
   REQUIRE(pf_block_4k_ring.sink == expected_chunk);
   REQUIRE(pf_block_4k_spsc.sink == expected_chunk);
-  print_comparison(
-      "pcm_chunk",
-      chunk_iterations,
-      chunk_bytes,
-      pf_chunk_ring,
-      pf_chunk_spsc,
-      ma_chunk,
-      {{"block_4k_ring", pf_block_4k_ring}, {"block_4k_spsc", pf_block_4k_spsc}});
+  print_comparison("pcm_chunk",
+                   chunk_iterations,
+                   chunk_bytes,
+                   pf_chunk_ring,
+                   pf_chunk_spsc,
+                   ma_chunk,
+                   {{.name = "block_4k_ring", .timed = pf_block_4k_ring},
+                    {.name = "block_4k_spsc", .timed = pf_block_4k_spsc}});
 
   const Timed ma_threads = time_loop([](std::size_t n) { return ma_rb_spsc_threads(n); },
                                      thread_item_iterations);

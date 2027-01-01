@@ -13,7 +13,7 @@ import PixelForge.core;
 namespace pf {
 
 PF_TEST_CASE("constexpr buffer conversion", "[core][Buffer]") {
-  constexpr Buffer buffer{nullptr, 4};
+  constexpr Buffer buffer{.data = nullptr, .size = 4};
   constexpr BufferView view = buffer;
 
   static_assert(view.data == nullptr);
@@ -26,7 +26,7 @@ PF_TEST_CASE("Construction", "[core][Buffer]") {
   REQUIRE(buf.size == 0);
 
   std::array<std::byte, 64> storage{};
-  Buffer buf16{storage.data(), storage.size()};
+  Buffer buf16{.data = storage.data(), .size = storage.size()};
   REQUIRE(buf16.data == storage.data());
   REQUIRE(buf16.size == storage.size());
 }
@@ -180,7 +180,8 @@ PF_TEST_CASE("as_objects_unchecked", "[core][Buffer][ObjectStorage]") {
     constexpr std::size_t smallObjNum = 1;
     static_assert(smallObjNum * sizeof(int) < storage.size());
 
-    Buffer misalignedBuf{storage.data() + misalignBy, storage.size() - misalignBy};
+    Buffer misalignedBuf{.data = storage.data() + misalignBy,
+                         .size = storage.size() - misalignBy};
 
 #ifndef NDEBUG
     REQUIRE_PF_REQUIRE_FAIL(misalignedBuf.as_objects_unchecked<int>(smallObjNum));
@@ -208,8 +209,8 @@ PF_TEST_CASE("try_as_objects", "[core][Buffer][ObjectStorage]") {
 
   SECTION("misaligned") {
     constexpr std::size_t misalignOffset = 1;
-    Buffer misAlignedBuf{storage.data() + misalignOffset,
-                         storage.size() - misalignOffset};
+    Buffer misAlignedBuf{.data = storage.data() + misalignOffset,
+                         .size = storage.size() - misalignOffset};
     REQUIRE(!misAlignedBuf.try_as_objects<int>(1).has_value());
   }
 

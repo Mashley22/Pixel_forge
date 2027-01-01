@@ -225,21 +225,21 @@ private:
     VkPipeline pipeline = VK_NULL_HANDLE;
     try {
       const VkPipelineShaderStageCreateInfo stage_info{
-          VK_STRUCTURE_TYPE_PIPELINE_SHADER_STAGE_CREATE_INFO,
-          nullptr,
-          0,
-          VK_SHADER_STAGE_COMPUTE_BIT,
-          shader.native_module(),
-          shader.entry_point(),
-          nullptr};
+          .sType = VK_STRUCTURE_TYPE_PIPELINE_SHADER_STAGE_CREATE_INFO,
+          .pNext = nullptr,
+          .flags = 0,
+          .stage = VK_SHADER_STAGE_COMPUTE_BIT,
+          .module = shader.native_module(),
+          .pName = shader.entry_point(),
+          .pSpecializationInfo = nullptr};
       const VkComputePipelineCreateInfo pipeline_info{
-          VK_STRUCTURE_TYPE_COMPUTE_PIPELINE_CREATE_INFO,
-          nullptr,
-          0,
-          stage_info,
-          pipeline_layout,
-          VK_NULL_HANDLE,
-          0};
+          .sType = VK_STRUCTURE_TYPE_COMPUTE_PIPELINE_CREATE_INFO,
+          .pNext = nullptr,
+          .flags = 0,
+          .stage = stage_info,
+          .layout = pipeline_layout,
+          .basePipelineHandle = VK_NULL_HANDLE,
+          .basePipelineIndex = 0};
       throw_on_failure(vkCreateComputePipelines(
           device.native_handle(), VK_NULL_HANDLE, 1, &pipeline_info, nullptr, &pipeline));
       return Pipeline<Bindings>{device, pipeline_layout, pipeline};
@@ -376,15 +376,16 @@ dispatch_compute(CommandDispatcher<1>& dispatcher,
   dispatcher.record([&](CommandDispatcher<1>& self) {
     VkCommandBuffer command = self.command_buffers()[0];
     if (previous_stage != VK_PIPELINE_STAGE_NONE) {
-      const VkBufferMemoryBarrier to_compute{VK_STRUCTURE_TYPE_BUFFER_MEMORY_BARRIER,
-                                             nullptr,
-                                             previous_access,
-                                             compute_access,
-                                             VK_QUEUE_FAMILY_IGNORED,
-                                             VK_QUEUE_FAMILY_IGNORED,
-                                             buffer.native_buffer(),
-                                             0,
-                                             VK_WHOLE_SIZE};
+      const VkBufferMemoryBarrier to_compute{
+          .sType = VK_STRUCTURE_TYPE_BUFFER_MEMORY_BARRIER,
+          .pNext = nullptr,
+          .srcAccessMask = previous_access,
+          .dstAccessMask = compute_access,
+          .srcQueueFamilyIndex = VK_QUEUE_FAMILY_IGNORED,
+          .dstQueueFamilyIndex = VK_QUEUE_FAMILY_IGNORED,
+          .buffer = buffer.native_buffer(),
+          .offset = 0,
+          .size = VK_WHOLE_SIZE};
       vkCmdPipelineBarrier(command,
                            previous_stage,
                            VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT,
@@ -410,15 +411,16 @@ dispatch_compute(CommandDispatcher<1>& dispatcher,
     vkCmdDispatch(command, group_count.x, group_count.y, group_count.z);
 
     if (next_stage != VK_PIPELINE_STAGE_NONE) {
-      const VkBufferMemoryBarrier from_compute{VK_STRUCTURE_TYPE_BUFFER_MEMORY_BARRIER,
-                                               nullptr,
-                                               compute_access,
-                                               next_access,
-                                               VK_QUEUE_FAMILY_IGNORED,
-                                               VK_QUEUE_FAMILY_IGNORED,
-                                               buffer.native_buffer(),
-                                               0,
-                                               VK_WHOLE_SIZE};
+      const VkBufferMemoryBarrier from_compute{
+          .sType = VK_STRUCTURE_TYPE_BUFFER_MEMORY_BARRIER,
+          .pNext = nullptr,
+          .srcAccessMask = compute_access,
+          .dstAccessMask = next_access,
+          .srcQueueFamilyIndex = VK_QUEUE_FAMILY_IGNORED,
+          .dstQueueFamilyIndex = VK_QUEUE_FAMILY_IGNORED,
+          .buffer = buffer.native_buffer(),
+          .offset = 0,
+          .size = VK_WHOLE_SIZE};
       vkCmdPipelineBarrier(command,
                            VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT,
                            next_stage,

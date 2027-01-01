@@ -31,10 +31,11 @@ report_validation_error(std::string_view message) {
     return;
   }
   try {
-    Catch::AssertionInfo info{"VulkanValidationError",
-                              CATCH_INTERNAL_LINEINFO,
-                              "Vulkan validation layer",
-                              Catch::ResultDisposition::ContinueOnFailure};
+    Catch::AssertionInfo info{.macroName = "VulkanValidationError",
+                              .lineInfo = CATCH_INTERNAL_LINEINFO,
+                              .capturedExpression = "Vulkan validation layer",
+                              .resultDisposition =
+                                  Catch::ResultDisposition::ContinueOnFailure};
     Catch::AssertionReaction reaction{};
     Catch::getResultCapture().handleMessage(info,
                                             Catch::ResultWas::ExplicitFailure,

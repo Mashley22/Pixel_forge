@@ -175,7 +175,7 @@ PF_TEST_CASE("lifetimes", "[containers][RingQueue]") {
 
     {
       pf_vh::LifeTimeTracker::DeferClear clearer{};
-      ObjectStorage<pf_vh::LifeTimeTracker> storage{M_p_buf, BUF_SIZE};
+      ObjectStorage<pf_vh::LifeTimeTracker> storage{.data = M_p_buf, .size = BUF_SIZE};
       RingQueue<pf_vh::LifeTimeTracker> queue(storage);
 
       for (std::size_t j = 0; j < 5; j++) {
@@ -207,7 +207,7 @@ PF_TEST_CASE("lifetimes", "[containers][RingQueue]") {
 
     {
       pf_vh::LifeTimeTracker::DeferClear clearer;
-      ObjectStorage<pf_vh::LifeTimeTracker> storage{M_p_buf, BUF_SIZE};
+      ObjectStorage<pf_vh::LifeTimeTracker> storage{.data = M_p_buf, .size = BUF_SIZE};
       RingQueue<pf_vh::LifeTimeTracker> queue(storage);
 
       for (std::size_t j = 0; j < 5; j++) {
@@ -234,7 +234,7 @@ PF_TEST_CASE("move only elements", "[containers][RingQueue]") {
   alignas(
       std::unique_ptr<int>) unsigned char buf[BUF_SIZE * sizeof(std::unique_ptr<int>)]{};
   ObjectStorage<std::unique_ptr<int>> storage{
-      reinterpret_cast<std::unique_ptr<int>*>(buf), BUF_SIZE};
+      .data = reinterpret_cast<std::unique_ptr<int>*>(buf), .size = BUF_SIZE};
   RingQueue<std::unique_ptr<int>> queue(storage);
 
   REQUIRE(queue.try_push(std::make_unique<int>(42)));
@@ -255,7 +255,7 @@ PF_TEST_CASE("move only elements", "[containers][RingQueue]") {
 PF_TEST_CASE("force ops destroy replaced elements", "[containers][RingQueue]") {
   {
     pf_vh::LifeTimeTracker::DeferClear clearer{};
-    ObjectStorage<pf_vh::LifeTimeTracker> storage{M_p_buf, BUF_SIZE};
+    ObjectStorage<pf_vh::LifeTimeTracker> storage{.data = M_p_buf, .size = BUF_SIZE};
     RingQueue<pf_vh::LifeTimeTracker> queue(storage);
 
     for (std::size_t i = 0; i < BUF_SIZE; i++) {
