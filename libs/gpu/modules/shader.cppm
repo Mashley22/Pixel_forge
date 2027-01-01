@@ -6,6 +6,7 @@ module;
 #include <cstdint>
 #include <span>
 #include <string_view>
+#include <utility>
 
 #include <PixelForge/core/macros.hpp>
 #include <volk.h>
@@ -18,6 +19,25 @@ import :device;
 import :instance;
 
 export namespace pf::gpu {
+
+namespace detail {
+
+template <ShaderBindings_c auto Bindings, std::size_t I = 0, std::size_t J = I + 1>
+[[nodiscard]] constexpr bool
+bindings_unique_in_set_zero() {
+  if constexpr (I >= Bindings.size()) {
+    return true;
+  } else if constexpr (J >= Bindings.size()) {
+    return binding_at<I>(Bindings).set == 0 &&
+           bindings_unique_in_set_zero<Bindings, I + 1, I + 2>();
+  } else {
+    return binding_at<I>(Bindings).set == 0 &&
+           binding_at<I>(Bindings).binding != binding_at<J>(Bindings).binding &&
+           bindings_unique_in_set_zero<Bindings, I, J + 1>();
+  }
+}
+
+} // namespace detail
 
 /**
  *@brief Owning handle to a SPIR-V compute shader module and its descriptor layout
@@ -33,22 +53,8 @@ template <ShaderBindings_c auto Bindings = default_storage_bindings>
 class Shader {
 public:
   static constexpr std::size_t max_entry_point_size = 64;
-  static_assert(!Bindings.empty(), "shader must declare at least one storage binding");
-  static_assert(
-      [] {
-        for (std::size_t i = 0; i < Bindings.size(); ++i) {
-          if (Bindings[i].set != 0) {
-            return false;
-          }
-          for (std::size_t j = 0; j < i; ++j) {
-            if (Bindings[i].binding == Bindings[j].binding) {
-              return false;
-            }
-          }
-        }
-        return true;
-      }(),
-      "storage bindings must be unique and in set 0");
+  static_assert(detail::bindings_unique_in_set_zero<Bindings>(),
+                "storage bindings must be unique and in set 0");
 
   struct Desc {
     std::span<const std::uint32_t> spirv;
@@ -84,13 +90,16 @@ public:
       throw_on_failure(vkCreateShaderModule(m_device, &create_info, nullptr, &m_shader));
 
       std::array<VkDescriptorSetLayoutBinding, Bindings.size()> layout_bindings{};
-      for (std::size_t i = 0; i < Bindings.size(); ++i) {
-        layout_bindings[i] = {.binding = Bindings[i].binding,
-                              .descriptorType = VK_DESCRIPTOR_TYPE_STORAGE_BUFFER,
-                              .descriptorCount = 1,
-                              .stageFlags = VK_SHADER_STAGE_COMPUTE_BIT,
-                              .pImmutableSamplers = nullptr};
-      }
+      [&]<std::size_t... Is>(std::index_sequence<Is...>) {
+        ((layout_bindings[Is] =
+              VkDescriptorSetLayoutBinding{.binding = binding_at<Is>(Bindings).binding,
+                                           .descriptorType =
+                                               VK_DESCRIPTOR_TYPE_STORAGE_BUFFER,
+                                           .descriptorCount = 1,
+                                           .stageFlags = VK_SHADER_STAGE_COMPUTE_BIT,
+                                           .pImmutableSamplers = nullptr}),
+         ...);
+      }(std::make_index_sequence<Bindings.size()>{});
       const VkDescriptorSetLayoutCreateInfo layout_info{
           .sType = VK_STRUCTURE_TYPE_DESCRIPTOR_SET_LAYOUT_CREATE_INFO,
           .pNext = nullptr,
@@ -146,7 +155,7 @@ public:
     return m_entry_point.data();
   }
 
-  [[nodiscard]] static constexpr std::array<StorageBufferBinding, Bindings.size()>
+  [[nodiscard]] static constexpr auto
   bindings() PF_NOEXCEPT {
     return Bindings;
   }

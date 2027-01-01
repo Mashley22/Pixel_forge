@@ -35,7 +35,7 @@ using UsageFlags = Flag<UsageFlagBits>;
 template <ShaderBindings_c auto Bindings = default_storage_bindings>
 class Pipeline {
 public:
-  [[nodiscard]] static constexpr std::array<StorageBufferBinding, Bindings.size()>
+  [[nodiscard]] static constexpr auto
   bindings() PF_NOEXCEPT {
     return Shader<Bindings>::bindings();
   }
