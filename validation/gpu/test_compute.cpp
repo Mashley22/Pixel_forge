@@ -9,7 +9,7 @@
 #include <vector>
 
 #include <catch2/catch_test_macros.hpp>
-#include <vulkan/vulkan.h>
+#include <volk.h>
 
 #include <PixelForgeValidationHelpers/helpers.hpp>
 
@@ -478,6 +478,114 @@ PF_TEST_CASE("dispatch_compute deduces barriers from explicit usages", "[gpu]") 
 
   for (std::size_t i = 0; i < output.size(); ++i) {
     CHECK(output[i] == input[i] * 8u);
+  }
+}
+
+PF_TEST_CASE("compute dispatch over a partial storage buffer view", "[gpu]") {
+  if (!loader_available()) {
+    SKIP("no vulkan loader present");
+  }
+  pf::gpu::LoaderGuard guard;
+
+  auto instance = make_instance();
+  REQUIRE(instance.has_value());
+  const auto result = make_logical_device(*instance);
+  if (!result.has_value()) {
+    SKIP("no compute-capable vulkan device present");
+  }
+
+  VkPhysicalDeviceProperties native_properties{};
+  vkGetPhysicalDeviceProperties(result->device.physical().native_handle(),
+                                &native_properties);
+  const std::uint64_t descriptor_alignment = std::max<std::uint64_t>(
+      4u, native_properties.limits.minStorageBufferOffsetAlignment);
+
+  constexpr std::uint32_t region_elements = 64;
+  const std::uint64_t offset_bytes =
+      atom_align_up(37u * sizeof(std::uint32_t), descriptor_alignment);
+  const auto region_start =
+      static_cast<std::size_t>(offset_bytes / sizeof(std::uint32_t));
+  constexpr std::size_t suffix_elements = 25;
+  const std::size_t element_count = region_start + region_elements + suffix_elements;
+  const std::uint64_t region_bytes = region_elements * sizeof(std::uint32_t);
+  const std::uint64_t atom =
+      result->device.physical().properties().limits().non_coherent_atom_size();
+  const std::uint64_t data_size =
+      atom_align_up(element_count * sizeof(std::uint32_t), atom);
+
+  const auto spirv = load_spirv();
+  const ComputeShader shader{
+      result->device,
+      ComputeShader<>::Desc{.spirv = spirv, .local_size = GroupSize{.x = 64}}};
+  const ComputePipeline pipeline{result->device, shader};
+
+  constexpr BufferUsageFlags storage_usage =
+      BufferUsageFlags(BufferUsageFlagBits::StorageBuffer) |
+      BufferUsageFlags(BufferUsageFlagBits::TransferSrc) |
+      BufferUsageFlags(BufferUsageFlagBits::TransferDst);
+  BoundBuffer data = make_bound_buffer(
+      result->device,
+      data_size,
+      storage_usage,
+      pf::gpu::MemoryPropertyFlags(pf::gpu::MemoryPropertyFlagBits::DeviceLocal));
+
+  constexpr auto host_visible =
+      pf::gpu::MemoryPropertyFlags(pf::gpu::MemoryPropertyFlagBits::HostVisible) |
+      pf::gpu::MemoryPropertyFlags(pf::gpu::MemoryPropertyFlagBits::HostCoherent);
+  BoundBuffer upload_staging =
+      make_bound_buffer(result->device,
+                        data_size,
+                        BufferUsageFlags(BufferUsageFlagBits::TransferSrc),
+                        host_visible);
+  BoundBuffer download_staging =
+      make_bound_buffer(result->device,
+                        data_size,
+                        BufferUsageFlags(BufferUsageFlagBits::TransferDst),
+                        host_visible);
+
+  std::vector<std::uint32_t> input(element_count);
+  std::vector<std::uint32_t> output(element_count, 0u);
+  for (std::size_t i = 0; i < input.size(); ++i) {
+    input[i] = static_cast<std::uint32_t>(i + 1u);
+  }
+
+  const pf::gpu::DeviceQueue queue{result->device, result->family};
+  CommandDispatcher dispatcher{result->device, queue};
+  TimelineSemaphore signal{result->device};
+
+  (void) upload_staging.buffer.map();
+  (void) upload(dispatcher,
+                signal,
+                upload_staging.buffer,
+                data.buffer,
+                pf::BufferView::from(std::as_bytes(std::span{input})));
+  upload_staging.buffer.unmap();
+
+  BinderPool<1> binder_pool{result->device, shader.shader()};
+  Binder binder{binder_pool};
+  binder.update(StorageBuffer{&data.buffer, region_bytes, offset_bytes}, 0);
+  CHECK(binder.storage(0).size_bytes() == region_bytes);
+  CHECK(binder.storage(0).offset_bytes() == offset_bytes);
+
+  (void) pf::gpu::dispatch_compute(dispatcher,
+                                   signal,
+                                   pipeline,
+                                   binder,
+                                   GroupCount{.x = region_elements / 64u},
+                                   UsageFlags(UsageFlagBits::Transfer),
+                                   UsageFlags(UsageFlagBits::Transfer));
+
+  (void) download_staging.buffer.map();
+  (void) download(dispatcher,
+                  signal,
+                  download_staging.buffer,
+                  data.buffer,
+                  pf::Buffer::from(std::as_writable_bytes(std::span{output})));
+  download_staging.buffer.unmap();
+
+  for (std::size_t i = 0; i < element_count; ++i) {
+    const bool in_region = i >= region_start && i < region_start + region_elements;
+    CHECK(output[i] == (in_region ? input[i] * 2u : input[i]));
   }
 }
 
