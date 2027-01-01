@@ -1,8 +1,9 @@
 module;
 
-#include <array>
 #include <cstddef>
 #include <cstdint>
+#include <tuple>
+#include <type_traits>
 #include <utility>
 
 #include <PixelForge/core/macros.hpp>
@@ -21,8 +22,8 @@ export namespace pf::gpu {
 /**
  *@brief Borrowed handle to one descriptor set carved out of a BinderPool
  *
- * Records the StorageBuffer bound to each entry of @p Bindings; binding
- * numbers and access flags are available at compile time from @p Bindings.
+ * Records one input_type per entry of @p Bindings; binding numbers and
+ * access flags are available at compile time from @p Bindings.
  * Must not outlive the pool or the buffers bound into it. A pool reset()
  * invalidates every carved Binder; carve a new one before binding or
  * dispatching again.
@@ -30,6 +31,7 @@ export namespace pf::gpu {
 template <ShaderBindings_c auto Bindings = default_storage_bindings>
 class Binder {
   static constexpr std::size_t binding_count = Bindings.size();
+  using storage_types = typename std::remove_cvref_t<decltype(Bindings)>::input_types;
 
 public:
   /**
@@ -52,7 +54,7 @@ public:
 
   Binder(Binder&& other) PF_NOEXCEPT : m_device(other.m_device),
                                        m_set(other.m_set),
-                                       m_storage(other.m_storage) {
+                                       m_storage(std::move(other.m_storage)) {
     other.reset_();
   }
 
@@ -61,7 +63,7 @@ public:
     if (this != &other) {
       m_device = other.m_device;
       m_set = other.m_set;
-      m_storage = other.m_storage;
+      m_storage = std::move(other.m_storage);
       other.reset_();
     }
     return *this;
@@ -102,17 +104,19 @@ public:
                                      .pBufferInfo = &buffer_info,
                                      .pTexelBufferView = nullptr};
     vkUpdateDescriptorSets(m_device, 1, &write, 0, nullptr);
-    m_storage[index] = storage;
+    store_input_<0>(index, storage);
   }
 
   [[nodiscard]] constexpr bool
   is_bound(std::size_t index) const PF_NOEXCEPT {
-    return !m_storage[index].is_null();
+    return is_bound_at<0>(index);
   }
 
-  [[nodiscard]] constexpr const StorageBuffer&
-  storage(std::size_t index) const PF_NOEXCEPT {
-    return m_storage[index];
+  template <std::size_t I>
+  [[nodiscard]] constexpr const auto&
+  storage() const PF_NOEXCEPT {
+    static_assert(I < binding_count, "binding index is out of range");
+    return std::get<I>(m_storage);
   }
 
   [[nodiscard]] constexpr VkDescriptorSet
@@ -126,16 +130,43 @@ public:
   }
 
 private:
+  template <std::size_t I>
+  void
+  store_input_(std::size_t index, const StorageBuffer& storage) {
+    if constexpr (I < binding_count) {
+      if (index == I) {
+        using input_type = std::tuple_element_t<I, storage_types>;
+        if constexpr (std::is_assignable_v<input_type&, const StorageBuffer&>) {
+          std::get<I>(m_storage) = storage;
+        }
+        return;
+      }
+      store_input_<I + 1>(index, storage);
+    }
+  }
+
+  template <std::size_t I>
+  [[nodiscard]] constexpr bool
+  is_bound_at(std::size_t index) const PF_NOEXCEPT {
+    if constexpr (I < binding_count) {
+      if (index == I) {
+        return !std::get<I>(m_storage).is_null();
+      }
+      return is_bound_at<I + 1>(index);
+    }
+    return false;
+  }
+
   void
   reset_() PF_NOEXCEPT {
     m_device = VK_NULL_HANDLE;
     m_set = VK_NULL_HANDLE;
-    m_storage.fill(StorageBuffer{});
+    m_storage = storage_types{};
   }
 
   VkDevice m_device{VK_NULL_HANDLE};
   VkDescriptorSet m_set{VK_NULL_HANDLE};
-  std::array<StorageBuffer, binding_count> m_storage{};
+  storage_types m_storage{};
 };
 
 } // namespace pf::gpu

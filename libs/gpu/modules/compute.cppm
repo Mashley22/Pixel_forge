@@ -353,10 +353,13 @@ dispatch_compute(CommandDispatcher<1>& dispatcher,
   PF_REQUIRE(!pipeline.is_null(), "pipeline handle is null");
   PF_REQUIRE(!binder.is_null(), "binder is null");
   PF_REQUIRE(binder.native_set() != VK_NULL_HANDLE, "descriptor set handle is null");
-  for (std::size_t i = 0; i < Bindings.size(); ++i) {
-    PF_REQUIRE(!binder.storage(i).is_null(), "binding has no storage buffer bound");
-    PF_REQUIRE(!binder.storage(i).buffer()->is_null(), "buffer handle is null");
-  }
+  [&]<std::size_t... Is>(std::index_sequence<Is...>) {
+    ((PF_REQUIRE(!binder.template storage<Is>().is_null(),
+                 "binding has no storage buffer bound"),
+      PF_REQUIRE(!binder.template storage<Is>().buffer()->is_null(),
+                 "buffer handle is null")),
+     ...);
+  }(std::make_index_sequence<Bindings.size()>{});
   PF_REQUIRE(group_count.x > 0 && group_count.y > 0 && group_count.z > 0,
              "compute group count is zero");
   constexpr UsageFlags known_usage =
@@ -376,24 +379,30 @@ dispatch_compute(CommandDispatcher<1>& dispatcher,
   const VkPipelineStageFlags next_stage = usage_stage_mask(next_usage);
   const VkAccessFlags next_access = usage_access_mask(next_usage, compute_access);
 
+  const auto make_barriers = [&](VkAccessFlags src_access, VkAccessFlags dst_access) {
+    std::array<VkBufferMemoryBarrier, Bindings.size()> barriers{};
+    [&]<std::size_t... Is>(std::index_sequence<Is...>) {
+      ((barriers[Is] =
+            VkBufferMemoryBarrier{
+                .sType = VK_STRUCTURE_TYPE_BUFFER_MEMORY_BARRIER,
+                .pNext = nullptr,
+                .srcAccessMask = src_access,
+                .dstAccessMask = dst_access,
+                .srcQueueFamilyIndex = VK_QUEUE_FAMILY_IGNORED,
+                .dstQueueFamilyIndex = VK_QUEUE_FAMILY_IGNORED,
+                .buffer = binder.template storage<Is>().buffer()->native_buffer(),
+                .offset = binder.template storage<Is>().offset_bytes(),
+                .size = binder.template storage<Is>().size_bytes()}),
+       ...);
+    }(std::make_index_sequence<Bindings.size()>{});
+    return barriers;
+  };
+
   dispatcher.reset();
   dispatcher.record([&](CommandDispatcher<1>& self) {
     VkCommandBuffer command = self.command_buffers()[0];
     if (previous_stage != VK_PIPELINE_STAGE_NONE) {
-      std::array<VkBufferMemoryBarrier, Bindings.size()> to_compute{};
-      for (std::size_t i = 0; i < Bindings.size(); ++i) {
-        const StorageBuffer& storage = binder.storage(i);
-        to_compute[i] =
-            VkBufferMemoryBarrier{.sType = VK_STRUCTURE_TYPE_BUFFER_MEMORY_BARRIER,
-                                  .pNext = nullptr,
-                                  .srcAccessMask = previous_access,
-                                  .dstAccessMask = compute_access,
-                                  .srcQueueFamilyIndex = VK_QUEUE_FAMILY_IGNORED,
-                                  .dstQueueFamilyIndex = VK_QUEUE_FAMILY_IGNORED,
-                                  .buffer = storage.buffer()->native_buffer(),
-                                  .offset = storage.offset_bytes(),
-                                  .size = storage.size_bytes()};
-      }
+      auto to_compute = make_barriers(previous_access, compute_access);
       vkCmdPipelineBarrier(command,
                            previous_stage,
                            VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT,
@@ -420,20 +429,7 @@ dispatch_compute(CommandDispatcher<1>& dispatcher,
     vkCmdDispatch(command, group_count.x, group_count.y, group_count.z);
 
     if (next_stage != VK_PIPELINE_STAGE_NONE) {
-      std::array<VkBufferMemoryBarrier, Bindings.size()> from_compute{};
-      for (std::size_t i = 0; i < Bindings.size(); ++i) {
-        const StorageBuffer& storage = binder.storage(i);
-        from_compute[i] =
-            VkBufferMemoryBarrier{.sType = VK_STRUCTURE_TYPE_BUFFER_MEMORY_BARRIER,
-                                  .pNext = nullptr,
-                                  .srcAccessMask = compute_access,
-                                  .dstAccessMask = next_access,
-                                  .srcQueueFamilyIndex = VK_QUEUE_FAMILY_IGNORED,
-                                  .dstQueueFamilyIndex = VK_QUEUE_FAMILY_IGNORED,
-                                  .buffer = storage.buffer()->native_buffer(),
-                                  .offset = storage.offset_bytes(),
-                                  .size = storage.size_bytes()};
-      }
+      auto from_compute = make_barriers(compute_access, next_access);
       vkCmdPipelineBarrier(command,
                            VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT,
                            next_stage,

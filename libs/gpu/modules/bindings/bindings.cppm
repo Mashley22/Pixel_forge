@@ -68,6 +68,7 @@ struct BindingList
 
   using slots =
       detail::BindingSlots<std::index_sequence_for<Descs...>, std::tuple<Descs...>>;
+  using input_types = std::tuple<typename Descs::input_type...>;
 
   explicit constexpr BindingList(Descs... descs) : slots{{std::move(descs)}...} {}
 

@@ -135,13 +135,13 @@ PF_TEST_CASE("binder binds a storage buffer view", "[gpu]") {
 
   CHECK_NOTHROW(binder.update(StorageBuffer{&buffer}, 0));
   CHECK(binder.is_bound(0));
-  CHECK(binder.storage(0).buffer() == &buffer);
+  CHECK(binder.storage<0>().buffer() == &buffer);
   CHECK_NOTHROW(binder.update(StorageBuffer{&buffer, 128, 64}, 0));
-  CHECK(binder.storage(0).size_bytes() == 128u);
-  CHECK(binder.storage(0).offset_bytes() == 64u);
+  CHECK(binder.storage<0>().size_bytes() == 128u);
+  CHECK(binder.storage<0>().offset_bytes() == 64u);
   CHECK_NOTHROW(binder.update(buffer, 0));
-  CHECK(binder.storage(0).buffer() == &buffer);
-  CHECK(binder.storage(0).size_bytes() == VK_WHOLE_SIZE);
+  CHECK(binder.storage<0>().buffer() == &buffer);
+  CHECK(binder.storage<0>().size_bytes() == VK_WHOLE_SIZE);
 
 #ifdef PIXELFORGE_REQUIRE_THROWS_ON_FAILURE
   REQUIRE_PF_REQUIRE_FAIL(binder.update(StorageBuffer{&buffer}, 1));
@@ -149,7 +149,7 @@ PF_TEST_CASE("binder binds a storage buffer view", "[gpu]") {
 
   Binder moved{std::move(binder)};
   CHECK(moved.is_bound(0));
-  CHECK(moved.storage(0).buffer() == &buffer);
+  CHECK(moved.storage<0>().buffer() == &buffer);
   CHECK(binder.is_null());
   CHECK_FALSE(binder.is_bound(0));
 }

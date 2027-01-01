@@ -564,8 +564,8 @@ PF_TEST_CASE("compute dispatch over a partial storage buffer view", "[gpu]") {
   BinderPool<1> binder_pool{result->device, shader.shader()};
   Binder binder{binder_pool};
   binder.update(StorageBuffer{&data.buffer, region_bytes, offset_bytes}, 0);
-  CHECK(binder.storage(0).size_bytes() == region_bytes);
-  CHECK(binder.storage(0).offset_bytes() == offset_bytes);
+  CHECK(binder.storage<0>().size_bytes() == region_bytes);
+  CHECK(binder.storage<0>().offset_bytes() == offset_bytes);
 
   (void) pf::gpu::dispatch_compute(dispatcher,
                                    signal,
@@ -754,8 +754,8 @@ PF_TEST_CASE("binder pool allocates one descriptor set per shader layout", "[gpu
   CHECK(second.native_set() == pool.native_set(1));
   first.update(StorageBuffer{&a.buffer}, 0);
   second.update(StorageBuffer{&b.buffer}, 0);
-  CHECK(first.storage(0).buffer() == &a.buffer);
-  CHECK(second.storage(0).buffer() == &b.buffer);
+  CHECK(first.storage<0>().buffer() == &a.buffer);
+  CHECK(second.storage<0>().buffer() == &b.buffer);
 
   pool.reset();
   Binder<> rebound{pool, 1};
