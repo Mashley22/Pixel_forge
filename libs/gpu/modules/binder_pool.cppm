@@ -14,9 +14,7 @@ import PixelForge.core;
 import :bindings;
 import :device;
 import :instance;
-import :memory;
 import :shader;
-import :storage_buffer;
 
 export namespace pf::gpu {
 
@@ -24,9 +22,9 @@ export namespace pf::gpu {
  *@brief Owning handle to a descriptor pool and its fixed set of descriptor sets
  *
  * Mirrors CommandDispatcher: allocates N descriptor sets from one pool using
- * @p shader's descriptor set layout, reclaims them all with reset(), and
- * updates individual sets with update(). The binder pool must not outlive the
- * logical device or @p shader.
+ * @p shader's descriptor set layout and reclaims them all with reset().
+ * Individual sets are borrowed as Binder instances. The pool must not outlive
+ * the logical device or @p shader.
  */
 template <std::size_t N = 1>
 class BinderPool {
@@ -101,60 +99,9 @@ public:
     allocate_();
   }
 
-  /**
-   *@brief Bind @p buffer to @p binding in the descriptor set at @p index
-   *
-   *@pre @p buffer is not null, is bound to memory, and has StorageBuffer
-   * usage, @p binding matches a binding in the shader's descriptor layout,
-   * and @p index is less than N
-   */
-  void
-  update(const Buffer& buffer, std::uint32_t binding, std::size_t index) const {
-    update(StorageBuffer{&buffer}, binding, index);
-  }
-
-  /**
-   *@brief Bind the region described by @p storage to @p binding in the set
-   * at @p index
-   *
-   *@pre @p storage is not null and its buffer is bound to memory with
-   * StorageBuffer usage, @p storage's offset and size lie within its buffer,
-   * @p binding matches a binding in the shader's descriptor layout, and
-   * @p index is less than N
-   */
-  void
-  update(const StorageBuffer& storage, std::uint32_t binding, std::size_t index) const {
-    PF_REQUIRE(index < N, "descriptor set index is out of range");
-    PF_REQUIRE(m_sets[index] != VK_NULL_HANDLE, "descriptor set handle is null");
-    PF_REQUIRE(!storage.is_null(), "storage buffer handle is null");
-
-    const Buffer& buffer = *storage.buffer();
-    PF_REQUIRE(!buffer.is_null(), "buffer handle is null");
-    PF_REQUIRE(buffer.is_bound(), "buffer is not bound to memory");
-    PF_REQUIRE((buffer.usage() & BufferUsageFlagBits::StorageBuffer).val != 0,
-               "buffer is not created with storage buffer usage");
-    PF_REQUIRE(storage.offset_bytes() < buffer.size_bytes(),
-               "storage buffer offset is out of range");
-    if (storage.size_bytes() != VK_WHOLE_SIZE) {
-      PF_REQUIRE(storage.size_bytes() > 0 &&
-                     storage.offset_bytes() + storage.size_bytes() <= buffer.size_bytes(),
-                 "storage buffer size is out of range");
-    }
-
-    const VkDescriptorBufferInfo buffer_info{.buffer = storage.buffer()->native_buffer(),
-                                             .offset = storage.offset_bytes(),
-                                             .range = storage.size_bytes()};
-    const VkWriteDescriptorSet write{.sType = VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET,
-                                     .pNext = nullptr,
-                                     .dstSet = m_sets[index],
-                                     .dstBinding = binding,
-                                     .dstArrayElement = 0,
-                                     .descriptorCount = 1,
-                                     .descriptorType = VK_DESCRIPTOR_TYPE_STORAGE_BUFFER,
-                                     .pImageInfo = nullptr,
-                                     .pBufferInfo = &buffer_info,
-                                     .pTexelBufferView = nullptr};
-    vkUpdateDescriptorSets(m_device, 1, &write, 0, nullptr);
+  [[nodiscard]] constexpr VkDevice
+  native_device() const PF_NOEXCEPT {
+    return m_device;
   }
 
   [[nodiscard]] constexpr VkDescriptorSet

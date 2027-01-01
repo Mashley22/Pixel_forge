@@ -20,6 +20,7 @@ import PixelForge.gpu_test_helpers;
 using pf::RequireFail;
 using pf::gpu::AccessFlagBits;
 using pf::gpu::AccessFlags;
+using pf::gpu::Binder;
 using pf::gpu::BinderPool;
 using pf::gpu::Buffer;
 using pf::gpu::BufferUsageFlagBits;
@@ -230,7 +231,8 @@ PF_TEST_CASE("compute kernel doubles a storage buffer", "[gpu]") {
   upload_staging.buffer.unmap();
 
   BinderPool<1> binder_pool{result->device, shader.shader()};
-  binder_pool.update(StorageBuffer{&data.buffer}, 0, 0);
+  Binder binder{binder_pool};
+  binder.update(StorageBuffer{&data.buffer}, 0);
 
   const auto dispatch_ticket =
       pf::gpu::dispatch_compute(dispatcher,
@@ -258,7 +260,8 @@ PF_TEST_CASE("compute kernel doubles a storage buffer", "[gpu]") {
   }
 
   binder_pool.reset();
-  binder_pool.update(StorageBuffer{&data.buffer}, 0, 0);
+  Binder rebound{binder_pool};
+  rebound.update(StorageBuffer{&data.buffer}, 0);
   const auto repeat_ticket =
       pf::gpu::dispatch_compute(dispatcher,
                                 signal,
@@ -354,7 +357,8 @@ PF_TEST_CASE("3D compute dispatch doubles a storage buffer", "[gpu]") {
   upload_staging.buffer.unmap();
 
   BinderPool<1> binder_pool{result->device, shader.shader()};
-  binder_pool.update(StorageBuffer{&data.buffer}, 0, 0);
+  Binder binder{binder_pool};
+  binder.update(StorageBuffer{&data.buffer}, 0);
   (void) pf::gpu::dispatch_compute(dispatcher,
                                    signal,
                                    pipeline,
@@ -442,7 +446,8 @@ PF_TEST_CASE("dispatch_compute deduces barriers from explicit usages", "[gpu]") 
   upload_staging.buffer.unmap();
 
   BinderPool<1> binder_pool{result->device, shader.shader()};
-  binder_pool.update(StorageBuffer{&data.buffer}, 0, 0);
+  Binder binder{binder_pool};
+  binder.update(StorageBuffer{&data.buffer}, 0);
 
   (void) pf::gpu::dispatch_compute(dispatcher,
                                    signal,
@@ -543,7 +548,8 @@ PF_TEST_CASE("shader binds sparse storage bindings declared by its array", "[gpu
       256,
       BufferUsageFlags(BufferUsageFlagBits::StorageBuffer),
       pf::gpu::MemoryPropertyFlags(pf::gpu::MemoryPropertyFlagBits::DeviceLocal));
-  binder_pool.update(data.buffer, 3, 0);
+  Binder<sparse_bindings> binder{binder_pool};
+  binder.update(data.buffer, 3);
 }
 
 PF_TEST_CASE("compute pipeline carries local size and moves", "[gpu]") {
@@ -657,9 +663,9 @@ PF_TEST_CASE("compute kernel and dispatch validate their arguments", "[gpu]") {
       usage,
       pf::gpu::MemoryPropertyFlags(pf::gpu::MemoryPropertyFlagBits::DeviceLocal));
   BinderPool<1> binder_pool{result->device, moved_shader.shader()};
-  REQUIRE_PF_REQUIRE_FAIL(binder_pool.update(data.buffer, 0, 1));
+  Binder binder{binder_pool};
   REQUIRE_PF_REQUIRE_FAIL(pf::gpu::binding_access_flags<default_storage_bindings>(1));
-  binder_pool.update(StorageBuffer{&data.buffer}, 0, 0);
+  binder.update(StorageBuffer{&data.buffer}, 0);
 
   const pf::gpu::DeviceQueue queue{result->device, result->family};
   CommandDispatcher dispatcher{result->device, queue};
