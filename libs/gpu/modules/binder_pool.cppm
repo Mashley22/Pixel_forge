@@ -8,7 +8,7 @@ module;
 #include <PixelForge/core/macros.hpp>
 #include <volk.h>
 
-export module PixelForge.gpu:binder;
+export module PixelForge.gpu:binder_pool;
 
 import PixelForge.core;
 import :bindings;
@@ -25,11 +25,11 @@ export namespace pf::gpu {
  *
  * Mirrors CommandDispatcher: allocates N descriptor sets from one pool using
  * @p shader's descriptor set layout, reclaims them all with reset(), and
- * updates individual sets with update(). The binder must not outlive the
+ * updates individual sets with update(). The binder pool must not outlive the
  * logical device or @p shader.
  */
 template <std::size_t N = 1>
-class Binder {
+class BinderPool {
   static_assert(N > 0 && N <= std::numeric_limits<std::uint32_t>::max());
 
 public:
@@ -39,7 +39,7 @@ public:
    *@pre @p device is not null and @p shader is not null
    */
   template <ShaderBindings_c auto Bindings>
-  explicit Binder(const LogicalDevice& device, const Shader<Bindings>& shader)
+  explicit BinderPool(const LogicalDevice& device, const Shader<Bindings>& shader)
     : m_device(device.native_handle()), m_layout(shader.native_descriptor_layout()) {
     PF_REQUIRE(!device.is_null(), "logical device handle is null");
     PF_REQUIRE(!shader.is_null(), "shader handle is null");
@@ -63,21 +63,21 @@ public:
     }
   }
 
-  ~Binder() { destroy_(); }
+  ~BinderPool() { destroy_(); }
 
-  Binder(const Binder&) PF_NOEXCEPT = delete;
-  Binder&
-  operator=(const Binder&) PF_NOEXCEPT = delete;
+  BinderPool(const BinderPool&) PF_NOEXCEPT = delete;
+  BinderPool&
+  operator=(const BinderPool&) PF_NOEXCEPT = delete;
 
-  Binder(Binder&& other) PF_NOEXCEPT : m_device(other.m_device),
-                                       m_pool(other.m_pool),
-                                       m_layout(other.m_layout),
-                                       m_sets(other.m_sets) {
+  BinderPool(BinderPool&& other) PF_NOEXCEPT : m_device(other.m_device),
+                                               m_pool(other.m_pool),
+                                               m_layout(other.m_layout),
+                                               m_sets(other.m_sets) {
     other.reset_();
   }
 
-  Binder&
-  operator=(Binder&& other) PF_NOEXCEPT {
+  BinderPool&
+  operator=(BinderPool&& other) PF_NOEXCEPT {
     if (this != &other) {
       destroy_();
       m_device = other.m_device;
@@ -90,13 +90,13 @@ public:
   }
 
   /**
-   *@brief Reclaim and reallocate every descriptor set in this binder
+   *@brief Reclaim and reallocate every descriptor set in this binder pool
    *
-   *@pre the binder is not null
+   *@pre the binder pool is not null
    */
   void
   reset() {
-    PF_REQUIRE(!is_null(), "binder is null");
+    PF_REQUIRE(!is_null(), "binder pool is null");
     throw_on_failure(vkResetDescriptorPool(m_device, m_pool, 0));
     allocate_();
   }

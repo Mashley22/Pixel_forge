@@ -13,7 +13,7 @@ module;
 export module PixelForge.gpu:compute;
 
 import PixelForge.core;
-import :binder;
+import :binder_pool;
 import :bindings;
 import :command;
 import :device;
@@ -316,7 +316,7 @@ usage_access_mask(UsageFlags usage, VkAccessFlags compute_access) PF_NOEXCEPT {
  * use requires semaphore waits.
  *
  *@pre @p dispatcher is not null and has no pending commands, @p signal is
- * not null, @p pipeline, @p binder and @p buffer are not null, @p binder was
+ * not null, @p pipeline, @p binder_pool and @p buffer are not null, @p binder_pool was
  * created from the same shader as @p pipeline and its set was bound to
  * @p buffer, group_count components are positive, and @p previous_usage and
  * @p next_usage contain only defined UsageFlagBits
@@ -326,7 +326,7 @@ template <ShaderBindings_c auto Bindings = default_storage_bindings>
 dispatch_compute(CommandDispatcher<1>& dispatcher,
                  const TimelineSemaphore& signal,
                  const ComputePipeline<Bindings>& pipeline,
-                 const Binder<1>& binder,
+                 const BinderPool<1>& binder_pool,
                  const Buffer& buffer,
                  GroupCount group_count,
                  UsageFlags previous_usage,
@@ -341,7 +341,7 @@ template <ShaderBindings_c auto Bindings>
 dispatch_compute(CommandDispatcher<1>& dispatcher,
                  const TimelineSemaphore& signal,
                  const ComputePipeline<Bindings>& pipeline,
-                 const Binder<1>& binder,
+                 const BinderPool<1>& binder_pool,
                  const Buffer& buffer,
                  GroupCount group_count,
                  UsageFlags previous_usage,
@@ -349,8 +349,8 @@ dispatch_compute(CommandDispatcher<1>& dispatcher,
   PF_REQUIRE(!dispatcher.is_null(), "command dispatcher is null");
   PF_REQUIRE(!signal.is_null(), "timeline semaphore handle is null");
   PF_REQUIRE(!pipeline.is_null(), "pipeline handle is null");
-  PF_REQUIRE(!binder.is_null(), "binder is null");
-  VkDescriptorSet set = binder.native_set(0);
+  PF_REQUIRE(!binder_pool.is_null(), "binder_pool is null");
+  VkDescriptorSet set = binder_pool.native_set(0);
   PF_REQUIRE(set != VK_NULL_HANDLE, "descriptor set handle is null");
   PF_REQUIRE(!buffer.is_null(), "buffer handle is null");
   PF_REQUIRE(group_count.x > 0 && group_count.y > 0 && group_count.z > 0,

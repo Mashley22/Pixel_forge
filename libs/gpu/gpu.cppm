@@ -11,6 +11,6 @@ export import :memory;
 export import :storage_buffer;
 export import :shader;
 export import :pipeline;
-export import :binder;
+export import :binder_pool;
 export import :compute;
 export import :bindings;

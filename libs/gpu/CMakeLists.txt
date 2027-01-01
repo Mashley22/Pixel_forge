@@ -39,7 +39,7 @@ target_cxx_modules_public(PixelForge_gpu
   modules/memory.cppm
   modules/shader.cppm
   modules/pipeline.cppm
-  modules/binder.cppm
+  modules/binder_pool.cppm
   modules/compute.cppm
   modules/bindings/bindings.cppm
   modules/bindings/storage_buffer.cppm
